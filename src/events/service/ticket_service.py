@@ -457,7 +457,7 @@ def create_ticket_tier(
     if changed:
         # Validate M2M relationships (TicketTier.clean() checks membership tiers and purchasable_by logic)
         tier.full_clean()
-    day_member_notice.enforce_tier_rules(tier, before=None, version=notice_version, user=confirming_user)
+    day_member_notice.enforce_tier_rules(tier, old_limit=None, version=notice_version, user=confirming_user)
 
     return TicketTier.objects.with_venue_and_sector().get(pk=tier.pk)
 
@@ -569,7 +569,7 @@ def update_ticket_tier(
     if locked is None:
         raise Http404
     tier = locked
-    before = (tier.max_tickets_per_user, tier.grants_membership_tier_id)
+    old_limit = tier.max_tickets_per_user
 
     payload_dict = payload.model_dump(exclude_unset=True, mode="json")
     notice_version = payload_dict.pop("day_member_notice_version", None)
@@ -639,7 +639,7 @@ def update_ticket_tier(
     elif links_changed:
         # Validate M2M relationships (TicketTier.clean() checks membership tiers and purchasable_by logic)
         tier.full_clean()
-    day_member_notice.enforce_tier_rules(tier, before=before, version=notice_version, user=confirming_user)
+    day_member_notice.enforce_tier_rules(tier, old_limit=old_limit, version=notice_version, user=confirming_user)
 
     return TicketTier.objects.with_venue_and_sector().get(pk=tier.pk)
 

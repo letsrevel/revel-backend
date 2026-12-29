@@ -96,7 +96,7 @@ class EventPublicTicketsController(EventPublicBaseController):
             event_is_full=remaining == 0,
             event_token=event_token,
         )
-        for_others = day_member_notice.day_member_tier_ids(event, visible_tiers)
+        for_others = day_member_notice.day_member_tier_ids(visible_tiers)
         for tier in visible_tiers:
             tier.day_members_allowed = tier.id in for_others  # type: ignore[attr-defined]
             tier._can_purchase = tier.id in eligible_ids  # type: ignore[attr-defined]

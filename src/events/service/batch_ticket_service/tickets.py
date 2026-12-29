@@ -11,7 +11,13 @@ from common.utils import on_commit_independent
 from events.models import Ticket, TicketSaleSource, TicketTier, VenueSeat
 from events.models.discount_code import DiscountCode
 from events.schema import TicketPurchaseItem
-from events.service import checkbox_service, day_membership_service, ticket_number_service
+from events.service import (
+    checkbox_service,
+    day_member_rules,
+    day_member_service,
+    day_membership_service,
+    ticket_number_service,
+)
 from events.service.batch_ticket_service.context import BatchTicketContext
 from events.service.seating.pricing import TicketPrice
 from events.tasks import build_attendee_visibility_flags
@@ -86,7 +92,12 @@ class TicketWriterMixin(BatchTicketContext):
                 tier=tier,
                 user=self.user,
                 status=status,
-                guest_name=(item.guest_name or default_name) if is_lead else (item.guest_name or ""),
+                # A ticket for another person has no holder name: their name is in ``TicketDayMember`` only (#2072).
+                guest_name=""
+                if item.day_member
+                else (item.guest_name or default_name)
+                if is_lead
+                else (item.guest_name or ""),
                 price_paid=line.unit_price if stamp_price_paid else None,
                 discount_code=discount_code if is_lead else None,
                 discount_amount=line.discount_amount if discount_code is not None and is_lead else None,
@@ -131,6 +142,11 @@ class TicketWriterMixin(BatchTicketContext):
             tickets.append(ticket)
 
         created = Ticket.objects.bulk_create(tickets)
+        # Before the grant: a ticket with a person row gives the buyer no membership (#2072).
+        for ticket, item in zip(created, items, strict=True):
+            if item.day_member is not None:
+                person = day_member_rules.clean_person(item.day_member.full_name, item.day_member.email)
+                day_member_service.set_person(ticket, *person)
         # bulk_create skips post_save, so number the tickets issued right away (free / reroute).
         # Lock order: ... Ticket -> MembershipRecord -> TicketNumberSequence, so grant before numbering.
         day_membership_service.on_tickets_issued(created)  # ...and the day-membership grant (ACTIVE only)

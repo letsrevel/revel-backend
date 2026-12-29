@@ -97,7 +97,7 @@ def assert_group_names(event: Event, groups: list[CartGroup]) -> None:
     for group in groups:
         size = group.tier.people_per_ticket
         for index, item in enumerate(group.items):
-            if item.guest_name is not None:
+            if item.guest_name is not None or item.day_member is not None:  # the person's name counts (#2072)
                 continue
             if index % size == 0:
                 if event.require_ticket_names:

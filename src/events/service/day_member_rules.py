@@ -15,6 +15,7 @@ from events.day_member_errors import (
     DayMemberDeclinedError,
     DayMemberDuplicateError,
     DayMemberIsBuyerError,
+    DayMemberLimitError,
     DayMemberNotAllowedError,
 )
 from events.models import Event, Ticket, TicketDayMember
@@ -55,7 +56,13 @@ def _mailbox(email: str) -> str:
 
 
 def check_persons(
-    buyer: RevelUser, event: Event, persons: Sequence[PersonPosition], *, exclude_ticket_id: UUID | None = None
+    buyer: RevelUser,
+    event: Event,
+    persons: Sequence[PersonPosition],
+    *,
+    exclude_ticket_id: UUID | None = None,
+    count_held: bool = True,
+    unconfirmed_guest: bool = False,
 ) -> None:
     """Check the persons that one buyer enters for one event. Reads only.
 
@@ -64,6 +71,10 @@ def check_persons(
         event: The event.
         persons: The persons, in the order of the cart.
         exclude_ticket_id: The ticket whose person is replaced.
+        count_held: False checks the persons on their own, without the buyer's stored tickets and declined
+            addresses. For an anonymous caller, who must not learn them.
+        unconfirmed_guest: The buyer pays online and did not prove their address. A held address passes (the
+            register takes one entry per person), and a declined one gets the neutral limit answer.
 
     Raises:
         DayMemberNotAllowedError: The buyer has an account with an unverified email.
@@ -80,12 +91,14 @@ def check_persons(
             tier_id=persons[0].tier_id,
             index=persons[0].index,
         )
-    others = TicketDayMember.objects.filter(ticket__user_id=buyer.pk, ticket__event_id=event.pk).exclude(
-        ticket__status=Ticket.TicketStatus.CANCELLED
-    )
-    if exclude_ticket_id is not None:
-        others = others.exclude(ticket_id=exclude_ticket_id)
-    taken = {_mailbox(email) for email in others.values_list("email", flat=True) if email}
+    taken: set[str] = set()
+    if count_held and not unconfirmed_guest:
+        others = TicketDayMember.objects.filter(ticket__user_id=buyer.pk, ticket__event_id=event.pk).exclude(
+            ticket__status=Ticket.TicketStatus.CANCELLED
+        )
+        if exclude_ticket_id is not None:
+            others = others.exclude(ticket_id=exclude_ticket_id)
+        taken = {_mailbox(email) for email in others.values_list("email", flat=True) if email}
     own = _mailbox(buyer.email)
     for person in persons:
         mailbox = _mailbox(person.email)
@@ -93,7 +106,9 @@ def check_persons(
             raise DayMemberIsBuyerError(tier_id=person.tier_id, index=person.index)
         if mailbox in taken:
             raise DayMemberDuplicateError(tier_id=person.tier_id, index=person.index)
-        if day_member_service.is_declined(buyer.pk, event.pk, person.email):
+        if count_held and day_member_service.is_declined(buyer.pk, event.pk, person.email):
+            if unconfirmed_guest:
+                raise DayMemberLimitError()
             raise DayMemberDeclinedError(tier_id=person.tier_id, index=person.index)
         taken.add(mailbox)
     day_member_service.assert_within_limits(buyer.pk, [person.email for person in persons])

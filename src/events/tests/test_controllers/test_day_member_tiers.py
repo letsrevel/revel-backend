@@ -16,17 +16,14 @@ from events.models import (
     Event,
     MembershipTier,
     Organization,
-    OrganizationQuestionnaire,
     OrganizationStaff,
     TicketTier,
 )
 from events.service import day_member_copy
-from events.service.day_member_notice import day_members_allowed
 from events.service.ticket_tier_deletion_service import delete_ticket_tier
 from mcp_server.tests.conftest import make_token
 from oauth.models import OAuthApplication
 from oauth.tests.conftest import oauth_app, oauth_provider, rsa_private_key_pem  # noqa: F401  (fixtures)
-from questionnaires.models import Questionnaire
 
 pytestmark = pytest.mark.django_db
 
@@ -79,18 +76,6 @@ def _confirm(tier: TicketTier, user: RevelUser, version: str = VERSION) -> DayMe
         user_email=user.email,
         version=version,
         confirmed_at=timezone.now(),
-    )
-
-
-def _questionnaire(
-    organization: Organization,
-    *,
-    status: str = Questionnaire.QuestionnaireStatus.PUBLISHED,
-    kind: str = OrganizationQuestionnaire.QuestionnaireType.ADMISSION,
-) -> OrganizationQuestionnaire:
-    questionnaire = Questionnaire.objects.create(name="Q", status=status)
-    return OrganizationQuestionnaire.objects.create(
-        organization=organization, questionnaire=questionnaire, questionnaire_type=kind
     )
 
 
@@ -274,82 +259,6 @@ class TestConfirmedTier:
         assert (row.tier_id, row.user_id, row.tier_name, row.user_email) == (None, None, "Gone", email)
 
 
-class TestAdmissionQuestionnaire:
-    @pytest.mark.parametrize("on", ["events", "event_series"])
-    def test_refuses_a_limit_above_one(
-        self,
-        organization_owner_client: Client,
-        organization: Organization,
-        event: Event,
-        temp_tier: MembershipTier,
-        on: str,
-    ) -> None:
-        getattr(_questionnaire(organization), on).add(event if on == "events" else event.event_series)
-        tier = _tier(event, temp_tier)
-
-        responses = [
-            _create(organization_owner_client, event, temp_tier, 3, day_member_notice_version=VERSION),
-            _update(organization_owner_client, tier, max_tickets_per_user=3, day_member_notice_version=VERSION),
-        ]
-
-        for response in responses:
-            assert response.status_code == 400, response.content
-            assert list(response.json()["errors"]) == ["max_tickets_per_user"]
-        tier.refresh_from_db()
-        assert tier.max_tickets_per_user == 1
-        assert not TicketTier.objects.filter(name="Day ticket").exists()
-        assert not DayMemberNoticeConfirmation.objects.exists()
-
-    @pytest.mark.parametrize(
-        "status, kind",
-        [
-            (Questionnaire.QuestionnaireStatus.DRAFT, OrganizationQuestionnaire.QuestionnaireType.ADMISSION),
-            (Questionnaire.QuestionnaireStatus.PUBLISHED, OrganizationQuestionnaire.QuestionnaireType.FEEDBACK),
-        ],
-    )
-    def test_unpublished_and_other_types_do_not_count(
-        self,
-        organization_owner_client: Client,
-        organization: Organization,
-        event: Event,
-        temp_tier: MembershipTier,
-        status: str,
-        kind: str,
-    ) -> None:
-        _questionnaire(organization, status=status, kind=kind).events.add(event)
-
-        response = _create(organization_owner_client, event, temp_tier, 3, day_member_notice_version=VERSION)
-
-        assert response.status_code == 200, response.content
-
-    def test_added_later_stops_others_and_does_not_block_edits(
-        self,
-        organization_owner_client: Client,
-        organization_owner_user: RevelUser,
-        organization: Organization,
-        event: Event,
-        temp_tier: MembershipTier,
-    ) -> None:
-        tier = _tier(event, temp_tier, 3)
-        _confirm(tier, organization_owner_user)
-        assert day_members_allowed(tier)
-
-        _questionnaire(organization).events.add(event)
-
-        assert not day_members_allowed(tier)
-        # A client sends the stored limit and grant again with each edit.
-        response = _update(
-            organization_owner_client,
-            tier,
-            name="New",
-            max_tickets_per_user=3,
-            grants_membership_tier_id=str(temp_tier.pk),
-        )
-        assert response.status_code == 200, response.content
-        assert _update(organization_owner_client, tier, max_tickets_per_user=4).status_code == 400
-        assert _update(organization_owner_client, tier, max_tickets_per_user=1).status_code == 200
-
-
 def _public_tiers(event: Event) -> tuple[dict[str, bool], list[str]]:
     """``day_members_allowed`` by tier name, and the SQL of the public listing for an anonymous viewer."""
     with CaptureQueriesContext(connection) as queries:
@@ -395,7 +304,7 @@ class TestListings:
         allowed, sql = _public_tiers(event)
 
         assert all(allowed.values()) and len(allowed) == count
-        assert len(sql) - len(base) == 2  # the questionnaire and the confirmations
+        assert len(sql) - len(base) == 1  # the confirmations
 
     @pytest.mark.parametrize("count", [1, 10])
     def test_organizer_list_queries(

@@ -4,6 +4,7 @@ import typing as t
 from decimal import Decimal
 from uuid import UUID
 
+from django.utils.translation import gettext_lazy as _
 from ninja import Schema
 from pydantic import EmailStr, Field, StringConstraints, field_validator, model_validator
 
@@ -52,10 +53,10 @@ class TicketPurchaseItem(Schema):
         return v or None
 
     @model_validator(mode="after")
-    def _day_member_not_ready(self) -> t.Self:
-        """Refuse a person until the checkout stores them (#2072, T6): ignored, the ticket would be the buyer's own."""
-        if self.day_member is not None:
-            raise ValueError("Not implemented yet.")
+    def _person_has_no_guest_name(self) -> t.Self:
+        """A ticket for another person has no holder name: their name is stored with the person only (#2072)."""
+        if self.day_member is not None and self.guest_name is not None:
+            raise ValueError(str(_("Do not send a holder name for a ticket with another person.")))
         return self
 
 
