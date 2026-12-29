@@ -11,7 +11,7 @@ import pytest
 from django.conf import settings as django_settings
 from django.core.cache import cache
 from django.db import connection, transaction
-from django.test import TestCase, TransactionTestCase, override_settings
+from django.test import TransactionTestCase, override_settings
 from django.test.client import Client
 from django.utils import timezone, translation
 from oauth2_provider.models import AccessToken, set_token_value
@@ -65,18 +65,21 @@ REAL_COMMIT_FIXTURES = frozenset(
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_runtest_setup(item: pytest.Item) -> None:
-    """Refuse a test that commits for real: its table flush would empty the shared world of the later tests."""
+    """Refuse a test that would destroy the shared world of the later tests.
+
+    A real commit is cleaned up with a flush of all tables. A Django ``TestCase`` class closes the connection.
+    """
     marker = item.get_closest_marker("django_db")
     transactional = marker is not None and (
         any(marker.args[:2]) or any(marker.kwargs.get(key) for key in ("transaction", "reset_sequences"))
     )
     cls = getattr(item, "cls", None)
-    is_transaction_case = cls is not None and issubclass(cls, TransactionTestCase) and not issubclass(cls, TestCase)
-    if transactional or is_transaction_case or REAL_COMMIT_FIXTURES & set(getattr(item, "fixturenames", ())):
+    django_case = cls is not None and issubclass(cls, TransactionTestCase)  # the base of ``TestCase`` too
+    if transactional or django_case or REAL_COMMIT_FIXTURES & set(getattr(item, "fixturenames", ())):
         pytest.fail(
-            f"{item.nodeid} uses real commits (transaction=True). The tests in src/mcp_server/tests share one world "
-            "in an open transaction, and the flush of this test would empty it. Use "
-            "django_capture_on_commit_callbacks(execute=True), or move the test to another package.",
+            f"{item.nodeid} uses real commits (transaction=True) or a Django TestCase class. The tests in "
+            "src/mcp_server/tests share one world in an open transaction, and this test would destroy it. Use a plain "
+            "test with django_capture_on_commit_callbacks(execute=True), or move the test to another package.",
             pytrace=False,
         )
 
