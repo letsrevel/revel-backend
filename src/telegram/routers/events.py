@@ -22,6 +22,7 @@ from events.service import event_service, organization_service, whitelist_servic
 from events.service.event_manager import EligibilityService, EventManager, NextStep, UserIsIneligibleError
 from events.service.membership_manager import MembershipApplicationIneligibleError
 from events.service.waitlist_service import enqueue_waitlist_processing
+from events.utils.attendance import has_place
 from telegram.keyboards import PENDING_STATUS_CALLBACK, get_event_eligible_keyboard
 from telegram.middleware import AuthorizationMiddleware
 from telegram.models import TelegramUser
@@ -227,6 +228,17 @@ async def cb_handle_join_waitlist(callback: CallbackQuery, user: RevelUser, tg_u
         # join the waitlist and squat scarce capacity via PENDING offers (and waitlist invisible
         # events), since waitlist selection trusts membership without re-checking eligibility.
         eligibility = await sync_to_async(lambda: EligibilityService(user, event).check_eligibility())()
+        waitlist_next_steps = {NextStep.JOIN_WAITLIST, NextStep.WAIT_FOR_OPEN_SPOT}
+        # A gate that blocks the user (a ban, for example) answers first, below.
+        if (eligibility.allowed or eligibility.next_step in waitlist_next_steps) and await sync_to_async(has_place)(
+            event.id, user.id
+        ):
+            await callback.message.answer(
+                f"ℹ️ You are already attending <b>{escape(event.name)}</b>!", parse_mode="HTML"
+            )
+            await callback.answer()
+            return
+
         if eligibility.allowed:
             await callback.message.answer(
                 f"✅ <b>{escape(event.name)}</b> has spots available — you can register directly!",
@@ -235,7 +247,7 @@ async def cb_handle_join_waitlist(callback: CallbackQuery, user: RevelUser, tg_u
             await callback.answer()
             return
 
-        if eligibility.next_step not in {NextStep.JOIN_WAITLIST, NextStep.WAIT_FOR_OPEN_SPOT}:
+        if eligibility.next_step not in waitlist_next_steps:
             await callback.message.answer(
                 f"❌ Sorry, you are not eligible to join the waitlist for <b>{escape(event.name)}</b>.\n\n"
                 f"Reason: {eligibility.reason}",

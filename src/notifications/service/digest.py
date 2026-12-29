@@ -6,19 +6,22 @@ import typing as t
 from datetime import datetime, timedelta
 
 import structlog
-from django.db.models import QuerySet
+from django.db.models import Q, QuerySet
 from django.template.loader import render_to_string
 from django.utils import timezone, translation
 from django.utils.translation import ngettext
 
 from accounts.models import RevelUser
 from common.utils import render_plain_text
-from notifications.enums import DeliveryChannel, DeliveryStatus, NotificationType
+from notifications.enums import MANDATORY_TYPES, TRANSACTIONAL_TYPES, DeliveryChannel, NotificationType
 from notifications.models import Notification, NotificationPreference
 from notifications.service.preferences import get_or_create_preferences
 from notifications.utils import drop_gfm_tilde_escape, map_outside_code_spans
 
 logger = structlog.get_logger(__name__)
+
+# How long the dispatcher has to record the email of a type that never waits for the digest.
+_IMMEDIATE_EMAIL_GRACE = timedelta(hours=1)
 
 
 class DigestNotification(t.TypedDict):
@@ -263,8 +266,9 @@ def get_pending_notifications_for_digest(user: RevelUser, since: datetime) -> Qu
     """Get notifications pending digest delivery.
 
     Only returns notifications that:
-    - Were created since `since` timestamp
-    - Have no successful email delivery yet
+    - Were created since `since` timestamp. For a type that never waits, the window is one hour earlier: the
+      email of a fresh one may not be recorded yet, and the next digest takes one that never got an email
+    - Have no email delivery in any status (that email is on its way, or ``retry_failed_deliveries`` owns it)
     - User hasn't marked as read
 
     Args:
@@ -274,13 +278,14 @@ def get_pending_notifications_for_digest(user: RevelUser, since: datetime) -> Qu
     Returns:
         QuerySet of pending notifications
     """
+    immediate = Q(notification_type__in=MANDATORY_TYPES | TRANSACTIONAL_TYPES)
+    immediate_window = Q(
+        created_at__gte=since - _IMMEDIATE_EMAIL_GRACE, created_at__lt=timezone.now() - _IMMEDIATE_EMAIL_GRACE
+    )
     return (
-        Notification.objects.filter(user=user, created_at__gte=since, read_at__isnull=True)
-        .exclude(
-            # Exclude if email was already sent
-            deliveries__channel=DeliveryChannel.EMAIL,
-            deliveries__status=DeliveryStatus.SENT,
-        )
+        Notification.objects.filter(user=user, read_at__isnull=True)
+        .filter((~immediate & Q(created_at__gte=since)) | (immediate & immediate_window))
+        .exclude(deliveries__channel=DeliveryChannel.EMAIL)
         .order_by("created_at")
     )
 

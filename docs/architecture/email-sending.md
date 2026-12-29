@@ -155,8 +155,9 @@ email anyway, so the email delivery is marked failed and the in-app notification
 | `account_banned` | The user must learn why they lost access |
 | `system_announcement` | Terms of service, privacy policy and platform-wide notices |
 
-`TRANSACTIONAL_TYPES` is a wider set: it also holds the opt-out-able `staff_*` alert types, the
-custom-domain owner types, `staff_payment_disputed` and `staff_banned_buyer_paid`. Those skip the digest but are **not**
+`TRANSACTIONAL_TYPES` is a wider set: it also holds the opt-out-able staff ticket and payment alerts, `refund_failed`, the
+custom-domain and webhook-destination owner types, `membership_invitation_received`, and the types with a deadline
+(`event_reminder`, `event_cancelled`, `event_updated`, `waitlist_spot_available`). Those skip the digest but are **not**
 mandatory. Mandatory types get the preferences-page `List-Unsubscribe` with no one-click header.
 
 !!! danger "`system_announcement` is never promotional"
@@ -172,14 +173,20 @@ which the dispatcher, the email channel and the digest all use.
 
 - **Silence all** (`silence_all_notifications`) stops every non-mandatory notification on every
   channel, in-app included. Mandatory types still arrive.
-- **Email channel off** stops email for every non-mandatory type.
+- **Email channel off** stops email for every non-mandatory type, except a type whose per-type channels include email.
 - **Per-type toggles** disable one type, or pin its channels.
 - **Unsubscribe page** (the footer link, `{frontend}/unsubscribe?token=…`): the user edits the
   global fields (silence, channels, digest) and only the fields they submit change. It no longer
   copies the submitted channels onto every type, which used to make a later re-enable ineffective.
   Migration `0028_unpin_unsubscribe_overrides` undoes those old per-type pins.
 - **Digest**: on an hourly, daily or weekly digest, types that are neither mandatory nor
-  transactional create the in-app notification now and their email waits for the digest. The digest only contains types the user
+  transactional go out by in-app and Telegram now and their email waits for the digest. When the email channel is off,
+  there is no digest, so an email that a per-type override asks for goes out at once. The digest leaves out every
+  notification that already has an email delivery, whatever its status: a failed one belongs to
+  `retry_failed_deliveries`, which takes failures of the last 24 hours with fewer than 5 attempts and no suppressed
+  address. After that, the email is not sent again. For a type that never waits for the digest, the period that the digest covers is one hour
+  earlier: the dispatcher may not have recorded the email of a fresh notification yet. One that still has no email
+  delivery after that hour is in the next digest, if it is still unread. The digest only contains types the user
   may still be emailed, and skips users who silenced everything, turned email off, or whose
   address is suppressed. Mandatory and transactional types (`MANDATORY_TYPES | TRANSACTIONAL_TYPES`) never wait for the digest.
 

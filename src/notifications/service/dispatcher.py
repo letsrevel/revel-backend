@@ -160,14 +160,15 @@ def determine_delivery_channels(user: RevelUser, notification_type: str) -> list
     if not settings.FEATURE_TELEGRAM:
         channels = [c for c in channels if c != DeliveryChannel.TELEGRAM]
 
-    # On a digest cadence, only the in-app notification is created now; the email is
-    # bundled into the periodic digest sweep. Mandatory and transactional types (receipts,
-    # bans, platform notices, staff ticket alerts) never wait for the digest (issue #506, #1030).
+    # A digest delays only the email: the periodic sweep bundles it. Mandatory and transactional types
+    # never wait (#506, #1030). The sweep skips users with email off globally, so an email that a
+    # per-type override asks for goes out now.
     if (
         notification_type not in MANDATORY_TYPES | TRANSACTIONAL_TYPES
         and prefs.digest_frequency != NotificationPreference.DigestFrequency.IMMEDIATE
+        and DeliveryChannel.EMAIL in prefs.enabled_channels
     ):
-        channels = [DeliveryChannel.IN_APP] if DeliveryChannel.IN_APP in channels else []
+        channels = [c for c in channels if c != DeliveryChannel.EMAIL]
 
     logger.debug(
         "determined_delivery_channels",

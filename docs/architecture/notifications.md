@@ -99,8 +99,8 @@ The following notification types are supported across all channels:
 ### Transactional types (bypass the digest)
 
 The **transactional** types (`TRANSACTIONAL_TYPES` in `notifications/enums.py`) are the
-payment, ticket and subscription lifecycle types. They are time- and money-sensitive, so they
-**always deliver immediately and bypass the digest cadence**:
+payment, ticket and subscription lifecycle types, and the event types with a deadline. They are time- and
+money-sensitive, so they **always deliver immediately and bypass the digest cadence**:
 
 - `payment_confirmation`, `ticket_created`, `ticket_cancelled`, `ticket_refunded`, `ticket_refund_failed`
 - `staff_ticket_created`, `staff_ticket_cancelled`, `staff_ticket_refunded`, `staff_payment_disputed`, `staff_banned_buyer_paid`, `refund_failed`
@@ -110,6 +110,9 @@ payment, ticket and subscription lifecycle types. They are time- and money-sensi
   `subscription_cancellation_confirmed`, `subscription_revival_checkout`
 - `membership_payment_requested`
 - `membership_invitation_received` (its link expires, so it must not wait for a digest)
+- `event_reminder`, `event_cancelled`, `event_updated` (the event can start before the next digest). `event_updated` is
+  sent only when the name, start, end, address or city changes
+- `waitlist_spot_available` (the offer expires)
 
 `subscription_renewal_reminder` and `subscription_price_migration_notice` are advance notices
 with days of slack and stay on the digest cadence.
@@ -123,10 +126,12 @@ A subset of these, `MANDATORY_TYPES`, can't be opted out of:
 - `account_banned`, `system_announcement`
 
 See [Email Sending & Opt-Out Policy](email-sending.md#mail-users-cant-opt-out-of). Every other type
-honours the user's digest setting (digest users get the in-app notification now and the email in
-the next digest sweep).
+honours the user's digest setting: the digest delays only the email. In-app and Telegram go out at once, and
+the email waits for the next digest sweep. When the email channel is off, there is no digest, and an email that a
+per-type setting asks for goes out at once.
 
-The `staff_*` alert types, the two `org_custom_domain_*` owner types and the two `webhook_destination_*` owner types are transactional (they
+The staff ticket and payment alert types, `refund_failed`, the two `org_custom_domain_*` owner types, the two `webhook_destination_*` owner types,
+`membership_invitation_received`, the three `event_*` types above and `waitlist_spot_available` are transactional (they
 skip the digest) but **not** mandatory: the recipient can opt out of them.
 
 ### Waitlist & Availability
@@ -271,7 +276,7 @@ Users configure their notification preferences per channel and per type. The pre
 
 - **Per-channel toggles**: Enable/disable each channel independently
 - **Per-type toggles**: Fine-grained control over which notifications to receive
-- **Digest mode**: Batch notifications into periodic summaries instead of sending individually (does not apply to the [transactional types](#transactional-types-bypass-the-digest), which always deliver immediately)
+- **Digest mode**: Batch the notification emails into periodic summaries. Telegram and in-app notifications still go out one by one, at once (does not apply to the [transactional types](#transactional-types-bypass-the-digest), which always deliver immediately)
 - **Per-organization announcement mute**: Stop one organization's announcements without touching anything else
 
 !!! info "Defaults"

@@ -590,7 +590,8 @@ If the sweeper run had somehow been missed (broker outage, etc.), the **hourly n
 
 1. Returns **409 Conflict** if the event has capacity right now (the FE should refresh and let the user register directly).
 2. Returns 4xx with `EventUserEligibility` if the user fails any other gate (blacklist, invitation, membership, etc.) — joining the waitlist when you can't claim an offer would be a dead end.
-3. Otherwise creates the `EventWaitList` row idempotently and **self-heals** by enqueuing a processing pass (in case a cancellation landed between page load and click).
+3. Returns 400 if the user already has a place: a YES RSVP, or a ticket that is not cancelled (`has_place` in `events/utils/attendance.py`). An unpaid PENDING ticket counts, because it takes a place in the capacity. A person whom another gate blocks gets the answer of that gate. A person with a place never gets the 409. The Telegram join has the same rule.
+4. Otherwise creates the `EventWaitList` row idempotently and **self-heals** by enqueuing a processing pass (in case a cancellation landed between page load and click).
 
 ### Leaving the waitlist
 

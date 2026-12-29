@@ -34,6 +34,7 @@ from events.service.event_manager import (
 )
 from events.service.ticket_service import UserEventStatus
 from events.service.waitlist_service import enqueue_waitlist_processing
+from events.utils.attendance import has_place
 from questionnaires.models import Questionnaire, QuestionnaireSubmission
 from questionnaires.schema import (
     QuestionnaireSchema,
@@ -201,8 +202,9 @@ class EventPublicAttendanceController(EventPublicBaseController):
 
         Allows users to join the event waitlist when the event is at capacity. Users will be
         notified when spots become available. Returns 400 if the event doesn't have an open
-        waitlist, 409 if the event has available capacity (the FE should refresh and let the
-        user register directly), or a 4xx eligibility error if some other gate blocks the user.
+        waitlist or you already have a place, 409 if the event has available capacity (the FE should
+        refresh and let the user register directly), or a 4xx eligibility error if some other gate
+        blocks the user.
         """
         event = self.get_one(event_id)
 
@@ -218,13 +220,17 @@ class EventPublicAttendanceController(EventPublicBaseController):
         # Run the full eligibility pipeline. We only proceed to join the waitlist
         # when the *only* obstacle is capacity (the user could otherwise register).
         eligibility = EligibilityService(user, event).check_eligibility()
+        waitlist_next_steps = {NextStep.JOIN_WAITLIST, NextStep.WAIT_FOR_OPEN_SPOT}
+        # A gate that blocks the user (a ban, for example) answers first, below.
+        if (eligibility.allowed or eligibility.next_step in waitlist_next_steps) and has_place(event.id, user.id):
+            raise HttpError(400, str(_("You are already attending this event.")))
+
         if eligibility.allowed:
             # Event has capacity right now — the user must have been looking at a
             # stale page. Tell the FE (via 409 Conflict) to refresh and register
             # directly.
             raise HttpError(409, str(_("Event has available capacity. Please refresh and register directly.")))
 
-        waitlist_next_steps = {NextStep.JOIN_WAITLIST, NextStep.WAIT_FOR_OPEN_SPOT}
         if eligibility.next_step not in waitlist_next_steps:
             # Some other gate blocks them (blacklist, invitation required, etc.).
             # They couldn't claim an offer even if they got one.

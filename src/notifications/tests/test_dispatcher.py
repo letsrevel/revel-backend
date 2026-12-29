@@ -124,22 +124,22 @@ class TestDetermineDeliveryChannels:
         assert DeliveryChannel.IN_APP in channels
         assert DeliveryChannel.EMAIL in channels
 
-    def test_returns_only_in_app_for_digest_mode(
+    def test_digest_mode_holds_back_email(
         self,
         regular_user: RevelUser,
     ) -> None:
-        """Test that only in-app channel is used when user wants digest.
+        """Test that email waits when the user wants a digest.
 
-        When digest mode is enabled, non-transactional notifications are created as
-        in-app only. Email delivery happens later via the digest task.
+        When digest mode is enabled, a non-transactional notification gets no email now.
+        Email delivery happens later via the digest task.
         """
         # Arrange - Set user to daily digest
         prefs = regular_user.notification_preferences
         prefs.digest_frequency = NotificationPreference.DigestFrequency.DAILY
         prefs.save()
 
-        # Act - EVENT_REMINDER is not transactional, so it waits for the digest
-        channels = determine_delivery_channels(regular_user, NotificationType.EVENT_REMINDER)
+        # Act - EVENT_OPEN is not transactional, so its email waits for the digest
+        channels = determine_delivery_channels(regular_user, NotificationType.EVENT_OPEN)
 
         # Assert
         assert channels == [DeliveryChannel.IN_APP]

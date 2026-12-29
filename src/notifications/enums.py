@@ -237,6 +237,12 @@ TRANSACTIONAL_TYPES: frozenset[str] = frozenset(
         # The invitation expires, so it must not wait for a digest sweep.
         NotificationType.MEMBERSHIP_INVITATION_RECEIVED,
         NotificationType.SUBSCRIPTION_REVIVAL_CHECKOUT,
+        # Time-bound: the event starts or the waitlist offer expires (#2077). EVENT_UPDATED is sent only
+        # when the name, start, end, address or city changes. Users can still switch these off.
+        NotificationType.EVENT_REMINDER,
+        NotificationType.EVENT_CANCELLED,
+        NotificationType.EVENT_UPDATED,
+        NotificationType.WAITLIST_SPOT_AVAILABLE,
     }
 )
 
