@@ -13,6 +13,7 @@ from events.schema import (
     EventDietarySummarySchema,
 )
 from events.service.holder_visibility import known_holder_q
+from events.utils.attendance import attending_user_ids
 
 
 def _is_attending(event: Event, user: RevelUser) -> bool:
@@ -50,13 +51,8 @@ def get_event_dietary_summary(event: Event, user: RevelUser) -> EventDietarySumm
     show_counts = event.can_user_see_attendee_count(user)
     # The same attendees for every viewer who gets here; the is_public flag controls the visibility. Accounts whose
     # only link to the organization is staff-originated are left out: their data is not theirs to show.
-    attendees = (
-        RevelUser.objects.filter(
-            Q(tickets__event=event, tickets__status__in=Ticket.ATTENDING_STATUSES)
-            | Q(rsvps__event=event, rsvps__status=EventRSVP.RsvpStatus.YES)
-        )
-        .filter(known_holder_q(event.organization_id, OuterRef("pk")))
-        .distinct()
+    attendees = RevelUser.objects.filter(id__in=attending_user_ids(event.pk)).filter(
+        known_holder_q(event.organization_id, OuterRef("pk"))
     )
 
     # Build filter for visibility

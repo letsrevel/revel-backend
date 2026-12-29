@@ -17,4 +17,4 @@ def get_event_attendee_list(event: Event, viewer: RevelUser) -> QuerySet[RevelUs
     attendees = event.attendees(viewer)
     if viewer.is_superuser or viewer.is_staff or event.organization.is_owner_or_staff(viewer):
         attendees = attendees.filter(known_holder_q(event.organization_id, OuterRef("pk")))
-    return attendees.distinct()
+    return attendees
