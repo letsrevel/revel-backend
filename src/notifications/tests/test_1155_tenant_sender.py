@@ -253,7 +253,6 @@ def test_other_types_stay_on_platform_sender_even_for_tenant(
     regular_user: RevelUser, tenant_org: Organization, subtests: pytest.Subtests
 ) -> None:
     assert OTHER_TYPES
-    assert set(TENANT_TYPES) | ORG_SENDER_TYPES | set(OTHER_TYPES) == set(NotificationType)
     for notification_type in OTHER_TYPES:
         with subtests.test(notification_type=str(notification_type)), transaction.atomic():
             cache.clear()

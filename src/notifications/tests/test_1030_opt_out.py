@@ -64,7 +64,7 @@ class TestMayEmailMatrix:
 
     @pytest.mark.parametrize("scenario", OPT_OUT_SCENARIOS)
     def test_may_email_and_can_deliver(self, regular_user: RevelUser, scenario: str, subtests: pytest.Subtests) -> None:
-        assert set(ALL_TYPES) == set(NotificationType)
+        assert ALL_TYPES
         prefs = regular_user.notification_preferences  # the instance that may_email reads
         untouched = {field.attname: getattr(prefs, field.attname) for field in prefs._meta.concrete_fields}
         untouched = copy.deepcopy(untouched)

@@ -39,7 +39,9 @@ that transaction. If a worker picks the task up before the request commits, any
   `on_commit` callbacks never fire (and with `CELERY_TASK_ALWAYS_EAGER` the eager task
   never runs). A test asserting the dispatch/side effect must either wrap the trigger in
   the `django_capture_on_commit_callbacks(execute=True)` fixture or be marked
-  `@pytest.mark.django_db(transaction=True)` with a docstring explaining why.
+  `@pytest.mark.django_db(transaction=True)` with a docstring explaining why. The tests in
+  `src/mcp_server/tests` share one world in an open transaction, so that package refuses
+  `transaction=True` and Django `TestCase` classes: use the capture fixture there.
 
 ### Error responses and the request transaction (#1627, #1644)
 
