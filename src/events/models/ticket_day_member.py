@@ -53,8 +53,10 @@ class TicketDayMember(TimeStampedModel):
     class Meta:
         constraints = [
             models.CheckConstraint(
-                # Literal "waiting": keep in sync with State.WAITING (a nested Meta cannot see State).
-                condition=models.Q(state="waiting") | models.Q(full_name="", email="", code__isnull=True),
+                # Literals: keep in sync with State (a nested Meta cannot see it). The random code stays after the
+                # check-in, so that a second scan says "already checked in".
+                condition=models.Q(state="waiting")
+                | (models.Q(full_name="", email="") & (models.Q(state="confirmed") | models.Q(code__isnull=True))),
                 name="day_member_only_waiting_has_data",
             ),
         ]

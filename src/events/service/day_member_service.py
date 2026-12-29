@@ -16,6 +16,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils.crypto import salted_hmac
 
+from accounts.utils.email_normalization import normalize_email_for_matching
 from events.day_member_errors import DayMemberConfirmedError, DayMemberDeclinedError, DayMemberLimitError
 from events.models import Ticket, TicketDayMember, TicketDayMemberErasedReason
 
@@ -53,7 +54,7 @@ def _declined_hash(event_id: UUID, email: str) -> str:
     It is kept to respect the deletion (the same buyer cannot enter the address again for the event) and it
     goes with the clean-up after the event.
     """
-    value = f"{event_id}:{email.strip().casefold()}"
+    value = f"{event_id}:{normalize_email_for_matching(email)}"  # a "+tag" is the same mailbox
     return salted_hmac(_DECLINED_SALT, value, algorithm="sha256").hexdigest()
 
 
@@ -72,7 +73,7 @@ def set_person(ticket: Ticket, full_name: str, email: str) -> tuple[TicketDayMem
     The same name with the same email address (in any case) changes nothing and counts no change.
 
     The caller must hold the row lock of the ticket. The caller also validates the name and the email, runs
-    the checkout rules and counts the 24 h limits (``assert_within_limits``, ``charge``).
+    the checkout rules (``day_member_rules.check_persons``). The 24 h limits are counted when the email is queued.
 
     Args:
         ticket: The locked ticket.
@@ -152,6 +153,20 @@ def erase(row: TicketDayMember, reason: TicketDayMemberErasedReason) -> None:
     )
 
 
+def confirm(row: TicketDayMember) -> None:
+    """The person checked in: the register has the only copy of their data now.
+
+    The caller must hold the row locks of the ticket and of the row, and has checked that the person waits.
+
+    Args:
+        row: The locked row.
+    """
+    row.full_name = ""
+    row.email = ""
+    row.state = TicketDayMember.State.CONFIRMED  # the code stays: a second scan says "already checked in"
+    row.save(update_fields=["full_name", "email", "state", "updated_at"])
+
+
 @transaction.atomic
 def erase_by_token(token: str) -> TicketDayMember | None:
     """The person deletes their data with the link.
@@ -186,7 +201,7 @@ def _buyer_key(buyer_id: UUID) -> str:
 
 def _email_key(email: str) -> str:
     # A keyed hash: no address in the cache.
-    digest = salted_hmac(_LIMIT_SALT, email.strip().casefold(), algorithm="sha256").hexdigest()
+    digest = salted_hmac(_LIMIT_SALT, normalize_email_for_matching(email), algorithm="sha256").hexdigest()
     return f"day-member-email:{digest}"
 
 

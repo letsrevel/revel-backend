@@ -57,7 +57,7 @@ EMAIL_SUBJECT_UNNAMED_BUYER = _("Your ticket for {event}")
 EMAIL_UNNAMED_BUYER = _("Someone who bought tickets")
 EMAIL_UNNAMED_BUYER_INLINE = _("the person who bought the ticket")
 EMAIL_INTRO = _(
-    "{buyer} bought a ticket for you for {event} ({date}, {place}) and gave us your name and email address "
+    "{buyer} bought a ticket for you for {event} ({details}) and gave us your name and email address "
     "so that we can send it to you."
 )
 EMAIL_OPEN_TICKET = _("Open my ticket")
@@ -76,14 +76,37 @@ EMAIL_DELETE = _("Delete my data now")
 EMAIL_AFTER_DELETE = _("The ticket goes back to {buyer}, and you get no further email about this ticket.")
 EMAIL_TEXTS_HEADING = _("Texts you accept at the check-in")
 EMAIL_DATA_HEADING = _("Your data.")
+EMAIL_MEMBERSHIP_NO_TEXTS = _(
+    "This ticket includes a day membership in {organizer}. You become a day member only when you check in at the "
+    "event. By checking in, you join {organizer} for this event. We record the time of the check-in."
+)
+# For ``{controller}`` in EMAIL_DATA: the organizer alone, or with a contact address.
+EMAIL_CONTROLLER = _("{organizer} ({contact})")
+EMAIL_SUPPORT_CONTACT = _("{email}, for {organizer}")
+# For ``{record}`` in EMAIL_DATA.
+EMAIL_RECORD_WITH_TEXTS = _("with the texts above and the time")
+EMAIL_RECORD_NO_TEXTS = _("with the time of the check-in")
 EMAIL_DATA = _(
-    "{organizer} ({organizer_contact}) is responsible for your data. Revel (letsrevel.io) stores it and sends this "
+    "{controller} is responsible for your data. Revel (letsrevel.io) stores it and sends this "
     "email for {organizer}. We hold your name and email address, which we received from {buyer}. They are used "
     "only to send you this ticket, to admit you, and, if you check in, to enter your day membership in "
-    "{organizer}'s member register with the texts above and the time. The legal basis is the legitimate interest "
+    "{organizer}'s member register {record}. The legal basis is the legitimate interest "
     "in delivering a ticket that was ordered for you (Art. 6(1)(f) GDPR) and, after the check-in, your "
     "membership. {organizer}'s staff and our hosting and email providers can see the data. After a check-in the "
     "register entry stays with {organizer}. You can ask {organizer} for access, correction or deletion, you can "
     "object, and you can complain to a data protection authority (in Austria: dsb.gv.at). Details: {privacy_url}."
 )
 EMAIL_SERVICE_NOTE = _("This is a one-time service message about your ticket. You will receive no advertising.")
+
+# The email to a buyer without a login, with the link to the page of their tickets for other people.
+BUYER_SUBJECT = _("Your tickets for other people: {event}")
+BUYER_INTRO_PURCHASE = _(
+    "You bought tickets for other people for {event}. On your page you can see them and correct a name or an "
+    "email address."
+)
+BUYER_INTRO_DELETED = _(
+    "A person deleted their data from a ticket that you bought for {event}. The ticket is still yours. On your "
+    "page you can enter another person until the event ends."
+)
+BUYER_OPEN = _("Open my page")
+BUYER_NOTE = _("Do not forward this email: everyone with this link can see and change these tickets.")
