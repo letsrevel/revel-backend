@@ -14,6 +14,7 @@ from common.schema import ErrorDetail
 from common.throttling import WriteThrottle
 from events import models, schema
 from events.controllers.permissions import CanPurchaseTicket
+from events.schema.day_member import DayMemberErrorSchema
 from events.service import (
     capacity_waiver,
     discount_code_service,
@@ -141,12 +142,13 @@ class EventPublicTicketsController(EventPublicBaseController):
         url_name="multi_tier_checkout",
         response={
             200: schema.BatchCheckoutResponse,
-            400: EventUserEligibility | ErrorDetail | schema.CheckboxErrorSchema,
+            400: EventUserEligibility | ErrorDetail | schema.CheckboxErrorSchema | DayMemberErrorSchema,
             404: ErrorDetail,
             # A cart sector deleted during the checkout (#1810), or a changed checkbox.
             409: schema.CheckboxErrorSchema | ErrorDetail,
             # Paid cart for an organizer whose country blocks paid ticketing (EU layer 1).
             422: ErrorDetail,
+            429: DayMemberErrorSchema | ErrorDetail,
         },
         auth=I18nJWTAuth(),
         throttle=WriteThrottle(),

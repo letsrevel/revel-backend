@@ -18,6 +18,7 @@ from common.controllers import DistinctSearching, UserAwareController
 from common.signing import get_file_url
 from common.throttling import UserDefaultThrottle, WriteThrottle
 from events import filters, models, schema
+from events.schema.day_member import DayMemberErrorSchema, DayMemberInput
 from events.service import dashboard_service, event_service, ticket_group, ticket_guest_name_service
 from events.service.attendee_invoice_service import ensure_credit_note_pdf_exists, ensure_pdf_exists
 from oauth.permissions import RequireScope
@@ -252,6 +253,25 @@ class DashboardController(UserAwareController):
         get_object_or_404(models.Ticket.objects.all(), pk=ticket_group.lead_id(ticket), user=self.user())
         ticket_guest_name_service.update_guest_name(ticket, payload.guest_name)
         return ticket_group.lead_with_members(ticket)
+
+    @route.put(
+        "/tickets/{ticket_id}/day-member",
+        url_name="dashboard_set_ticket_day_member",
+        auth=I18nJWTAuth(),  # session only, as for the guest name above
+        response={
+            200: schema.UserTicketSchema,
+            400: DayMemberErrorSchema,
+            409: DayMemberErrorSchema,
+            429: DayMemberErrorSchema,
+        },
+        throttle=WriteThrottle(),
+    )
+    def set_ticket_day_member(self, ticket_id: UUID, payload: DayMemberInput) -> models.Ticket:
+        """Enter another person for a ticket bought for someone else, or correct the data (#2072).
+
+        A new name or email sends one new email. The same name and email changes nothing.
+        """
+        raise HttpError(501, "Not implemented yet.")
 
     @route.get(
         "/invitation-requests",

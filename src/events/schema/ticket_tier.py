@@ -30,6 +30,7 @@ from events.utils.refund_policy import (
 from events.utils.tier_pricing import painted_categories, parse_price_map, unsellable_zone_ids
 
 from .checkbox import CheckboxesEditSchema, CheckboxSchema
+from .day_member import DayMemberNoticeConfirmationSchema, DayMemberNoticeInput
 from .organization import MembershipTierSchema
 from .venue import TierPricingGapSchema, TierUnsellableZoneSchema, VenueSchema, VenueSectorSchema
 
@@ -338,6 +339,7 @@ class EventTicketTierSchema(TicketTierSchema):
     """A tier in the tier list of ONE event. Nested and cross-event tiers never carry the checkbox texts."""
 
     checkboxes: list[CheckboxSchema] = []
+    day_members_allowed: bool = False  # the buyer may enter other people (#2072)
 
 
 # ---- TicketTier Schemas for Admin CRUD ----
@@ -366,7 +368,7 @@ class TicketTierPriceValidationMixin(Schema):
         return self
 
 
-class TicketTierCreateSchema(TicketTierPriceValidationMixin, CheckboxesEditSchema):
+class TicketTierCreateSchema(TicketTierPriceValidationMixin, CheckboxesEditSchema, DayMemberNoticeInput):
     name: OneToOneFiftyString
     description: StrippedString | None = None
     visibility: TicketTier.Visibility = TicketTier.Visibility.PUBLIC
@@ -459,7 +461,7 @@ class TicketTierCreateSchema(TicketTierPriceValidationMixin, CheckboxesEditSchem
         return self
 
 
-class TicketTierUpdateSchema(TicketTierPriceValidationMixin, CheckboxesEditSchema):
+class TicketTierUpdateSchema(TicketTierPriceValidationMixin, CheckboxesEditSchema, DayMemberNoticeInput):
     name: OneToOneFiftyString | None = None
     description: StrippedString | None = None
     visibility: TicketTier.Visibility | None = None
@@ -596,6 +598,7 @@ class TicketTierDetailSchema(ModelSchema):
     unsellable_zones: list[TierUnsellableZoneSchema] = Field(default_factory=list)
     external_sales: list[ExternalSalesSchema] = Field(default_factory=list)
     checkboxes: list[CheckboxSchema] = []
+    day_member_notice: DayMemberNoticeConfirmationSchema | None = None
 
     class Meta:
         model = TicketTier

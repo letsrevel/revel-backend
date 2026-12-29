@@ -18,6 +18,8 @@ TIER_RULE = (
     "(price is per ticket, capacity counts people)."
 )
 TIER = "`tier_id` is the tier id from list_ticket_tiers."
+# The organizer confirms the notice about other people's data in Revel, never through a tool (#2072).
+NOTICE_HIDDEN = frozenset({"day_member_notice_version"})
 CODE = "`code_id` is the discount code id from list_discount_codes."
 
 
@@ -45,6 +47,7 @@ TICKET_TOOLS: tuple[Tool, ...] = (
         "POST",
         confirm=unless_true(TIER_NOTICE, "sales_paused"),
         keep=TIER_KEEP,
+        hidden=NOTICE_HIDDEN,
     ),
     write(
         "update_ticket_tier",
@@ -55,6 +58,7 @@ TICKET_TOOLS: tuple[Tool, ...] = (
         "PUT",
         confirm=unless_true(TIER_NOTICE, "sales_paused"),
         keep=TIER_KEEP,
+        hidden=NOTICE_HIDDEN,
     ),
     write(
         "reorder_ticket_tiers",
