@@ -1,7 +1,7 @@
 """A refund that Revel created, settled after account deletion removed its ticket.
 
-The account deletion goes through the API and its task and after-commit steps run only after a real
-commit, so every test here needs ``@pytest.mark.django_db(transaction=True)``.
+The account deletion goes through the API, and its task runs as an after-commit step. The helpers run
+those steps with ``TestCase.captureOnCommitCallbacks(execute=True)``.
 """
 
 import hashlib
@@ -16,6 +16,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from django.db import transaction
+from django.test import TestCase
 from django.test.client import Client
 from structlog.testing import capture_logs
 
@@ -36,7 +37,7 @@ from notifications.enums import NotificationType
 from notifications.models import Notification
 from notifications.service.templates.registry import get_template
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = pytest.mark.django_db
 
 Factory = t.Callable[[timedelta], Event]
 
@@ -78,13 +79,20 @@ def _post_webhook(event_type: str, obj: dict[str, t.Any], event_id: str, account
     )
     timestamp = int(time.time())
     signature = hmac.new(_SECRET.encode(), f"{timestamp}.{body}".encode(), hashlib.sha256).hexdigest()
-    response = Client().post(
-        "/api/stripe/webhook",
-        data=body,
-        content_type="application/json",
-        HTTP_STRIPE_SIGNATURE=f"t={timestamp},v1={signature}",
-    )
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        response = Client().post(
+            "/api/stripe/webhook",
+            data=body,
+            content_type="application/json",
+            HTTP_STRIPE_SIGNATURE=f"t={timestamp},v1={signature}",
+        )
     assert response.status_code == 200, response.content
+
+
+def _delete_account(user: RevelUser) -> None:
+    """Delete the account through the API and run its after-commit steps."""
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        delete_through_api(user)
 
 
 def _issue_refund(payment: Payment, stripe_id: str = "re_removed") -> dict[str, t.Any]:
@@ -138,7 +146,7 @@ def removed_refund(
     """An open refund of a cancelled ticket whose buyer then deleted the account."""
     ticket = make_ticket(holder, ended_event_factory(-timedelta(days=5)), status=Ticket.TicketStatus.CANCELLED)
     refund = _issue_refund(make_payment(ticket))
-    delete_through_api(holder)
+    _delete_account(holder)
     assert not Ticket.objects.filter(pk=ticket.pk).exists()
     assert not Refund.objects.exists()
     return refund
@@ -181,7 +189,7 @@ def test_a_failure_that_was_reported_before_the_deletion_is_not_reported_again(
     failed = _settled(_issue_refund(make_payment(ticket)), "failed")
     _post_webhook("refund.updated", failed, "evt_updated")
     assert len(_failures()) == 1
-    delete_through_api(holder)
+    _delete_account(holder)
     assert not Ticket.objects.filter(pk=ticket.pk).exists()
 
     _post_webhook("refund.failed", failed, "evt_failed")
@@ -285,7 +293,7 @@ def mixed_purchase(
         Payment.objects.filter(user=holder).update(stripe_payment_intent_id=intent)
         cancelled.refresh_from_db()
         refund = _issue_refund(cancelled)
-        delete_through_api(holder)
+        _delete_account(holder)
         assert not Payment.objects.filter(pk=cancelled.pk).exists()
         assert Payment.objects.filter(stripe_payment_intent_id=intent).count() == kept
         for payment in payments:

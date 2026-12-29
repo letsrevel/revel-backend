@@ -95,14 +95,10 @@ def export_org_questionnaire(
 # --- Questionnaire Export Endpoint Tests ---
 
 
-@pytest.mark.django_db(transaction=True)
 class TestExportSubmissionsEndpoint:
     """Tests for POST /questionnaires/{id}/submissions/export.
 
-    Uses ``transaction=True`` because the underlying service schedules the
-    export task via ``transaction.on_commit``. In default pytest-django mode
-    the wrapping transaction is rolled back and the callback never fires,
-    breaking the ``mock_task.delay`` assertions.
+    The task is patched. Its ``on_commit`` dispatch does not run here.
     """
 
     @patch("events.tasks.generate_questionnaire_export_task")
@@ -111,6 +107,7 @@ class TestExportSubmissionsEndpoint:
         mock_task: t.Any,
         export_owner_client: Client,
         export_org_questionnaire: OrganizationQuestionnaire,
+        export_owner: RevelUser,
     ) -> None:
         """Owner should receive 202 and a FileExport object."""
         url = reverse(
@@ -124,22 +121,6 @@ class TestExportSubmissionsEndpoint:
         assert "id" in data
         assert data["status"] == "PENDING"
         assert data["export_type"] == "questionnaire_submissions"
-
-    @patch("events.tasks.generate_questionnaire_export_task")
-    def test_creates_file_export_record(
-        self,
-        mock_task: t.Any,
-        export_owner_client: Client,
-        export_org_questionnaire: OrganizationQuestionnaire,
-        export_owner: RevelUser,
-    ) -> None:
-        """A FileExport record should be created in the database."""
-        url = reverse(
-            "api:export_submissions",
-            kwargs={"org_questionnaire_id": export_org_questionnaire.id},
-        )
-        response = export_owner_client.post(url, content_type="application/json")
-        data = response.json()
 
         export = FileExport.objects.get(pk=data["id"])
         assert export.requested_by == export_owner
@@ -173,14 +154,10 @@ class TestExportSubmissionsEndpoint:
 # --- Attendee Export Endpoint Tests ---
 
 
-@pytest.mark.django_db(transaction=True)
 class TestExportAttendeesEndpoint:
     """Tests for POST /event-admin/{event_id}/export-attendees.
 
-    Uses ``transaction=True`` because the underlying service schedules the
-    export task via ``transaction.on_commit``. In default pytest-django mode
-    the wrapping transaction is rolled back and the callback never fires,
-    breaking the ``mock_task.delay`` assertions.
+    The task is patched. Its ``on_commit`` dispatch does not run here.
     """
 
     @patch("events.tasks.generate_attendee_export_task")
@@ -189,6 +166,7 @@ class TestExportAttendeesEndpoint:
         mock_task: t.Any,
         export_owner_client: Client,
         export_event: Event,
+        export_owner: RevelUser,
     ) -> None:
         """Owner should receive 202 and a FileExport object."""
         url = reverse("api:export_attendees", kwargs={"event_id": export_event.id})
@@ -199,19 +177,6 @@ class TestExportAttendeesEndpoint:
         assert "id" in data
         assert data["status"] == "PENDING"
         assert data["export_type"] == "attendee_list"
-
-    @patch("events.tasks.generate_attendee_export_task")
-    def test_creates_file_export_record(
-        self,
-        mock_task: t.Any,
-        export_owner_client: Client,
-        export_event: Event,
-        export_owner: RevelUser,
-    ) -> None:
-        """A FileExport record should be created in the database."""
-        url = reverse("api:export_attendees", kwargs={"event_id": export_event.id})
-        response = export_owner_client.post(url, content_type="application/json")
-        data = response.json()
 
         export = FileExport.objects.get(pk=data["id"])
         assert export.requested_by == export_owner

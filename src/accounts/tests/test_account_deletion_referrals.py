@@ -155,16 +155,19 @@ def _deletion_token(user: RevelUser) -> str:
 # ---------------------------------------------------------------------------
 
 
-# transaction=True: confirm_account_deletion dispatches delete_user_account via transaction.on_commit.
-@pytest.mark.django_db(transaction=True)
 def test_referred_user_deletion_is_silent_and_keeps_referrer_history(
-    referrer: RevelUser, referred: RevelUser, referral: Referral
+    referrer: RevelUser,
+    referred: RevelUser,
+    referral: Referral,
+    django_capture_on_commit_callbacks: t.Any,
 ) -> None:
     """B signed up with A's code: deletion needs no force and leaves A's payout history intact."""
     paid = _payout(referral, _Status.PAID, "20.00")
     referred_id = referred.id
 
-    account_service.confirm_account_deletion(_deletion_token(referred))
+    # confirm_account_deletion dispatches delete_user_account on commit.
+    with django_capture_on_commit_callbacks(execute=True):
+        account_service.confirm_account_deletion(_deletion_token(referred))
 
     assert not RevelUser.objects.filter(id=referred_id).exists()
     # The referral row carries A's payout, so it survives with referred_user nulled.
