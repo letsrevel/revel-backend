@@ -138,6 +138,8 @@ class GuestCheckoutGroupPayload(Schema):
     price_category_id: UUID4 | None = None
     accessible_required: bool = False
     checkboxes: list[CheckboxTick] = Field(default_factory=list)  # the boxes of this tier
+    # #2072: the positions in `tickets` that have a person. Their data is never in the token.
+    persons: list[int] = Field(default_factory=list, exclude_if=lambda v: not v)
 
 
 class GuestTicketJWTPayloadSchema(BaseEmailJWTPayloadSchema):
@@ -181,6 +183,8 @@ class GuestTicketJWTPayloadSchema(BaseEmailJWTPayloadSchema):
     # #2071: the answers to the boxes of the event, and when the buyer gave them. None: a token from before #2071.
     checkboxes: list[CheckboxTick] = Field(default_factory=list)
     checkbox_answered_at: AwareDatetime | None = None
+    # #2072: where the persons wait (`day_member_guest_store`). None: no person, or an earlier token.
+    persons_key: str | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 # Discriminated union for guest action payloads
