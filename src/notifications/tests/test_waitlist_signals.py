@@ -3,12 +3,13 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
+from pytest_django import DjangoCaptureOnCommitCallbacks
 
 from accounts.models import RevelUser
 from events.models import Event, EventWaitList, Ticket, TicketTier
 from notifications.enums import NotificationType
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = pytest.mark.django_db
 
 
 # ===== Helper Fixtures =====
@@ -57,6 +58,7 @@ class TestTicketWaitlistRemoval:
         public_event: Event,
         online_tier: TicketTier,
         member_user: RevelUser,
+        django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
     ) -> None:
         """Test that PENDING tickets with online payment don't remove from waitlist.
 
@@ -67,13 +69,14 @@ class TestTicketWaitlistRemoval:
         EventWaitList.objects.create(event=public_event, user=member_user)
 
         # Act - Create PENDING ticket with online payment
-        Ticket.objects.create(
-            guest_name="Test Guest",
-            event=public_event,
-            user=member_user,
-            tier=online_tier,
-            status=Ticket.TicketStatus.PENDING,
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            Ticket.objects.create(
+                guest_name="Test Guest",
+                event=public_event,
+                user=member_user,
+                tier=online_tier,
+                status=Ticket.TicketStatus.PENDING,
+            )
 
         # Assert - User still on waitlist
         assert EventWaitList.objects.filter(event=public_event, user=member_user).exists()
@@ -83,6 +86,7 @@ class TestTicketWaitlistRemoval:
         public_event: Event,
         online_tier: TicketTier,
         member_user: RevelUser,
+        django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
     ) -> None:
         """Test that ACTIVE tickets with online payment remove from waitlist.
 
@@ -93,13 +97,14 @@ class TestTicketWaitlistRemoval:
         EventWaitList.objects.create(event=public_event, user=member_user)
 
         # Act - Create ACTIVE ticket (payment completed)
-        Ticket.objects.create(
-            guest_name="Test Guest",
-            event=public_event,
-            user=member_user,
-            tier=online_tier,
-            status=Ticket.TicketStatus.ACTIVE,
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            Ticket.objects.create(
+                guest_name="Test Guest",
+                event=public_event,
+                user=member_user,
+                tier=online_tier,
+                status=Ticket.TicketStatus.ACTIVE,
+            )
 
         # Assert - User removed from waitlist
         assert not EventWaitList.objects.filter(event=public_event, user=member_user).exists()
@@ -109,6 +114,7 @@ class TestTicketWaitlistRemoval:
         public_event: Event,
         offline_tier: TicketTier,
         member_user: RevelUser,
+        django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
     ) -> None:
         """Test that PENDING tickets with offline payment remove from waitlist.
 
@@ -119,13 +125,14 @@ class TestTicketWaitlistRemoval:
         EventWaitList.objects.create(event=public_event, user=member_user)
 
         # Act - Create PENDING ticket with offline payment
-        Ticket.objects.create(
-            guest_name="Test Guest",
-            event=public_event,
-            user=member_user,
-            tier=offline_tier,
-            status=Ticket.TicketStatus.PENDING,
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            Ticket.objects.create(
+                guest_name="Test Guest",
+                event=public_event,
+                user=member_user,
+                tier=offline_tier,
+                status=Ticket.TicketStatus.PENDING,
+            )
 
         # Assert - User removed from waitlist
         assert not EventWaitList.objects.filter(event=public_event, user=member_user).exists()
@@ -135,6 +142,7 @@ class TestTicketWaitlistRemoval:
         public_event: Event,
         online_tier: TicketTier,
         member_user: RevelUser,
+        django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
     ) -> None:
         """Test that activating a PENDING ticket removes from waitlist.
 
@@ -143,17 +151,19 @@ class TestTicketWaitlistRemoval:
         """
         # Arrange
         EventWaitList.objects.create(event=public_event, user=member_user)
-        ticket = Ticket.objects.create(
-            guest_name="Test Guest",
-            event=public_event,
-            user=member_user,
-            tier=online_tier,
-            status=Ticket.TicketStatus.PENDING,
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            ticket = Ticket.objects.create(
+                guest_name="Test Guest",
+                event=public_event,
+                user=member_user,
+                tier=online_tier,
+                status=Ticket.TicketStatus.PENDING,
+            )
 
         # Act - Activate the ticket (payment completed)
-        ticket.status = Ticket.TicketStatus.ACTIVE
-        ticket.save()
+        with django_capture_on_commit_callbacks(execute=True):
+            ticket.status = Ticket.TicketStatus.ACTIVE
+            ticket.save()
 
         # Assert - User removed from waitlist
         assert not EventWaitList.objects.filter(event=public_event, user=member_user).exists()
@@ -169,6 +179,7 @@ class TestTicketCancellationNotifications:
         public_event: Event,
         online_tier: TicketTier,
         member_user: RevelUser,
+        django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
     ) -> None:
         """Test that cancelling a ticket doesn't notify when event wasn't full.
 
@@ -196,8 +207,9 @@ class TestTicketCancellationNotifications:
         mock_signal.reset_mock()
 
         # Act - Cancel the ticket (event was already not full)
-        ticket.status = Ticket.TicketStatus.CANCELLED
-        ticket.save()
+        with django_capture_on_commit_callbacks(execute=True):
+            ticket.status = Ticket.TicketStatus.CANCELLED
+            ticket.save()
 
         # Assert - Waitlist was NOT notified (event wasn't full before)
         # Filter for WAITLIST_SPOT_AVAILABLE notifications only (ignore TICKET_CANCELLED)
@@ -217,6 +229,7 @@ def test_offline_refund_notifies_the_waitlist_once(
     member_user: RevelUser,
     nonmember_user: RevelUser,
     regular_user: RevelUser,
+    django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
 ) -> None:
     """The refund saves the cancelled ticket a second time: that save must not notify again."""
     from decimal import Decimal
@@ -243,7 +256,8 @@ def test_offline_refund_notifies_the_waitlist_once(
     )
     EventWaitList.objects.create(event=public_event, user=waitlist_user)
 
-    mark_offline_ticket_refunded(ticket, cancelled_by=regular_user)  # the organization's owner
+    with django_capture_on_commit_callbacks(execute=True):
+        mark_offline_ticket_refunded(ticket, cancelled_by=regular_user)  # the organization's owner
 
     spot_notices = [
         c

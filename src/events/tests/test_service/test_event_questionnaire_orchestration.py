@@ -18,6 +18,7 @@ import pytest
 from django.db import connection
 from django.utils import timezone
 from ninja.errors import HttpError
+from pytest_django import DjangoCaptureOnCommitCallbacks
 
 from accounts.models import RevelUser
 from events.models import Event, EventSeries, Organization, OrganizationQuestionnaire
@@ -339,29 +340,24 @@ class TestReplaceEventSeries:
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.django_db(transaction=True)
 class TestStartSubmissionsExport:
-    """Tests for event_questionnaire_service.start_submissions_export.
-
-    Uses ``transaction=True`` because ``start_submissions_export`` schedules
-    the export task via ``transaction.on_commit``. In default pytest-django
-    mode the wrapping transaction is rolled back and the callback never
-    fires, breaking the ``delay_mock`` assertions.
-    """
+    """Tests for event_questionnaire_service.start_submissions_export."""
 
     def test_creates_export_and_dispatches_task(
         self,
         orchestration_org_questionnaire: OrganizationQuestionnaire,
         orchestration_org: Organization,
+        django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
     ) -> None:
         """A FileExport is created and the generation task is enqueued."""
         from common.models import FileExport
 
         with patch("events.tasks.generate_questionnaire_export_task.delay") as delay_mock:
-            export = event_questionnaire_service.start_submissions_export(
-                orchestration_org_questionnaire,
-                requested_by=orchestration_org.owner,
-            )
+            with django_capture_on_commit_callbacks(execute=True):
+                export = event_questionnaire_service.start_submissions_export(
+                    orchestration_org_questionnaire,
+                    requested_by=orchestration_org.owner,
+                )
 
         assert isinstance(export, FileExport)
         assert export.requested_by_id == orchestration_org.owner.id
@@ -411,18 +407,20 @@ class TestStartSubmissionsExport:
         orchestration_org: Organization,
         orchestration_event: Event,
         orchestration_series: EventSeries,
+        django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
     ) -> None:
         """Supplying both filters raises HTTP 400 and does not enqueue an export."""
         from common.models import FileExport
 
         with patch("events.tasks.generate_questionnaire_export_task.delay") as delay_mock:
-            with pytest.raises(HttpError) as exc_info:
-                event_questionnaire_service.start_submissions_export(
-                    orchestration_org_questionnaire,
-                    requested_by=orchestration_org.owner,
-                    event_id=orchestration_event.id,
-                    event_series_id=orchestration_series.id,
-                )
+            with django_capture_on_commit_callbacks(execute=True):
+                with pytest.raises(HttpError) as exc_info:
+                    event_questionnaire_service.start_submissions_export(
+                        orchestration_org_questionnaire,
+                        requested_by=orchestration_org.owner,
+                        event_id=orchestration_event.id,
+                        event_series_id=orchestration_series.id,
+                    )
 
         assert exc_info.value.status_code == 400
         delay_mock.assert_not_called()
@@ -446,8 +444,3 @@ class TestAnnotatePendingEvaluations:
             OrganizationQuestionnaire.objects.filter(pk=orchestration_org_questionnaire.pk)
         )
         assert getattr(qs.get(), "pending_evaluations_count") == 0
-
-
-# --------------------------------------------------------------------------- #
-# list_ready_submissions
-# --------------------------------------------------------------------------- #

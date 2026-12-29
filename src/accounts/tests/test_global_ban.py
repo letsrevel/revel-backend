@@ -9,6 +9,7 @@ from django.db.models.signals import post_save
 from django.test.client import Client
 from django.utils import timezone
 from ninja.errors import HttpError
+from pytest_django import DjangoCaptureOnCommitCallbacks
 from structlog.testing import capture_logs
 
 from accounts import schema
@@ -200,13 +201,6 @@ class TestDeactivateUserForBan:
     """Tests for deactivate_user_for_ban."""
 
     @patch("notifications.signals.notification_requested")
-    def test_deactivates_active_user(self, mock_signal: MagicMock, target_user: RevelUser) -> None:
-        deactivate_user_for_ban(target_user, reason="Bad behavior")
-        target_user.refresh_from_db()
-        assert target_user.is_active is False
-        mock_signal.send.assert_called_once()
-
-    @patch("notifications.signals.notification_requested")
     def test_skips_staff_user(self, mock_signal: MagicMock, django_user_model: t.Type[RevelUser]) -> None:
         staff = django_user_model.objects.create_user(
             username="staff@example.com",
@@ -271,6 +265,9 @@ class TestDeactivateUserForBan:
     @patch("notifications.signals.notification_requested")
     def test_sends_notification_with_correct_context(self, mock_signal: MagicMock, target_user: RevelUser) -> None:
         deactivate_user_for_ban(target_user, reason="Spam")
+        target_user.refresh_from_db()
+        assert target_user.is_active is False
+        mock_signal.send.assert_called_once()
         call_kwargs = mock_signal.send.call_args[1]
         assert call_kwargs["context"]["ban_reason"] == "Spam"
         assert call_kwargs["user"] == target_user
@@ -482,21 +479,25 @@ class TestGlobalBanSignal:
         )
         mock_deactivate.assert_called_once()
 
-    @pytest.mark.django_db(transaction=True)
     @patch("accounts.service.global_ban_service.deactivate_user_for_ban")
-    def test_domain_ban_dispatches_celery_task(self, mock_deactivate: MagicMock, admin_user: RevelUser) -> None:
+    def test_domain_ban_dispatches_celery_task(
+        self,
+        mock_deactivate: MagicMock,
+        admin_user: RevelUser,
+        django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
+    ) -> None:
         """Creating a DOMAIN ban should dispatch a Celery task (runs eagerly in tests).
 
         Both log lines carry the ban id and never the banned domain (#1504).
         """
-        with capture_logs() as logs:
+        with capture_logs() as logs, django_capture_on_commit_callbacks(execute=True):
             ban = GlobalBan.objects.create(
                 ban_type=GlobalBan.BanType.DOMAIN,
                 value="test-domain-signal.com",
                 reason="Domain signal test",
                 created_by=admin_user,
             )
-        # In eager mode, the task runs immediately via on_commit
+        # The task runs in eager mode when the commit callbacks run
         # No users match this domain, so deactivate is not called
         mock_deactivate.assert_not_called()
         entries = [e for e in logs if e["event"] in {"domain_ban_task_dispatched", "domain_ban_task_completed"}]
@@ -525,32 +526,6 @@ class TestGlobalBanSignal:
 
 class TestProcessDomainBanTask:
     """Tests for the process_domain_ban_task Celery task."""
-
-    @patch("accounts.service.global_ban_service.deactivate_user_for_ban")
-    def test_task_calls_service(
-        self,
-        mock_deactivate: MagicMock,
-        django_user_model: t.Type[RevelUser],
-        admin_user: RevelUser,
-    ) -> None:
-        from accounts.tasks import process_domain_ban_task
-
-        django_user_model.objects.create_user(
-            username="victim@badco.com", email="victim@badco.com", password="pass123!"
-        )
-        ban = GlobalBan(
-            ban_type=GlobalBan.BanType.DOMAIN,
-            value="badco.com",
-            created_by=admin_user,
-        )
-        _save_ban_without_signal(ban)
-
-        result = process_domain_ban_task(str(ban.id))
-
-        assert result["ban_id"] == str(ban.id)
-        assert "domain" not in result
-        assert result["deactivated_count"] == 1
-        mock_deactivate.assert_called_once()
 
     @patch("notifications.signals.notification_requested")
     def test_task_end_to_end_deactivates_users(
@@ -582,6 +557,8 @@ class TestProcessDomainBanTask:
 
         result = process_domain_ban_task(str(ban.id))
 
+        assert result["ban_id"] == str(ban.id)
+        assert "domain" not in result
         assert result["deactivated_count"] == 2
 
         u1.refresh_from_db()

@@ -11,17 +11,14 @@ import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
+from pytest_django import DjangoCaptureOnCommitCallbacks
 
 from accounts.models import RevelUser
 from events.models import Event, EventRSVP, EventWaitList, Ticket, TicketTier, Venue
 from notifications.enums import NotificationType
 from notifications.signals.waitlist import _check_and_notify_waitlist
 
-pytestmark = pytest.mark.django_db(transaction=True)
-
-
-# Fixtures online_tier, offline_tier, at_the_door_tier, free_tier are in test_waitlist_signals.py
-# They use public_event from conftest.py
+pytestmark = pytest.mark.django_db
 
 
 @pytest.fixture
@@ -46,6 +43,7 @@ class TestRSVPWaitlistRemoval:
         self,
         public_event: Event,
         member_user: RevelUser,
+        django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
     ) -> None:
         """Test that RSVP YES removes user from waitlist.
 
@@ -58,11 +56,12 @@ class TestRSVPWaitlistRemoval:
         EventWaitList.objects.create(event=public_event, user=member_user)
 
         # Act - RSVP YES
-        EventRSVP.objects.create(
-            event=public_event,
-            user=member_user,
-            status=EventRSVP.RsvpStatus.YES,
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            EventRSVP.objects.create(
+                event=public_event,
+                user=member_user,
+                status=EventRSVP.RsvpStatus.YES,
+            )
 
         # Assert - User removed from waitlist
         assert not EventWaitList.objects.filter(event=public_event, user=member_user).exists()
@@ -71,6 +70,7 @@ class TestRSVPWaitlistRemoval:
         self,
         public_event: Event,
         member_user: RevelUser,
+        django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
     ) -> None:
         """Test that RSVP NO removes user from waitlist.
 
@@ -83,11 +83,12 @@ class TestRSVPWaitlistRemoval:
         EventWaitList.objects.create(event=public_event, user=member_user)
 
         # Act - RSVP NO
-        EventRSVP.objects.create(
-            event=public_event,
-            user=member_user,
-            status=EventRSVP.RsvpStatus.NO,
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            EventRSVP.objects.create(
+                event=public_event,
+                user=member_user,
+                status=EventRSVP.RsvpStatus.NO,
+            )
 
         # Assert - User removed from waitlist
         assert not EventWaitList.objects.filter(event=public_event, user=member_user).exists()
@@ -96,6 +97,7 @@ class TestRSVPWaitlistRemoval:
         self,
         public_event: Event,
         member_user: RevelUser,
+        django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
     ) -> None:
         """Test that RSVP MAYBE keeps user on waitlist.
 
@@ -108,11 +110,12 @@ class TestRSVPWaitlistRemoval:
         EventWaitList.objects.create(event=public_event, user=member_user)
 
         # Act - RSVP MAYBE
-        EventRSVP.objects.create(
-            event=public_event,
-            user=member_user,
-            status=EventRSVP.RsvpStatus.MAYBE,
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            EventRSVP.objects.create(
+                event=public_event,
+                user=member_user,
+                status=EventRSVP.RsvpStatus.MAYBE,
+            )
 
         # Assert - User still on waitlist
         assert EventWaitList.objects.filter(event=public_event, user=member_user).exists()
@@ -121,6 +124,7 @@ class TestRSVPWaitlistRemoval:
         self,
         public_event: Event,
         member_user: RevelUser,
+        django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
     ) -> None:
         """Test that changing RSVP from MAYBE to YES removes from waitlist.
 
@@ -132,18 +136,20 @@ class TestRSVPWaitlistRemoval:
         public_event.save()
         EventWaitList.objects.create(event=public_event, user=member_user)
 
-        rsvp = EventRSVP.objects.create(
-            event=public_event,
-            user=member_user,
-            status=EventRSVP.RsvpStatus.MAYBE,
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            rsvp = EventRSVP.objects.create(
+                event=public_event,
+                user=member_user,
+                status=EventRSVP.RsvpStatus.MAYBE,
+            )
 
         # Verify user still on waitlist
         assert EventWaitList.objects.filter(event=public_event, user=member_user).exists()
 
         # Act - Change to YES
-        rsvp.status = EventRSVP.RsvpStatus.YES
-        rsvp.save()
+        with django_capture_on_commit_callbacks(execute=True):
+            rsvp.status = EventRSVP.RsvpStatus.YES
+            rsvp.save()
 
         # Assert - User removed from waitlist
         assert not EventWaitList.objects.filter(event=public_event, user=member_user).exists()
@@ -159,6 +165,7 @@ class TestRSVPCancellationNotifications:
         public_event: Event,
         member_user: RevelUser,
         nonmember_user: RevelUser,
+        django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
     ) -> None:
         """Test that changing RSVP from YES to MAYBE notifies waitlist when event was full.
 
@@ -192,8 +199,9 @@ class TestRSVPCancellationNotifications:
         EventWaitList.objects.create(event=public_event, user=waitlist_user)
 
         # Act - Change RSVP from YES to MAYBE
-        rsvp1.status = EventRSVP.RsvpStatus.MAYBE
-        rsvp1.save()
+        with django_capture_on_commit_callbacks(execute=True):
+            rsvp1.status = EventRSVP.RsvpStatus.MAYBE
+            rsvp1.save()
 
         # Assert - Waitlist was notified
         # Filter for WAITLIST_SPOT_AVAILABLE notifications only
@@ -221,6 +229,7 @@ class TestWaitlistNotificationEdgeCases:
         online_tier: TicketTier,
         member_user: RevelUser,
         nonmember_user: RevelUser,
+        django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
     ) -> None:
         """Test that notifications are not sent when waitlist is not open.
 
@@ -256,8 +265,9 @@ class TestWaitlistNotificationEdgeCases:
         EventWaitList.objects.create(event=public_event, user=waitlist_user)
 
         # Act - Cancel ticket
-        ticket1.status = Ticket.TicketStatus.CANCELLED
-        ticket1.save()
+        with django_capture_on_commit_callbacks(execute=True):
+            ticket1.status = Ticket.TicketStatus.CANCELLED
+            ticket1.save()
 
         # Assert - No waitlist notification sent (only TICKET_CANCELLED)
         # Filter for WAITLIST_SPOT_AVAILABLE notifications only
@@ -276,6 +286,7 @@ class TestWaitlistNotificationEdgeCases:
         online_tier: TicketTier,
         member_user: RevelUser,
         nonmember_user: RevelUser,
+        django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
     ) -> None:
         """Test that all users on waitlist are notified when spots become available.
 
@@ -313,8 +324,9 @@ class TestWaitlistNotificationEdgeCases:
         EventWaitList.objects.create(event=public_event, user=waitlist_user2)
 
         # Act - Cancel ticket
-        ticket1.status = Ticket.TicketStatus.CANCELLED
-        ticket1.save()
+        with django_capture_on_commit_callbacks(execute=True):
+            ticket1.status = Ticket.TicketStatus.CANCELLED
+            ticket1.save()
 
         # Assert - Both users notified with waitlist notifications
         # Filter for WAITLIST_SPOT_AVAILABLE notifications only (ignore TICKET_CANCELLED)
@@ -336,6 +348,7 @@ class TestWaitlistNotificationEdgeCases:
         online_tier: TicketTier,
         member_user: RevelUser,
         nonmember_user: RevelUser,
+        django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
     ) -> None:
         """Test that waitlist notification context includes all required fields.
 
@@ -368,8 +381,9 @@ class TestWaitlistNotificationEdgeCases:
 
         with patch("notifications.signals.waitlist.notification_requested.send") as mock_signal:
             # Act - Cancel ticket
-            ticket1.status = Ticket.TicketStatus.CANCELLED
-            ticket1.save()
+            with django_capture_on_commit_callbacks(execute=True):
+                ticket1.status = Ticket.TicketStatus.CANCELLED
+                ticket1.save()
 
             # Assert - Context has required fields
             # Filter for WAITLIST_SPOT_AVAILABLE notifications only
@@ -448,6 +462,7 @@ def test_free_place_notice_uses_the_effective_capacity(
     told: bool,
     tickets: bool,
     path: str,
+    django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
 ) -> None:
     """A place that becomes free below the lower limit is announced; without a limit nothing is."""
     _limit(public_event, max_attendees, venue_capacity, tickets=tickets)
@@ -455,7 +470,8 @@ def test_free_place_notice_uses_the_effective_capacity(
     EventWaitList.objects.create(event=public_event, user=regular_user)
 
     with patch("notifications.signals.waitlist.notification_requested.send") as send:
-        _free(first, path)
+        with django_capture_on_commit_callbacks(execute=True):
+            _free(first, path)
 
     notices = [
         (call.kwargs["user"], call.kwargs["context"]["spots_available"])
@@ -495,6 +511,7 @@ def test_free_place_notice_only_while_revel_makes_no_offers(
     cutoff: int | None,
     told: bool,
     path: str,
+    django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
 ) -> None:
     """With a time window and before the cutoff the offer has its own notice, so this one is not sent."""
     _limit(public_event, 2, None, tickets=False)
@@ -506,7 +523,8 @@ def test_free_place_notice_only_while_revel_makes_no_offers(
     )
 
     with patch("notifications.signals.waitlist.notification_requested.send") as send:
-        _free(first, path)
+        with django_capture_on_commit_callbacks(execute=True):
+            _free(first, path)
 
     notified = [
         call.kwargs["user"]

@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 import pytest
 from django.test.client import Client
 from django.urls import reverse
+from pytest_django import DjangoCaptureOnCommitCallbacks
 
 from events.models import Event, Ticket, TicketTier
 from events.schema.guest_checkout import GuestTicketItemPayload
@@ -25,17 +26,17 @@ class TestEmailOnlyGuest:
         assert user.first_name == "" and user.last_name == ""
 
 
-@pytest.mark.django_db(transaction=True)
+@pytest.mark.django_db
 class TestEmailOnlyGuestCheckout:
-    """Guest checkout with no names at all.
-
-    Uses ``transaction=True`` for the same reason as ``TestGuestTicketCheckout``:
-    the non-online branch schedules ``send_guest_ticket_confirmation`` on commit.
-    """
+    """Guest checkout with no names at all."""
 
     @patch("events.tasks.send_guest_ticket_confirmation.delay")
     def test_email_only_checkout_on_relaxed_event(
-        self, mock_send_email: Mock, guest_event_with_tickets: Event, free_tier: TicketTier
+        self,
+        mock_send_email: Mock,
+        guest_event_with_tickets: Event,
+        free_tier: TicketTier,
+        django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
     ) -> None:
         """Names off: email-only checkout succeeds and confirms into a blank-named ticket."""
         guest_event_with_tickets.require_ticket_names = False
@@ -44,11 +45,12 @@ class TestEmailOnlyGuestCheckout:
         client = Client()
         url = reverse("api:guest_multi_tier_checkout", kwargs={"event_id": guest_event_with_tickets.pk})
 
-        response = client.post(
-            url,
-            data=to_cart(free_tier.pk, {"email": "speedy@example.com", "tickets": [{}]}),
-            content_type="application/json",
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            response = client.post(
+                url,
+                data=to_cart(free_tier.pk, {"email": "speedy@example.com", "tickets": [{}]}),
+                content_type="application/json",
+            )
 
         assert response.status_code == 200
         mock_send_email.assert_called_once()
@@ -67,7 +69,11 @@ class TestEmailOnlyGuestCheckout:
 
     @patch("events.tasks.send_guest_ticket_confirmation.delay")
     def test_email_only_checkout_rejected_when_names_required(
-        self, mock_send_email: Mock, guest_event_with_tickets: Event, free_tier: TicketTier
+        self,
+        mock_send_email: Mock,
+        guest_event_with_tickets: Event,
+        free_tier: TicketTier,
+        django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
     ) -> None:
         """Names required: rejected at request time, before any email is sent."""
         assert guest_event_with_tickets.require_ticket_names is True
@@ -75,11 +81,12 @@ class TestEmailOnlyGuestCheckout:
         client = Client()
         url = reverse("api:guest_multi_tier_checkout", kwargs={"event_id": guest_event_with_tickets.pk})
 
-        response = client.post(
-            url,
-            data=to_cart(free_tier.pk, {"email": "speedy@example.com", "tickets": [{}]}),
-            content_type="application/json",
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            response = client.post(
+                url,
+                data=to_cart(free_tier.pk, {"email": "speedy@example.com", "tickets": [{}]}),
+                content_type="application/json",
+            )
 
         assert response.status_code == 400
         assert response.json()["detail"] == "This event requires a name on every ticket."

@@ -14,6 +14,7 @@ from uuid import uuid4
 
 import pytest
 from django.db import connection
+from django.test import TestCase
 from django.test.client import Client
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
@@ -73,26 +74,23 @@ def invited_tier(guest_event: Event) -> TicketTier:
 
 def _checkout(event: Event, tier: TicketTier, email: str, *, event_token: str | None = None) -> t.Any:
     headers = _token_headers(event_token)
-    return Client().post(
-        reverse("api:guest_multi_tier_checkout", kwargs={"event_id": event.pk}),
-        data={
-            "email": email,
-            "first_name": "Guest",
-            "last_name": "Buyer",
-            "items": [{"tier_id": str(tier.id), "tickets": [{"guest_name": "Guest Buyer"}]}],
-        },
-        content_type="application/json",
-        headers=headers,
-    )
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        return Client().post(
+            reverse("api:guest_multi_tier_checkout", kwargs={"event_id": event.pk}),
+            data={
+                "email": email,
+                "first_name": "Guest",
+                "last_name": "Buyer",
+                "items": [{"tier_id": str(tier.id), "tickets": [{"guest_name": "Guest Buyer"}]}],
+            },
+            content_type="application/json",
+            headers=headers,
+        )
 
 
 class TestGuestTierAccessEnforcement:
-    """``transaction=True`` because the assertion is about the confirmation email,
-    whose dispatch is registered with ``transaction.on_commit`` and so never fires
-    under pytest-django's wrapping transaction.
-    """
+    """The initial request answers the tier rule, so no email goes out for a refusal."""
 
-    @pytest.mark.django_db(transaction=True)
     @patch("events.tasks.send_guest_ticket_confirmation.delay")
     def test_uninvited_guest_rejected_at_checkout_and_no_email(
         self, mock_send_email: Mock, guest_event: Event, invited_tier: TicketTier
@@ -103,7 +101,6 @@ class TestGuestTierAccessEnforcement:
         assert "not allowed to purchase from this tier" in response.json()["detail"]
         mock_send_email.assert_not_called()
 
-    @pytest.mark.django_db(transaction=True)
     @patch("events.tasks.send_guest_ticket_confirmation.delay")
     def test_email_invited_guest_still_gets_confirmation(
         self, mock_send_email: Mock, guest_event: Event, invited_tier: TicketTier
@@ -120,7 +117,6 @@ class TestGuestTierAccessEnforcement:
         assert EventInvitation.objects.filter(event=guest_event, user__email="invited@example.com").exists()
         mock_send_email.assert_called_once()
 
-    @pytest.mark.django_db(transaction=True)
     @patch("events.tasks.send_guest_ticket_confirmation.delay")
     def test_tier_linked_invitation_is_honoured(
         self, mock_send_email: Mock, guest_event: Event, invited_tier: TicketTier
@@ -155,7 +151,6 @@ class TestGuestInvitationLinkClaim:
     later confirmation click both see a real ``EventInvitation``.
     """
 
-    @pytest.mark.django_db(transaction=True)
     @patch("events.tasks.send_guest_ticket_confirmation.delay")
     def test_returning_guest_does_not_consume_a_second_use(
         self, mock_send_email: Mock, guest_event: Event, invited_tier: TicketTier, invitation_link: EventToken
@@ -175,6 +170,7 @@ class TestGuestInvitationLinkClaim:
         """Lock order (#1476): a deletion locks the account row, then deletes the account's invitation.
 
         A checkout that locks the invitation first and the account second can deadlock against it.
+        ``transaction=True``: the subject is the lock order of a request that really commits.
         """
         _checkout(guest_event, invited_tier, "returning@example.com", event_token=invitation_link.pk)
 
@@ -190,7 +186,6 @@ class TestGuestInvitationLinkClaim:
         token = next(i for i, sql in enumerate(locks) if 'FROM "events_eventtoken"' in sql)
         assert account < min(invitation, token), locks
 
-    @pytest.mark.django_db(transaction=True)
     @patch("events.tasks.send_guest_ticket_confirmation.delay")
     def test_read_only_link_does_not_invite(
         self, mock_send_email: Mock, guest_event: Event, invited_tier: TicketTier, invitation_link: EventToken
@@ -204,7 +199,6 @@ class TestGuestInvitationLinkClaim:
         assert not EventInvitation.objects.filter(event=guest_event, user__email="readonly@example.com").exists()
         mock_send_email.assert_not_called()
 
-    @pytest.mark.django_db(transaction=True)
     @patch("events.tasks.send_guest_ticket_confirmation.delay")
     def test_link_for_another_event_is_ignored(
         self, mock_send_email: Mock, guest_event: Event, invited_tier: TicketTier, organization: Organization
@@ -226,7 +220,6 @@ class TestGuestInvitationLinkClaim:
         assert not EventInvitation.objects.filter(user__email="foreign@example.com").exists()
         mock_send_email.assert_not_called()
 
-    @pytest.mark.django_db(transaction=True)
     @patch("events.tasks.send_guest_ticket_confirmation.delay")
     def test_tier_linked_link_satisfies_linked_restriction(
         self, mock_send_email: Mock, guest_event: Event, invited_tier: TicketTier, invitation_link: EventToken
@@ -264,14 +257,14 @@ class TestGuestInvitationLinkRsvp:
     @staticmethod
     def _rsvp(event: Event, email: str, *, event_token: str | None = None) -> t.Any:
         headers = _token_headers(event_token)
-        return Client().post(
-            reverse("api:guest_rsvp", kwargs={"event_id": event.pk, "answer": "yes"}),
-            data={"email": email, "first_name": "Guest", "last_name": "Rsvp"},
-            content_type="application/json",
-            headers=headers,
-        )
+        with TestCase.captureOnCommitCallbacks(execute=True):
+            return Client().post(
+                reverse("api:guest_rsvp", kwargs={"event_id": event.pk, "answer": "yes"}),
+                data={"email": email, "first_name": "Guest", "last_name": "Rsvp"},
+                content_type="application/json",
+                headers=headers,
+            )
 
-    @pytest.mark.django_db(transaction=True)
     @patch("events.tasks.send_guest_rsvp_confirmation.delay")
     def test_without_link_private_event_blocks_guest(self, mock_send_email: Mock, private_rsvp_event: Event) -> None:
         response = self._rsvp(private_rsvp_event, "nolink@example.com")
@@ -299,7 +292,6 @@ class TestGuestInvitationLinkPrivateTier:
     tier lookup now grants the visibility the claimed invitation would grant.
     """
 
-    @pytest.mark.django_db(transaction=True)
     @patch("events.tasks.send_guest_ticket_confirmation.delay")
     def test_visibility_linked_restriction_needs_a_linked_link(
         self, mock_send_email: Mock, guest_event: Event, private_invited_tier: TicketTier, invitation_link: EventToken
@@ -315,7 +307,6 @@ class TestGuestInvitationLinkPrivateTier:
         assert linked.status_code == 200, linked.content
         mock_send_email.assert_called_once()
 
-    @pytest.mark.django_db(transaction=True)
     @patch("events.tasks.send_guest_ticket_confirmation.delay")
     def test_read_only_link_does_not_unlock_private_tier(
         self, mock_send_email: Mock, guest_event: Event, private_invited_tier: TicketTier, invitation_link: EventToken
@@ -334,7 +325,6 @@ class TestGuestMembershipTierEnforcement:
     equally deferred to the confirmation click on the non-online guest path.
     """
 
-    @pytest.mark.django_db(transaction=True)
     @patch("events.tasks.send_guest_ticket_confirmation.delay")
     def test_membership_gated_tier_rejected_at_checkout_and_no_email(
         self, mock_send_email: Mock, guest_event: Event, organization: Organization
@@ -352,7 +342,6 @@ class TestGuestMembershipTierEnforcement:
         assert response.json()["reason_code"] == "membership_tier_required"
         mock_send_email.assert_not_called()
 
-    @pytest.mark.django_db(transaction=True)
     @patch("events.tasks.send_guest_ticket_confirmation.delay")
     def test_member_of_the_required_tier_gets_confirmation(
         self, mock_send_email: Mock, guest_event: Event, organization: Organization

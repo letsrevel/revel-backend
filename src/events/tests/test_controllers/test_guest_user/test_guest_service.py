@@ -11,6 +11,7 @@ from django.conf import settings
 from django.http import Http404
 from django.utils import timezone
 from ninja.errors import HttpError
+from pytest_django import DjangoCaptureOnCommitCallbacks
 
 from accounts.models import RevelUser
 from events import schema
@@ -23,16 +24,8 @@ from events.service.batch_ticket_service import CartGroup
 pytestmark = pytest.mark.django_db
 
 
-@pytest.mark.django_db(transaction=True)
 class TestGuestServiceLayer:
-    """Test guest service layer functions.
-
-    Uses ``transaction=True`` because ``handle_guest_rsvp`` and the non-online
-    branch of ``handle_guest_ticket_checkout`` schedule the confirmation email
-    via ``transaction.on_commit``. In default pytest-django mode the wrapping
-    transaction is rolled back and the callback never fires, breaking the
-    ``mock_send_email`` assertions.
-    """
+    """Test guest service layer functions."""
 
     def test_get_or_create_guest_user_creates_new(self) -> None:
         """Test creating a new guest user."""
@@ -244,15 +237,20 @@ class TestGuestServiceLayer:
 
     @patch("events.tasks.send_guest_ticket_confirmation.delay")
     def test_handle_guest_ticket_checkout_offline(
-        self, mock_send_email: Mock, guest_event_with_tickets: Event, offline_tier: TicketTier
+        self,
+        mock_send_email: Mock,
+        guest_event_with_tickets: Event,
+        offline_tier: TicketTier,
+        django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
     ) -> None:
         """Test handle_guest_ticket_checkout for offline payment (cart form, #846)."""
         # Act
         tickets = [schema.TicketPurchaseItem(guest_name="Offline Test")]
         group = CartGroup(tier=offline_tier, items=tickets)
-        result = guest_service.handle_guest_ticket_checkout(
-            guest_event_with_tickets, [group], "offline@test.com", "Offline", "Test"
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            result = guest_service.handle_guest_ticket_checkout(
+                guest_event_with_tickets, [group], "offline@test.com", "Offline", "Test"
+            )
 
         # Assert
         assert isinstance(result, schema.GuestCheckoutResponseSchema)
@@ -281,7 +279,11 @@ class TestGuestServiceLayer:
 
     @patch("events.tasks.send_guest_ticket_confirmation.delay")
     def test_handle_guest_ticket_checkout_rejects_oversized_cart(
-        self, mock_send_email: Mock, guest_event_with_tickets: Event, offline_tier: TicketTier
+        self,
+        mock_send_email: Mock,
+        guest_event_with_tickets: Event,
+        offline_tier: TicketTier,
+        django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
     ) -> None:
         """A cart whose confirmation JWT would blow past the URL budget is a 400, not an email.
 
@@ -295,10 +297,11 @@ class TestGuestServiceLayer:
         items = [schema.TicketPurchaseItem(guest_name="N" * 255) for _ in range(50)]
         group = CartGroup(tier=offline_tier, items=items)
 
-        with pytest.raises(GuestCartTooLargeError):
-            guest_service.handle_guest_ticket_checkout(
-                guest_event_with_tickets, [group], "biggie@test.com", "Big", "Cart"
-            )
+        with django_capture_on_commit_callbacks(execute=True):
+            with pytest.raises(GuestCartTooLargeError):
+                guest_service.handle_guest_ticket_checkout(
+                    guest_event_with_tickets, [group], "biggie@test.com", "Big", "Cart"
+                )
 
         mock_send_email.assert_not_called()
 
@@ -340,7 +343,11 @@ class TestGuestServiceLayer:
 
     @patch("events.tasks.send_guest_ticket_confirmation.delay")
     def test_handle_guest_ticket_checkout_ordinary_cart_is_unaffected(
-        self, mock_send_email: Mock, guest_event_with_tickets: Event, offline_tier: TicketTier
+        self,
+        mock_send_email: Mock,
+        guest_event_with_tickets: Event,
+        offline_tier: TicketTier,
+        django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
     ) -> None:
         """A realistic multi-ticket cart stays comfortably under the token ceiling."""
         guest_event_with_tickets.max_tickets_per_user = None
@@ -348,9 +355,10 @@ class TestGuestServiceLayer:
         items = [schema.TicketPurchaseItem(guest_name=f"Guest {i}") for i in range(6)]
         group = CartGroup(tier=offline_tier, items=items)
 
-        result = guest_service.handle_guest_ticket_checkout(
-            guest_event_with_tickets, [group], "normal@test.com", "Normal", "Cart"
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            result = guest_service.handle_guest_ticket_checkout(
+                guest_event_with_tickets, [group], "normal@test.com", "Normal", "Cart"
+            )
 
         assert result.message is not None
         mock_send_email.assert_called_once()

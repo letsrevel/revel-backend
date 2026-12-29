@@ -15,6 +15,7 @@ import pytest
 from django.conf import settings
 from django.test.client import Client
 from django.urls import reverse
+from pytest_django import DjangoCaptureOnCommitCallbacks
 
 from accounts.models import RevelUser
 from events import schema
@@ -196,12 +197,8 @@ class TestBodyToken:
         assert resp.json()["guest_hold_token"] is None
 
 
-@pytest.mark.django_db(transaction=True)
 class TestHeaderOnlyFlow:
-    """No cookie anywhere: this is what a browser on a tenant host looks like.
-
-    ``transaction=True`` because guest checkout dispatches its email via ``transaction.on_commit``.
-    """
+    """No cookie anywhere: this is what a browser on a tenant host looks like."""
 
     @patch("events.tasks.send_guest_ticket_confirmation.delay")
     def test_hold_then_checkout_then_confirm_with_header_only(
@@ -209,16 +206,19 @@ class TestHeaderOnlyFlow:
         mock_send_email: Mock,
         guest_event_with_tickets: Event,
         seated_tier: tuple[TicketTier, list[VenueSeat]],
+        django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
     ) -> None:
         tier, seats = seated_tier
         token = _hold(Client(), guest_event_with_tickets, seats[0]).json()["guest_hold_token"]
         hold = SeatHold.objects.get(event=guest_event_with_tickets, seat=seats[0])
 
         # Without the hold session the seat is someone else's: refused at the request, and no email goes out.
-        assert _checkout(Client(), guest_event_with_tickets, tier, seats[0]).status_code == 409
+        with django_capture_on_commit_callbacks(execute=True):
+            assert _checkout(Client(), guest_event_with_tickets, tier, seats[0]).status_code == 409
         mock_send_email.assert_not_called()
         # Checkout binds the hold session into the emailed confirmation token.
-        ok = _checkout(Client(), guest_event_with_tickets, tier, seats[0], **{HEADER_KEY: token})
+        with django_capture_on_commit_callbacks(execute=True):
+            ok = _checkout(Client(), guest_event_with_tickets, tier, seats[0], **{HEADER_KEY: token})
         assert ok.status_code == 200, ok.content
         assert _emailed_token_session(mock_send_email) == hold.guest_session
 
@@ -277,13 +277,15 @@ class TestHeaderOnlyFlow:
         mock_send_email: Mock,
         guest_event_with_tickets: Event,
         seated_tier: tuple[TicketTier, list[VenueSeat]],
+        django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
     ) -> None:
         """Regression: the platform path (cookie, no header) is unchanged."""
         tier, seats = seated_tier
         client = Client()
         assert _hold(client, guest_event_with_tickets, seats[0]).status_code == 200  # Client keeps the cookie
 
-        ok = _checkout(client, guest_event_with_tickets, tier, seats[0])
+        with django_capture_on_commit_callbacks(execute=True):
+            ok = _checkout(client, guest_event_with_tickets, tier, seats[0])
 
         assert ok.status_code == 200, ok.content
         mock_send_email.assert_called_once()
