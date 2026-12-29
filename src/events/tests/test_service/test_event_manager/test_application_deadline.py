@@ -120,6 +120,23 @@ def test_apply_deadline_ignored_for_public_event_without_questionnaire(
     assert eligibility.allowed is True
 
 
+def test_apply_deadline_ignored_for_members_only_event_without_questionnaire(
+    member_user: RevelUser, members_only_event: Event, organization_membership: OrganizationMember
+) -> None:
+    """Test that apply deadline doesn't block members for members-only events without questionnaires."""
+    # organization_membership fixture already creates membership in the same organization
+    # (both members_only_event and organization_membership use the same organization fixture)
+
+    members_only_event.apply_before = timezone.now() - timedelta(hours=1)
+    members_only_event.save()
+
+    handler = EligibilityService(user=member_user, event=members_only_event)
+    eligibility = handler.check_eligibility()
+
+    # Member doesn't need to apply for anything
+    assert eligibility.allowed is True
+
+
 def test_apply_deadline_questionnaire_waived_by_invitation(
     public_user: RevelUser,
     public_event: Event,
