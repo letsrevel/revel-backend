@@ -10,3 +10,6 @@ DAY_MEMBER_RETENTION_MARGIN_HOURS = config("DAY_MEMBER_RETENTION_MARGIN_HOURS", 
 DAY_MEMBER_MAX_PERSONS_PER_TIER = config("DAY_MEMBER_MAX_PERSONS_PER_TIER", default=10, cast=int)  # per buyer
 DAY_MEMBER_MAX_PERSONS_PER_BUYER_DAILY = config("DAY_MEMBER_MAX_PERSONS_PER_BUYER_DAILY", default=20, cast=int)
 DAY_MEMBER_MAX_EMAILS_PER_ADDRESS_DAILY = config("DAY_MEMBER_MAX_EMAILS_PER_ADDRESS_DAILY", default=3, cast=int)
+# Checkouts refused because of a person, per buyer and per anonymous client address in 24 h. It stops the testing of
+# a list of addresses against the bans; a real buyer with one blocked friend needs one or two tries.
+DAY_MEMBER_MAX_REFUSALS_DAILY = config("DAY_MEMBER_MAX_REFUSALS_DAILY", default=5, cast=int)

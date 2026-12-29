@@ -44,10 +44,11 @@ def for_buyer(ticket: Ticket) -> BuyerDayMemberSchema | None:
     if row is None:
         return None
     state = _buyer_state(ticket, row)
+    hidden = row.state == _State.CANCELLED  # kept for the cancellation email only
     return BuyerDayMemberSchema(
         state=state,
-        full_name=row.full_name or None,
-        email=row.email or None,
+        full_name=None if hidden else row.full_name or None,
+        email=None if hidden else row.email or None,
         email_status=_email_status(row),
     )
 
@@ -68,4 +69,5 @@ def for_staff_list(ticket: Ticket) -> TicketDayMemberSummarySchema | None:
     row = person_of(ticket)
     if row is None:
         return None
-    return TicketDayMemberSummarySchema(state=door_state(row), full_name=row.full_name or None)
+    name = None if row.state == _State.CANCELLED else row.full_name or None
+    return TicketDayMemberSummarySchema(state=door_state(row), full_name=name)

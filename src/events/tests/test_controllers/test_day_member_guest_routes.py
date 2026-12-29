@@ -16,7 +16,6 @@ from django.core.cache import cache
 from django.test.client import Client
 from django.urls import reverse
 from django.utils import timezone
-from django_celery_results.models import TaskResult
 from freezegun import freeze_time
 from ninja_jwt.tokens import RefreshToken
 
@@ -247,7 +246,6 @@ def test_nothing_of_the_person_leaves_the_cache(
         "url": token,
         "buyer_emails": repr([(m.subject, m.body, getattr(m, "alternatives", None)) for m in others]),
         "email_log": repr([(e.to, e.subject, e.body, e.html) for e in EmailLog.objects.all()]),
-        "task_results": repr(list(TaskResult.objects.values())),
         "celery": repr([c.args[1:] + (c.kwargs,) for c in dispatched.call_args_list]),
         "logs": repr(logs),
     }

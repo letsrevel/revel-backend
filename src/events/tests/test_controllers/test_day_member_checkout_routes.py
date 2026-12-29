@@ -153,3 +153,19 @@ def test_with_an_admission_questionnaire_only_the_buyer_answers(
     assert {(o.acceptance_method, o.questionnaire_submission, o.questionnaire_name) for o in others} == {
         ("check_in", None, "")
     }
+
+
+@pytest.mark.parametrize("route", ["confirm_ticket_payment", "unconfirm_ticket_payment"])
+def test_staff_answers_have_no_email_of_the_person(buyer: RevelUser, tier: TicketTier, route: str) -> None:
+    TicketTier.objects.filter(pk=tier.pk).update(payment_method=TicketTier.PaymentMethod.OFFLINE)
+    assert _checkout(buyer, tier, _person("ann@example.org")).status_code == 200
+    ticket = Ticket.objects.get()
+    if route == "unconfirm_ticket_payment":
+        Ticket.objects.filter(pk=ticket.pk).update(status=Ticket.TicketStatus.ACTIVE)
+    owner = client_for(tier.event.organization.owner)
+
+    response = post_json(owner, route, {}, event_id=tier.event_id, ticket_id=ticket.pk)
+
+    assert response.status_code == 200, response.content
+    assert response.json()["day_member"] == {"state": "waiting", "full_name": "Ann Other"}
+    assert "ann@example.org" not in response.content.decode()

@@ -15,11 +15,6 @@ from events.service import day_member_notice, day_member_rules
 from events.service.batch_ticket_service.context import CartGroup
 
 
-def has_person(groups: list[CartGroup]) -> bool:
-    """Whether a ticket of the cart is for another person."""
-    return any(item.day_member is not None for group in groups for item in group.items)
-
-
 def assert_cart(
     buyer: RevelUser, event: Event, groups: list[CartGroup], *, count_held: bool, unconfirmed_guest: bool
 ) -> None:
@@ -40,19 +35,16 @@ def assert_cart(
         DayMemberRequiredError: More than one ticket of the buyer on a tier that grants a membership.
         DayMemberError: A person breaks a rule of ``day_member_rules.check_persons``.
         DayMemberLimitError: A 24 h limit is reached.
+        DayMemberRefusedError: A person could not buy their own ticket.
     """
     _assert_tiers_take_persons(groups)
     _assert_one_own_ticket(buyer, event, groups, count_held=count_held)
-    persons = [
-        day_member_rules.PersonPosition(
-            group.tier.pk,
-            index,
-            day_member_rules.clean_person(item.day_member.full_name, item.day_member.email)[1],
-        )
-        for group in groups
-        for index, item in enumerate(group.items)
-        if item.day_member is not None
-    ]
+    persons = []
+    for group in groups:
+        for index, item in enumerate(group.items):
+            if item.day_member is not None:
+                full_name, email = day_member_rules.clean_person(item.day_member.full_name, item.day_member.email)
+                persons.append(day_member_rules.PersonPosition(group.tier.pk, index, email, full_name))
     day_member_rules.check_persons(buyer, event, persons, count_held=count_held, unconfirmed_guest=unconfirmed_guest)
 
 

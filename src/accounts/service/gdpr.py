@@ -226,11 +226,13 @@ def _serialize_tickets(user: RevelUser) -> list[dict[str, t.Any]]:
     A buyer types a name for each ticket, so it can be the name of another person. For a ticket that another
     person will use (#2072), only ``day_member_state`` is added: the rest of that row is the person's data.
     """
+    from events.service import day_member_view
+
     rows = []
     for ticket in user.tickets.select_related("day_member"):
         row = _dump(ticket)
-        if day_member := getattr(ticket, "day_member", None):
-            row["day_member_state"] = day_member.state
+        if day_member := day_member_view.for_buyer(ticket):  # not the stored state, which would show a ban
+            row["day_member_state"] = day_member.state.value
         if _is_other_name(ticket.guest_name, user):
             del row["guest_name"]
         rows.append(row)

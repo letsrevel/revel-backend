@@ -1,7 +1,7 @@
 import typing as t
 from uuid import UUID
 
-from django.db.models import Exists, F, IntegerField, OuterRef, Q, QuerySet, Value
+from django.db.models import Case, Exists, F, IntegerField, OuterRef, Q, QuerySet, Value, When
 from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -287,7 +287,9 @@ class EventAdminTicketsController(EventAdminBaseController):
         )
         # App tokens never see the person of a ticket, so their search must not find one by name either.
         app_token = controller_uses_app_token(self)
-        qs = qs.annotate(person_name=Value("") if app_token else F("day_member__full_name"))
+        # A cancelled person is shown to nobody, so a search must not find them either.
+        waits = When(day_member__state=models.TicketDayMember.State.WAITING, then=F("day_member__full_name"))
+        qs = qs.annotate(person_name=Value("") if app_token else Case(waits, default=Value("")))
         if source is not None:
             qs = qs.filter(held_pass__isnull=(source == "direct"))
         qs = params.filter(qs).annotate(effective_price_paid=EFFECTIVE_PRICE_PAID)
@@ -405,7 +407,7 @@ class EventAdminTicketsController(EventAdminBaseController):
     @route.post(
         "/tickets/{ticket_id}/unconfirm-payment",
         url_name="unconfirm_ticket_payment",
-        response={200: schema.UserTicketSchema, 400: ErrorDetail, 409: ErrorDetail},
+        response={200: schema.StaffTicketSchema, 400: ErrorDetail, 409: ErrorDetail},
     )
     def unconfirm_ticket_payment(self, event_id: UUID, ticket_id: UUID) -> models.Ticket:
         """Revert a confirmed ticket back to pending status.

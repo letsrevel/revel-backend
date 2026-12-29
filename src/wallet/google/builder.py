@@ -20,6 +20,7 @@ from events.compliance.enforcement import ticket_fields
 from events.models import Event, HeldSeriesPass, Organization, OrganizationMember, Ticket
 from events.utils import get_event_timezone, get_organization_timezone
 from events.utils.pass_branding import get_pass_brand_colors
+from events.utils.pass_identity import PassIdentity, pass_identity
 from wallet.apple.formatting import format_iso_date, format_price, get_theme_hex_background
 from wallet.apple.generator import PASS_EXPIRATION_GRACE_PERIOD, POWERED_BY_URL
 from wallet.resolution import resolve_series_window, resolve_ticket_location
@@ -149,7 +150,7 @@ def _build_class(
     return cls
 
 
-def build_ticket_payload(ticket: Ticket) -> dict[str, t.Any]:
+def build_ticket_payload(ticket: Ticket, identity: PassIdentity | None = None) -> dict[str, t.Any]:
     """Build the fat-JWT payload for a ticket.
 
     Venue, sector and seat come from :func:`wallet.resolution.resolve_ticket_location`
@@ -160,6 +161,7 @@ def build_ticket_payload(ticket: Ticket) -> dict[str, t.Any]:
 
     Args:
         ticket: The ticket to build a payload for.
+        identity: What the pass shows about its holder. None for the buyer's own pass.
 
     Returns:
         ``{"eventTicketClasses": [...], "eventTicketObjects": [...]}``
@@ -168,7 +170,8 @@ def build_ticket_payload(ticket: Ticket) -> dict[str, t.Any]:
     org = event.organization
     tz = get_event_timezone(event)
 
-    location = resolve_ticket_location(ticket)
+    identity = identity or pass_identity(ticket)
+    location = resolve_ticket_location(ticket, identity)
     brand_suffix = _brand_suffix(org) + _open_ended_suffix(event.is_open_ended)
 
     cls = _build_class(
@@ -186,10 +189,10 @@ def build_ticket_payload(ticket: Ticket) -> dict[str, t.Any]:
     )
 
     obj: dict[str, t.Any] = {
-        "id": _pass_id("ticket", f"{ticket.id}{brand_suffix}"),
+        "id": _pass_id("ticket", f"{identity.serial}{brand_suffix}"),
         "classId": cls["id"],
         "state": "ACTIVE",
-        "barcode": {"type": "QR_CODE", "value": str(ticket.id)},
+        "barcode": {"type": "QR_CODE", "value": identity.qr_payload},
         "ticketType": _localized(ticket.tier.name),
         "validTimeInterval": {"end": {"date": format_iso_date(event.end + PASS_EXPIRATION_GRACE_PERIOD, tz=tz)}},
         # The organizer's country policy lines (EU layer 1). The common set carries the
@@ -199,8 +202,8 @@ def build_ticket_payload(ticket: Ticket) -> dict[str, t.Any]:
         ],
         "linksModuleData": _powered_by_links(),
     }
-    if ticket.guest_name:
-        obj["ticketHolderName"] = ticket.guest_name
+    if identity.guest_name:
+        obj["ticketHolderName"] = identity.guest_name
     seat_info: dict[str, t.Any] = {}
     if location.sector:
         seat_info["section"] = _localized(location.sector.name)

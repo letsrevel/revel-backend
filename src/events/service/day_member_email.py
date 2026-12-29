@@ -26,12 +26,13 @@ from common.fields import render_markdown
 from common.models import SiteSettings
 from common.templatetags.markdown_tags import html_to_text
 from common.utils import render_plain_text
-from events.models import Event, Organization, ResourceVisibility, Ticket, TicketDayMember
+from events.models import Event, Organization, Ticket, TicketDayMember
 from events.service import day_member_copy as copy
-from events.service import day_member_service, day_member_texts
+from events.service import day_member_files, day_member_service, day_member_texts
 from events.utils import format_event_datetime
 from events.utils.day_member_names import safe_person_name
 from events.utils.frontend_urls import frontend_base_url_for
+from events.utils.pass_identity import PLACE_SHOWN_TO
 
 logger = structlog.get_logger(__name__)
 
@@ -40,13 +41,6 @@ MAX_FULL_TEXT_CHARS = 5_000
 _TEXT_TITLE_CHARS = 80
 # How long one queued email blocks a second dispatch. It is far longer than all retries of the task.
 _QUEUED_SECONDS = 3600
-# Never MEMBERS_ONLY or STAFF_ONLY: the person is neither.
-PLACE_SHOWN_TO = (
-    ResourceVisibility.PUBLIC,
-    ResourceVisibility.UNLISTED,
-    ResourceVisibility.PRIVATE,
-    ResourceVisibility.ATTENDEES_ONLY,
-)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -173,7 +167,7 @@ def _privacy_url() -> str:
     return f"{SiteSettings.get_solo().frontend_base_url.rstrip('/')}/legal/privacy"
 
 
-def _data_values(row: TicketDayMember) -> dict[str, str]:
+def data_values(row: TicketDayMember) -> dict[str, str]:
     """The values of ``EMAIL_DATA``, without the privacy link."""
     organization = row.ticket.event.organization
     name = organization.name
@@ -198,8 +192,8 @@ def data_notice(row: TicketDayMember) -> str:
     Load the row with ``ticket__user`` and ``ticket__event__organization``.
     """
     url = _privacy_url()
-    text = str(copy.EMAIL_DATA).format(**_data_values(row), privacy_url=f"[{url}]({url})")
-    return f"**{copy.EMAIL_DATA_HEADING}** {text}"
+    text = str(copy.EMAIL_DATA).format(**data_values(row), privacy_url=f"[{url}]({url})")
+    return f"**{copy.EMAIL_DATA_HEADING}** {text}\n\n{copy.EMAIL_FILES}"
 
 
 def _place(event: Event) -> str:
@@ -228,7 +222,7 @@ def render_person_email(row: TicketDayMember) -> Message:
     date = format_event_datetime(event.start, event)
     details = ", ".join(filter(None, [date, _place(event)]))
     intro_values = {"buyer": buyer or str(copy.EMAIL_UNNAMED_BUYER), "details": details}
-    data = _data_values(row)
+    data = data_values(row)
     privacy_url = _privacy_url()
     subject = copy.EMAIL_SUBJECT if buyer else copy.EMAIL_SUBJECT_UNNAMED_BUYER
     context: dict[str, t.Any] = {
@@ -236,6 +230,12 @@ def render_person_email(row: TicketDayMember) -> Message:
         "pass_url": pass_url,
         "intro": str(copy.EMAIL_INTRO).format(event=event.name, **intro_values),
         "open_ticket": copy.EMAIL_OPEN_TICKET,
+        "files_note": copy.EMAIL_FILES,
+        # The key that the wallet badges of the buyer's ticket email read.
+        "context": {
+            "apple_wallet_signed_url": day_member_files.apple_url(row),
+            "google_wallet_save_url": day_member_files.google_url(row),
+        },
         "membership_heading": copy.EMAIL_MEMBERSHIP_HEADING,
         "membership": str(copy.EMAIL_MEMBERSHIP if texts else copy.EMAIL_MEMBERSHIP_NO_TEXTS).format(
             organizer=organization.name

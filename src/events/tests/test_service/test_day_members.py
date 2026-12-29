@@ -244,6 +244,23 @@ def test_declined_address_is_blocked_for_the_same_buyer_and_event_only(
     assert not service.is_declined(member_user.pk, public_event.pk, EMAIL)
 
 
+def test_deletion_after_a_cancellation_blocks_the_address_too(
+    row: TicketDayMember, event: Event, member_user: RevelUser
+) -> None:
+    """The cancellation removed the address, but the person's link still says which one it was."""
+    token = service.make_token(row)
+    service.erase(row, Reason.CANCELLED)
+    assert not service.is_declined(member_user.pk, event.pk, EMAIL)
+
+    service.erase_by_token(token)
+    service.erase_by_token(token)
+
+    row.refresh_from_db()
+    assert service.is_declined(member_user.pk, event.pk, EMAIL)
+    assert (len(row.declined_email_hashes), row.erased_reason) == (1, Reason.CANCELLED)
+    _assert_no_personal_data(row)
+
+
 # --- Limits ---
 
 

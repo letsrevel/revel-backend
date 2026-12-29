@@ -10245,20 +10245,8 @@ msgstr "mit dem Zeitpunkt des Check-ins"
 
 #: events/service/day_member_copy.py:90
 #, python-brace-format
-msgid ""
-"{controller} is responsible for your data. Revel (letsrevel.io) stores it "
-"and sends this email for {organizer}. We hold your name and email address, "
-"which we received from {buyer}. They are used only to send you this ticket, "
-"to tell you if it is cancelled, to admit you, and, if you check in, to enter"
-" your day membership in {organizer}'s member register {record}. The legal "
-"basis is the legitimate interest in delivering a ticket that was ordered for"
-" you (Art. 6(1)(f) GDPR) and, after the check-in, your membership. "
-"{organizer}'s staff and our hosting and email providers can see the data. "
-"After a check-in the register entry stays with {organizer}. You can ask "
-"{organizer} for access, correction or deletion, you can object, and you can "
-"complain to a data protection authority (in Austria: dsb.gv.at). Details: "
-"{privacy_url}."
-msgstr "{controller} ist für deine Daten verantwortlich. Revel (letsrevel.io) speichert sie und versendet diese E-Mail für {organizer}. Wir haben deinen Namen und deine E-Mail-Adresse; mitgeteilt hat sie uns {buyer}. Sie werden nur verwendet, um dir dieses Ticket zu senden, um dir mitzuteilen, falls es storniert wird, um dich einzulassen und, wenn du eincheckst, um deine Tagesmitgliedschaft {record} in das Mitgliederregister von {organizer} einzutragen. Rechtsgrundlage ist das berechtigte Interesse an der Zustellung eines Tickets, das für dich bestellt wurde (Art. 6 Abs. 1 lit. f DSGVO), und nach dem Check-in deine Mitgliedschaft. Das Team von {organizer} sowie unsere Hosting- und E-Mail-Anbieter können die Daten sehen. Nach einem Check-in bleibt der Registereintrag bei {organizer}. Du kannst bei {organizer} Auskunft, Berichtigung oder Löschung verlangen, du kannst widersprechen, und du kannst dich bei einer Datenschutzbehörde beschweren (in Österreich: dsb.gv.at). Details: {privacy_url}."
+msgid "{controller} is responsible for your data. Revel (letsrevel.io) stores it and sends the emails about this ticket for {organizer}. We hold your name and email address, which we received from {buyer}. They are used only to send you this ticket, to tell you if it is cancelled, to admit you, and, if you check in, to enter your day membership in {organizer}'s member register {record}. The legal basis is the legitimate interest in delivering a ticket that was ordered for you (Art. 6(1)(f) GDPR) and, after the check-in, your membership. {organizer}'s staff and our hosting and email providers can see the data. After a check-in the register entry stays with {organizer}. You can ask {organizer} for access, correction or deletion, you can object, and you can complain to a data protection authority (in Austria: dsb.gv.at). Details: {privacy_url}."
+msgstr "{controller} ist für deine Daten verantwortlich. Revel (letsrevel.io) speichert sie und versendet die E-Mails zu diesem Ticket für {organizer}. Wir haben deinen Namen und deine E-Mail-Adresse; mitgeteilt hat sie uns {buyer}. Sie werden nur verwendet, um dir dieses Ticket zu senden, um dir mitzuteilen, falls es storniert wird, um dich einzulassen und, wenn du eincheckst, um deine Tagesmitgliedschaft {record} in das Mitgliederregister von {organizer} einzutragen. Rechtsgrundlage ist das berechtigte Interesse an der Zustellung eines Tickets, das für dich bestellt wurde (Art. 6 Abs. 1 lit. f DSGVO), und nach dem Check-in deine Mitgliedschaft. Das Team von {organizer} sowie unsere Hosting- und E-Mail-Anbieter können die Daten sehen. Nach einem Check-in bleibt der Registereintrag bei {organizer}. Du kannst bei {organizer} Auskunft, Berichtigung oder Löschung verlangen, du kannst widersprechen, und du kannst dich bei einer Datenschutzbehörde beschweren (in Österreich: dsb.gv.at). Details: {privacy_url}."
 
 #: events/service/day_member_guest_store.py:77
 msgid ""

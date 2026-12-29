@@ -4,8 +4,10 @@ import functools
 import typing as t
 from uuid import UUID
 
-from django.http import HttpRequest, HttpResponseBase
+from django.http import HttpRequest, HttpResponse, HttpResponseBase
+from django.utils.translation import gettext_lazy as _
 from ninja.decorators import decorate_view
+from ninja.errors import HttpError
 from ninja_extra import route
 
 from common.api_controller import api_controller
@@ -20,7 +22,9 @@ from events.schema.day_member import (
     DayMemberNoticeSchema,
     DayMemberPassSchema,
 )
-from events.service import day_member_copy, day_member_page
+from events.service import day_member_copy, day_member_files, day_member_page
+from wallet.apple.generator import ApplePassGenerator
+from wallet.schema import WalletPassErrorSchema
 
 
 def _no_store(view: t.Callable[..., HttpResponseBase]) -> t.Callable[..., HttpResponseBase]:
@@ -33,6 +37,13 @@ def _no_store(view: t.Callable[..., HttpResponseBase]) -> t.Callable[..., HttpRe
         return response
 
     return wrapped
+
+
+def _download(content: bytes, content_type: str, filename: str) -> HttpResponse:
+    """A file download. The name holds no id."""
+    response = HttpResponse(content, content_type=content_type)
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    return response
 
 
 @api_controller("/day-member-pass", auth=None, tags=["Day Members"])
@@ -49,6 +60,32 @@ class DayMemberPassController(UserAwareController):
     def get_pass(self, token: str) -> DayMemberPassSchema:
         """Show the ticket, the stored data and the texts. It changes nothing: mail scanners open links."""
         return day_member_page.person_page(token)
+
+    @route.get(
+        "/pdf",
+        url_name="download_day_member_pdf",
+        response={200: None, 404: ErrorDetail, 410: ErrorDetail},
+        throttle=DayMemberPageThrottle(),
+    )
+    @decorate_view(_no_store)
+    def download_pdf(self, token: str) -> HttpResponse:
+        """Download the person's ticket as a PDF. 410 from one week after the event end."""
+        row = day_member_files.file_row(token)
+        return _download(day_member_files.pdf(row), "application/pdf", "ticket.pdf")
+
+    @route.get(
+        "/wallet/apple",
+        url_name="download_day_member_apple_pass",
+        response={200: None, 404: ErrorDetail, 410: ErrorDetail, 503: WalletPassErrorSchema | ErrorDetail},
+        throttle=DayMemberPageThrottle(),
+    )
+    @decorate_view(_no_store)
+    def download_apple_pass(self, token: str) -> HttpResponse:
+        """Download the person's Apple Wallet pass. 410 from one week after the event end."""
+        content = day_member_files.apple_pass(day_member_files.file_row(token))
+        if content is None:
+            raise HttpError(503, str(_("Apple Wallet is not configured")))
+        return _download(content, ApplePassGenerator.CONTENT_TYPE, "ticket.pkpass")
 
     @route.delete(
         "",

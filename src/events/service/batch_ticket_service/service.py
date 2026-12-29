@@ -510,8 +510,7 @@ class BatchTicketService(PurchaseEligibilityMixin, CapacityMixin, SeatResolution
 
             # ...the event's (effective_capacity - soft limit) against the WHOLE cart —
             # per-group would let 2 + 2 through a remaining capacity of 3...
-            keep_offer_place = total_count == 1 and not day_member_checkout.has_person(locked_groups)
-            self.assert_event_capacity(total_count, keep_offer_place=keep_offer_place)
+            self.assert_event_capacity(total_count, keep_offer_place=total_count == 1)
 
         # ...and each sector's (hard limit - cannot be overridden) against the summed
         # demand of every GA group that touches it.

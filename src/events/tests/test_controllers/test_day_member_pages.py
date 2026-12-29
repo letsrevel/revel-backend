@@ -79,6 +79,7 @@ def test_waiting_page(client: Client, row: TicketDayMember, future_event: Event)
     assert body["state"] == "waiting"
     assert (body["full_name"], body["email"], body["code"]) == (NAME, EMAIL, f"guest:{row.code}")
     assert "**" in body["data_notice"] and "org@example.org" in body["data_notice"]
+    assert "A ticket that you downloaded or added to a wallet stays there." in body["data_notice"]
     assert body["organization_contact_email"] == "org@example.org"
     assert body["tier_name"] == "General" and body["organization_slug"] == "org"
     assert body["event_location"] == "Secret Lane 1"

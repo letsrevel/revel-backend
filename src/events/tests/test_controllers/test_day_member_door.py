@@ -203,6 +203,10 @@ def test_search_finds_the_person_for_a_session_only(
     assert _search(organization_owner_client, door_event, "ada pers") == [str(ticket.pk)]
     assert _search(app_client, door_event, "ada") == []
 
+    # Waiting for the cancellation email: the name is stored, but nobody sees it.
+    TicketDayMember.objects.update(state=TicketDayMember.State.CANCELLED, code=None)
+    assert _search(organization_owner_client, door_event, "ada pers") == []
+
 
 def test_normal_check_in_runs_no_day_member_query(
     organization_owner_client: Client, door_event: Event, make_ticket: Make

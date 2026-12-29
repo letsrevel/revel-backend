@@ -9,10 +9,12 @@ from ninja_extra import route
 from accounts.service.turnstile import verify_turnstile_request
 from common.api_controller import api_controller
 from common.authentication import OptionalAuth
+from common.client_ip import get_client_ip
 from common.schema import ErrorDetail
 from common.throttling import WriteThrottle
 from events import models, schema
 from events.schema.day_member import DayMemberErrorSchema
+from events.service import day_member_bans
 from events.service import guest as guest_service
 from events.service.batch_ticket_service import CartGroup
 from events.service.event_manager import EventUserEligibility
@@ -171,19 +173,20 @@ class EventPublicGuestController(EventPublicBaseController):
         # handle_guest_ticket_checkout owns the discount code string: it must run
         # the guest-access gate before creating a guest user, and the eligibility
         # check before validating the code (#846 review fix) — see its docstring.
-        return guest_service.handle_guest_ticket_checkout(
-            event,
-            groups,
-            payload.email,
-            payload.first_name,
-            payload.last_name,
-            discount_code=payload.discount_code,
-            billing_info=payload.billing_info,
-            guest_session=self._resolve_guest_session(),
-            event_token=self.get_event_token(),
-            attribution=payload.attribution,
-            checkbox_answers=payload.checkboxes,
-        )
+        with day_member_bans.from_client(get_client_ip(self.context.request)):  # type: ignore[union-attr,arg-type]
+            return guest_service.handle_guest_ticket_checkout(
+                event,
+                groups,
+                payload.email,
+                payload.first_name,
+                payload.last_name,
+                discount_code=payload.discount_code,
+                billing_info=payload.billing_info,
+                guest_session=self._resolve_guest_session(),
+                event_token=self.get_event_token(),
+                attribution=payload.attribution,
+                checkbox_answers=payload.checkboxes,
+            )
 
     @route.post(
         "/reservations/{uuid:reservation_id}/checkout-session/public",

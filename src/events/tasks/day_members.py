@@ -12,7 +12,7 @@ from accounts.utils.language import recipient_language
 from common.exception_logging import error_summary, traceback_without_text
 from common.tasks import send_email
 from events.models import Event, Ticket, TicketDayMember
-from events.service import day_member_email, day_member_service
+from events.service import day_member_email, day_member_files, day_member_service
 from events.tasks.attendees import _tenant_sender
 from events.utils.frontend_urls import frontend_base_url_for
 from notifications.service.email_policy import suppression_for
@@ -78,6 +78,8 @@ def send_day_member_email(self: Task, row_id: str) -> None:  # type: ignore[type
             subject=message.subject,
             body=message.body,
             html_body=message.html_body,
+            # Made here from the row, so that no file goes through the broker.
+            attachments=day_member_files.email_attachments(row),
             log=False,
             **sender,
         )

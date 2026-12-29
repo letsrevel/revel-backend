@@ -136,9 +136,9 @@ def test_bulk_issue_costs_the_same_for_one_and_three_persons(person_ticket: Make
     assert count(["a@example.org"]) == count(["b@example.org", "c@example.org", "d@example.org"])
 
 
-@pytest.mark.parametrize("target", [Status.ACTIVE, Status.CANCELLED])
-def test_a_tier_that_grants_nothing_costs_no_query(
-    door_event: Event, make_ticket: Make, tier: TicketTier, target: str
+@pytest.mark.parametrize(("target", "queries"), [(Status.ACTIVE, 0), (Status.CANCELLED, 1)])
+def test_a_tier_that_grants_nothing_costs_at_most_the_look_for_a_person(
+    door_event: Event, make_ticket: Make, tier: TicketTier, target: str, queries: int
 ) -> None:
     TicketTier.objects.filter(pk=tier.pk).update(grants_membership_tier=None)
     ticket = Ticket.objects.select_related("tier").get(pk=make_ticket(Status.PENDING).pk)
@@ -146,7 +146,17 @@ def test_a_tier_that_grants_nothing_costs_no_query(
     with CaptureQueriesContext(connection) as ctx:
         day_membership_service.on_ticket_status_change(ticket, Status.PENDING)
 
-    assert not ctx.captured_queries
+    assert len(ctx.captured_queries) == queries
+
+
+def test_a_tier_that_stopped_granting_still_erases_at_the_cancellation(person_ticket: Make, tier: TicketTier) -> None:
+    ticket = person_ticket(emailed=False)
+    TicketTier.objects.filter(pk=tier.pk).update(grants_membership_tier=None)
+    fresh = Ticket.objects.select_related("tier").get(pk=ticket.pk)
+    fresh.status = Status.CANCELLED
+    fresh.save(update_fields=["status"])
+
+    _assert_erased_as_cancelled(ticket)
 
 
 # --- Erasure on cancel ---
@@ -164,8 +174,8 @@ def _assert_erased_as_cancelled(ticket: Ticket) -> None:
 
 
 @pytest.mark.parametrize("status", [Status.PENDING, Status.ACTIVE])
-def test_cancel_erases_the_person(person_ticket: Make, status: str) -> None:
-    ticket = person_ticket(status)
+def test_cancel_erases_a_person_who_got_no_email(person_ticket: Make, status: str) -> None:
+    ticket = person_ticket(status, emailed=False)
     ticket = Ticket.objects.select_related("tier").get(pk=ticket.pk)  # the row is not loaded
     ticket.status = Status.CANCELLED
     ticket.save(update_fields=["status"])
@@ -174,14 +184,14 @@ def test_cancel_erases_the_person(person_ticket: Make, status: str) -> None:
 
 
 def test_offline_refund_erases_the_person(person_ticket: Make, organization_owner_user: RevelUser) -> None:
-    ticket = person_ticket()
+    ticket = person_ticket(emailed=False)
     ticket_service.mark_offline_ticket_refunded(ticket, cancelled_by=organization_owner_user)
 
     _assert_erased_as_cancelled(ticket)
 
 
 def test_event_cancellation_erases_the_person(person_ticket: Make, door_event: Event) -> None:
-    ticket = person_ticket()
+    ticket = person_ticket(emailed=False)
     Event.objects.filter(pk=door_event.pk).update(status=Event.EventStatus.CANCELLED)
 
     reservation_release.cancel_ticket_of_cancelled_event(ticket.pk, cancelled_by=None)

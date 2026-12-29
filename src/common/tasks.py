@@ -117,6 +117,11 @@ def preferences_list_unsubscribe_header() -> dict[str, str]:
     return {"List-Unsubscribe": f"<{url}>"}
 
 
+def _attach_all(message: EmailMultiAlternatives, attachments: list[tuple[str, bytes, str]] | None) -> None:
+    for name, content, mimetype in attachments or []:
+        message.attach(name, content, mimetype)
+
+
 # ignore_result: with CELERY_RESULT_EXTENDED the result row would store the body and headers (#1733).
 @shared_task(name="common.tasks.send_email", ignore_result=True)
 def send_email(
@@ -134,6 +139,7 @@ def send_email(
     attachment_mime_type: str = "application/pdf",
     headers: dict[str, str] | None = None,
     log: bool = True,
+    attachments: list[tuple[str, bytes, str]] | None = None,
 ) -> None:
     """Send an email with optional callback and optional file attachment.
 
@@ -161,6 +167,8 @@ def send_email(
             inject its own globally-blocking header (#1137).
         log: When False, no ``EmailLog`` row is written and no log line holds the subject (#2072). Use it for an
             email whose address or text must not be stored. A failure is still logged.
+        attachments: Files made in memory, as ``(name, content, mimetype)``. Only for a direct call: bytes
+            cannot go through the broker.
     """
     from django.core.files.storage import default_storage
 
@@ -224,6 +232,7 @@ def send_email(
                 attachment_bytes = f.read()
             filename = attachment_filename or Path(attachment_storage_path).name
             email_msg.attach(filename, attachment_bytes, attachment_mime_type)
+        _attach_all(email_msg, attachments)
 
         email_msg.send(fail_silently=False)
 

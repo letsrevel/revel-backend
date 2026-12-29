@@ -12,7 +12,7 @@ import structlog
 from django.core import mail
 from django.core.cache import cache
 from django.utils import timezone, translation
-from django_celery_results.models import TaskResult
+from freezegun import freeze_time
 
 from accounts.models import RevelUser
 from common.models import EmailLog, SiteSettings
@@ -34,7 +34,9 @@ Capture = t.Callable[..., AbstractContextManager[list[t.Any]]]
 
 
 @pytest.fixture(autouse=True)
-def site() -> SiteSettings:
+def site(settings: t.Any) -> SiteSettings:
+    # No wallets, whatever the local .env sets: ``test_day_member_files`` covers the badges and the pass.
+    settings.APPLE_WALLET_PASS_TYPE_ID = settings.GOOGLE_WALLET_ISSUER_ID = ""
     site = SiteSettings.get_solo()
     site.live_emails = True
     site.frontend_base_url = "https://revel.example.test"
@@ -97,6 +99,7 @@ def _html(message: mail.EmailMultiAlternatives) -> str:
     return str(message.alternatives[0][0])
 
 
+@freeze_time("2027-01-01 12:00:00")  # the link token holds the time of the signature
 def test_email_content(
     party: Event, tier: TicketTier, buyer: RevelUser, django_capture_on_commit_callbacks: Capture
 ) -> None:
@@ -115,6 +118,7 @@ def test_email_content(
         assert "Org (board@club.example.org) is responsible for your data." in part
         assert "which we received from Bruno Baker" in part
         assert "deleted within 48 hours after the event ends, or after check-in closes" in part
+        assert "A ticket that you downloaded or added to a wallet stays there." in part
         assert "accept the texts below" in part
         assert "with the texts above and the time" in part
         assert "https://revel.example.test/legal/privacy" in part
@@ -264,7 +268,8 @@ def test_tenant_domain_and_buyer_language(
         message = _send(django_capture_on_commit_callbacks, _person(party, tier, buyer))
 
     assert render.called
-    override.assert_called_once_with("de")
+    # The patch is on the Django module, so the calls for the attached files count too.
+    assert override.call_args_list and all(used == mock.call("de") for used in override.call_args_list)
     assert "https://tickets.club.example.org/day-member-pass?token=" in message.body
     assert "revel.example.test/day-member-pass" not in message.body + _html(message)
 
@@ -282,7 +287,6 @@ def test_nothing_of_the_person_is_stored_or_logged(
     delay.assert_called_once_with(str(row.pk))
     assert send_day_member_email.ignore_result is True
     assert not EmailLog.objects.exists()
-    assert not TaskResult.objects.exists()
     dumped = repr(logs).casefold()
     assert "email_sent" in dumped
     for value in (NAME, EMAIL, "zoraide", "Your ticket for", day_member_service.make_token(row)):

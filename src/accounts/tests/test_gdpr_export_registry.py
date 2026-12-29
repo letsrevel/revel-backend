@@ -607,6 +607,14 @@ def test_export_of_the_buyer_has_only_the_state_of_a_ticket_for_another_person(
     for secret in ("Priyanka", "priyanka.person@example.com", str(day_member.code), "declinedhash"):
         assert secret not in raw
 
+    # A banned person comes in without a membership: the buyer must not see the difference.
+    Ticket.objects.filter(pk=ticket.pk).update(status=Ticket.TicketStatus.CHECKED_IN)
+    states = []
+    for state in (TicketDayMember.State.CONFIRMED, TicketDayMember.State.ERASED):
+        TicketDayMember.objects.filter(pk=day_member.pk).update(state=state, full_name="", email="", code=None)
+        states.append(_export(user)[0]["tickets"][0]["day_member_state"])
+    assert states == ["checked_in", "checked_in"]
+
 
 @pytest.mark.django_db
 def test_export_of_staff_has_their_notice_confirmation(user: RevelUser, organization: Organization) -> None:

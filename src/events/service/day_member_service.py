@@ -24,11 +24,24 @@ _TOKEN_SALT = "events.day_member.link"
 _DECLINED_SALT = "events.day_member.declined"
 _LIMIT_SALT = "events.day_member.limit"
 _LIMIT_WINDOW_SECONDS = 24 * 3600
+_UNSENT_EMAIL_HOURS = 1  # far longer than all retries of the cancellation email
 
 
 def make_token(row: TicketDayMember) -> str:
-    """The signed token of the person's link. It has no expiry."""
-    return signing.dumps(str(row.pk), salt=_TOKEN_SALT)
+    """The signed token of the person's link. It has no expiry. Make it while the row still has the address.
+
+    It carries the keyed hash of the address, so that a deletion also counts after a cancellation removed the
+    address here. The hash is stored only when the person deletes their data.
+    """
+    return signing.dumps([str(row.pk), _declined_hash(row.ticket.event_id, row.email)], salt=_TOKEN_SALT)
+
+
+def _load_token(token: str) -> tuple[UUID, str] | None:
+    try:
+        row_id, declined_hash = signing.loads(token, salt=_TOKEN_SALT)
+        return UUID(row_id), str(declined_hash)
+    except signing.BadSignature, ValueError, TypeError, AttributeError:
+        return None
 
 
 def resolve_token(token: str) -> TicketDayMember | None:
@@ -41,11 +54,10 @@ def resolve_token(token: str) -> TicketDayMember | None:
         The row, also when it is erased or its ticket is cancelled. None when the token is not valid,
         or the ticket is gone.
     """
-    try:
-        row_id = UUID(signing.loads(token, salt=_TOKEN_SALT))
-    except signing.BadSignature, ValueError, TypeError, AttributeError:
+    loaded = _load_token(token)
+    if loaded is None:
         return None
-    return TicketDayMember.objects.select_related("ticket__event").filter(pk=row_id).first()
+    return TicketDayMember.objects.select_related("ticket__event").filter(pk=loaded[0]).first()
 
 
 def _declined_hash(event_id: UUID, email: str) -> str:
@@ -121,6 +133,42 @@ def erase(row: TicketDayMember, reason: TicketDayMemberErasedReason) -> None:
     )
 
 
+def cancel(row: TicketDayMember) -> bool:
+    """The ticket or the event is cancelled: end the person's code and settle their data.
+
+    A person who got the ticket email keeps name and address (state ``cancelled``) until the cancellation email
+    is sent; it is queued for after the commit. Nobody else gets an email: their data goes at once.
+
+    The caller must hold the row locks of the ticket and of the row. A row that does not wait stays as it is.
+
+    Args:
+        row: The locked row.
+
+    Returns:
+        Whether an email is due.
+    """
+    if row.state != TicketDayMember.State.WAITING:
+        return False
+    if row.emailed_at is None:
+        erase(row, TicketDayMember.ErasedReason.CANCELLED)
+        return False
+    row.state = TicketDayMember.State.CANCELLED
+    row.code = None
+    row.save(update_fields=["state", "code", "updated_at"])
+    _queue_cancellation_email(row.pk)
+    return True
+
+
+def _queue_cancellation_email(row_id: UUID) -> None:
+    def dispatch() -> None:
+        from events.tasks.day_member_cancellation import send_day_member_cancelled_email  # noqa: PLC0415  (cycle)
+
+        send_day_member_cancelled_email.delay(str(row_id))
+
+    # A lost dispatch loses the email only: the hourly clean-up erases the data.
+    transaction.on_commit(dispatch, robust=True)
+
+
 def confirm(row: TicketDayMember) -> None:
     """The person checked in: the register has the only copy of their data now.
 
@@ -148,14 +196,21 @@ def erase_by_token(token: str) -> TicketDayMember | None:
     Raises:
         DayMemberConfirmedError: The person checked in.
     """
+    loaded = _load_token(token)
     found = resolve_token(token)
-    if found is None:
+    if loaded is None or found is None:
         return None
     # A check-in locks the ticket first, so the two cannot cross.
     list(Ticket.objects.select_for_update().filter(pk=found.ticket_id).values_list("pk", flat=True))
     row = TicketDayMember.objects.select_for_update().filter(pk=found.pk).first()
     if row is None:
         return None
+    if row.state == TicketDayMember.State.ERASED and row.erased_reason == TicketDayMember.ErasedReason.CANCELLED:
+        # The cancellation removed the address first. The buyer must still not enter it again.
+        if loaded[1] not in row.declined_email_hashes:
+            row.declined_email_hashes = [*row.declined_email_hashes, loaded[1]]
+            row.save(update_fields=["declined_email_hashes", "updated_at"])
+        return row
     erase(row, TicketDayMember.ErasedReason.PERSON)
     return row
 
@@ -209,6 +264,7 @@ def charge(buyer_id: UUID, email: str) -> None:
 @dataclasses.dataclass(frozen=True, slots=True)
 class _Cutoff:
     at: datetime  # what ended before this is due
+    unsent_before: datetime  # a cancelled row that changed before this lost its email
     ignore_retention: bool
 
     def is_over(self, ticket: Ticket) -> bool:
@@ -217,6 +273,10 @@ class _Cutoff:
             return True
         closes_at = ticket.tier.effective_check_in_window()[1]
         return max(ticket.event.end, closes_at) < self.at
+
+    def is_unsent(self, row: TicketDayMember) -> bool:
+        """Whether the cancellation email of a row had its time."""
+        return self.ignore_retention or row.updated_at < self.unsent_before
 
 
 def _erase_one_if_due(row_id: UUID, ticket_id: UUID, cutoff: _Cutoff) -> bool:
@@ -242,6 +302,9 @@ def _erase_one_if_due(row_id: UUID, ticket_id: UUID, cutoff: _Cutoff) -> bool:
             elif over:
                 erase(row, TicketDayMember.ErasedReason.EVENT_OVER)
                 changed = True
+        elif row.state == TicketDayMember.State.CANCELLED and cutoff.is_unsent(row):
+            erase(row, TicketDayMember.ErasedReason.CANCELLED)  # never sends
+            changed = True
         if over and row.declined_email_hashes:
             row.declined_email_hashes = []
             row.save(update_fields=["declined_email_hashes", "updated_at"])
@@ -254,7 +317,8 @@ def erase_due(now: datetime, event_id: UUID | None = None, ignore_retention: boo
 
     A row is due ``DAY_MEMBER_RETENTION_MARGIN_HOURS`` before the promised time, so that an hourly run keeps
     the promise. The time comes from the live event and tier at each run, so changed dates move it. A row of a cancelled
-    ticket loses its data at once. A confirmed row only loses its hashes of declined addresses.
+    ticket loses its data at once. A row in state ``cancelled`` (the cancellation email is due) loses it after
+    ``_UNSENT_EMAIL_HOURS``; this never sends. A confirmed row only loses its hashes of declined addresses.
 
     Args:
         now: The time of the run.
@@ -265,13 +329,18 @@ def erase_due(now: datetime, event_id: UUID | None = None, ignore_retention: boo
         The ids of the changed rows.
     """
     hours = settings.DAY_MEMBER_RETENTION_HOURS - settings.DAY_MEMBER_RETENTION_MARGIN_HOURS
-    cutoff = _Cutoff(now - timedelta(hours=hours), ignore_retention)
-    candidates = TicketDayMember.objects.filter(Q(state=TicketDayMember.State.WAITING) | ~Q(declined_email_hashes=[]))
+    cutoff = _Cutoff(now - timedelta(hours=hours), now - timedelta(hours=_UNSENT_EMAIL_HOURS), ignore_retention)
+    unsent = Q(state=TicketDayMember.State.CANCELLED)
+    candidates = TicketDayMember.objects.filter(
+        Q(state=TicketDayMember.State.WAITING) | unsent | ~Q(declined_email_hashes=[])
+    )
     if event_id is not None:
         candidates = candidates.filter(ticket__event_id=event_id)
     if not ignore_retention:
         candidates = candidates.filter(
-            Q(ticket__status=Ticket.TicketStatus.CANCELLED) | Q(ticket__event__end__lt=cutoff.at)
+            Q(ticket__status=Ticket.TicketStatus.CANCELLED)
+            | Q(ticket__event__end__lt=cutoff.at)
+            | (unsent & Q(updated_at__lt=cutoff.unsent_before))
         )
     return [
         row_id

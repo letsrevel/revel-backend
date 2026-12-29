@@ -87,14 +87,14 @@ EMAIL_SUPPORT_CONTACT = _("{email}, for {organizer}")
 EMAIL_RECORD_WITH_TEXTS = _("with the texts above and the time")
 EMAIL_RECORD_NO_TEXTS = _("with the time of the check-in")
 EMAIL_DATA = _(
-    "{controller} is responsible for your data. Revel (letsrevel.io) stores it and sends this "
-    "email for {organizer}. We hold your name and email address, which we received from {buyer}. They are used "
+    "{controller} is responsible for your data. Revel (letsrevel.io) stores it and sends the emails about this "
+    "ticket for {organizer}. We hold your name and email address, which we received from {buyer}. They are used "
     "only to send you this ticket, to tell you if it is cancelled, to admit you, and, if you check in, to enter "
-    "your day membership in {organizer}'s member register {record}. The legal basis is the legitimate interest "
-    "in delivering a ticket that was ordered for you (Art. 6(1)(f) GDPR) and, after the check-in, your "
-    "membership. {organizer}'s staff and our hosting and email providers can see the data. After a check-in the "
-    "register entry stays with {organizer}. You can ask {organizer} for access, correction or deletion, you can "
-    "object, and you can complain to a data protection authority (in Austria: dsb.gv.at). Details: {privacy_url}."
+    "your day membership in {organizer}'s member register {record}. The legal basis is the legitimate interest in"
+    " delivering a ticket that was ordered for you (Art. 6(1)(f) GDPR) and, after the check-in, your membership. "
+    "{organizer}'s staff and our hosting and email providers can see the data. After a check-in the register "
+    "entry stays with {organizer}. You can ask {organizer} for access, correction or deletion, you can object, "
+    "and you can complain to a data protection authority (in Austria: dsb.gv.at). Details: {privacy_url}."
 )
 EMAIL_SERVICE_NOTE = _(
     "This is a service message about your ticket. You get another one only if your ticket is cancelled. "

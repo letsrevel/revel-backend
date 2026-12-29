@@ -13,16 +13,19 @@ from events.schema.day_member import (
 )
 from events.service import (
     day_member_email,
+    day_member_files,
     day_member_service,
     day_member_texts,
 )
 from events.utils import get_event_timezone
+from events.utils.pass_identity import PLACE_SHOWN_TO
 
 
 def _pass_state(ticket: Ticket, row: TicketDayMember) -> DayMemberPassState:
     if (
         ticket.status == Ticket.TicketStatus.CANCELLED
         or ticket.event.status == Event.EventStatus.CANCELLED
+        or row.state == TicketDayMember.State.CANCELLED
         or row.erased_reason == TicketDayMember.ErasedReason.CANCELLED
     ):
         return DayMemberPassState.CANCELLED
@@ -65,7 +68,7 @@ def person_page(token: str) -> DayMemberPassSchema:
     )
     if page.state != DayMemberPassState.WAITING:
         return page
-    if event.visibility_flags.address_visibility in day_member_email.PLACE_SHOWN_TO:
+    if event.visibility_flags.address_visibility in PLACE_SHOWN_TO:
         page.event_location = event.full_address() or None
         page.event_location_url = event.location_maps_url or None
     page.full_name = row.full_name
@@ -76,6 +79,9 @@ def person_page(token: str) -> DayMemberPassSchema:
     page.organization_contact_email = day_member_email.contact_email_for(organization)
     closes_at = ticket.tier.effective_check_in_window()[1]
     page.delete_after = max(event.end, closes_at) + timedelta(hours=settings.DAY_MEMBER_RETENTION_HOURS)
+    page.pdf_url = day_member_files.pdf_url(row)
+    page.apple_wallet_url = day_member_files.apple_url(row)
+    page.google_wallet_url = day_member_files.google_url(row)
     return page
 
 

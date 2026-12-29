@@ -8,7 +8,7 @@ All writes live here. Hook sites: the Ticket ``post_save`` receiver (``on_ticket
 bulk writers that skip signals (``on_tickets_issued``).
 
 A ticket for another person (#2072, a ``TicketDayMember`` row) never gives a membership to the buyer. The
-hooks queue the person's email and delete their data; the check-in writes the record (``grant_for_person``).
+hooks queue the person's emails and delete their data; the check-in writes the record (``grant_for_person``).
 """
 
 import typing as t
@@ -253,9 +253,14 @@ def grant_for_person(
     if granted is None:
         return None
     _sync_locked_windows([event])  # this lock also serialises two tickets of one person
+    # Only an entry that a check-in wrote: the entry of the person's own unused ticket can still be revoked.
     existing = (
         MembershipRecord.objects.filter(
-            event=event, kind=MembershipRecord.Kind.TEMPORARY, tier=granted, email__iexact=row.email
+            event=event,
+            kind=MembershipRecord.Kind.TEMPORARY,
+            tier=granted,
+            email__iexact=row.email,
+            acceptance_method__isnull=False,
         )
         .exclude(ended_reason=MembershipRecord.EndedReason.REVOKED)
         .first()
@@ -315,19 +320,29 @@ def _has_person(ticket: Ticket) -> bool:
         return False  # group tickets and series passes take no other people
     if Ticket.day_member.is_cached(ticket):
         return day_member_view.person_of(ticket) is not None
-    # ponytail: a tier that stopped granting after the sale is not looked at here; the hourly clean-up
-    # removes the data of its cancelled tickets. Upgrade path: refuse to remove a grant while persons wait.
+    # ponytail: a tier that stopped granting after the sale is not looked at here, so its person gets no ticket
+    # email. A cancellation always looks for the row (``_cancel_person``).
     if ticket.tier.grants_membership_tier_id is None:
         return False
     return TicketDayMember.objects.filter(ticket_id=ticket.pk).exists()
 
 
-def _erase_person_of_cancelled(ticket: Ticket) -> None:
-    """Delete the person's data in the transaction that cancels the ticket. The caller holds the ticket lock."""
+def _cancel_person(ticket: Ticket) -> None:
+    """Settle the person's data in the transaction that cancels the ticket. The caller holds the ticket lock.
+
+    The tier's grant is not looked at: it can be gone since the sale. One query for a ticket without a person.
+    """
+    if ticket.group_id is not None or ticket.held_pass_id is not None:
+        return  # group tickets and series passes take no other people
+    if Ticket.day_member.is_cached(ticket):
+        if day_member_view.person_of(ticket) is None:
+            return
+    elif not TicketDayMember.objects.filter(ticket_id=ticket.pk).exists():
+        return
     with transaction.atomic():
         row = TicketDayMember.objects.select_for_update().filter(ticket_id=ticket.pk).first()
-        if row is not None and row.state == TicketDayMember.State.WAITING:
-            day_member_service.erase(row, TicketDayMember.ErasedReason.CANCELLED)
+        if row is not None:
+            day_member_service.cancel(row)
 
 
 def on_ticket_status_change(ticket: Ticket, old_status: str | None, *, revoke_ignoring_start: bool = False) -> None:
@@ -336,13 +351,14 @@ def on_ticket_status_change(ticket: Ticket, old_status: str | None, *, revoke_ig
     ``revoke_ignoring_start`` skips the "event has not started" check on revoke, for callers that decided it
     earlier (bulk event cancellation decides at fan-out time). Never revokes after a check-in.
 
-    A ticket for another person gets no record here: ACTIVE queues their email, CANCELLED deletes their data.
+    A ticket for another person gets no record here: ACTIVE queues their email, CANCELLED tells them and
+    deletes their data (``day_member_service.cancel``).
     """
     if old_status == ticket.status:
         return
     was_attending = old_status in _ATTENDING
-    if ticket.status == Ticket.TicketStatus.CANCELLED and _has_person(ticket):
-        _erase_person_of_cancelled(ticket)
+    if ticket.status == Ticket.TicketStatus.CANCELLED:
+        _cancel_person(ticket)
     if ticket.status in _ATTENDING and not was_attending:
         # ponytail: enabling ``grants_membership_tier`` on a tier with tickets already sold grants nothing
         # retroactively (no status transition happens). Upgrade path: an explicit backfill action.

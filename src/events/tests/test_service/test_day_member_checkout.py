@@ -24,7 +24,6 @@ from events.day_member_errors import (
 )
 from events.exceptions import GuestEmailConfirmationRequired
 from events.models import (
-    Blacklist,
     DayMemberNoticeConfirmation,
     DiscountCode,
     Event,
@@ -45,6 +44,7 @@ from events.models import (
 from events.schema import TicketPurchaseItem
 from events.schema.day_member import DayMemberInput
 from events.service import day_member_copy, day_member_notice, day_member_service, stripe_service
+from events.service.account_deletion_service import KeptHoldings, snapshot_holders
 from events.service.batch_ticket_service import BatchTicketService, CartGroup
 from events.service.seating import box_office
 from events.tasks.payments import cleanup_expired_payments
@@ -399,11 +399,8 @@ def test_unverified_buyer(buyer: RevelUser, make_tier: MakeTier) -> None:
     refused(DayMemberNotAllowedError, buyer, make_tier(), other(ANN))
 
 
-def test_accounts_and_bans_of_a_person_change_nothing(
-    organization: Organization, buyer: RevelUser, make_tier: MakeTier
-) -> None:
+def test_an_account_of_a_person_changes_nothing(buyer: RevelUser, make_tier: MakeTier) -> None:
     make_person("ann")  # ann@example.com has an account
-    Blacklist.objects.create(organization=organization, email=BEN, created_by=organization.owner)
     tier = make_tier()
 
     result = buy(buyer, tier, other("ann@example.com"), other(BEN))
@@ -505,7 +502,9 @@ def test_capacity_waiver_is_for_the_own_ticket(buyer: RevelUser, make_tier: Make
     buy(buyer, tier, own())
 
 
-def test_waitlist_place_is_for_the_own_ticket(party: Event, buyer: RevelUser, make_tier: MakeTier) -> None:
+def test_buyer_can_use_their_waitlist_offer_for_another_person(
+    party: Event, buyer: RevelUser, make_tier: MakeTier
+) -> None:
     Event.objects.filter(pk=party.pk).update(max_attendees=1)
     tier = make_tier()
     tier.event.refresh_from_db()
@@ -518,11 +517,25 @@ def test_waitlist_place_is_for_the_own_ticket(party: Event, buyer: RevelUser, ma
         expires_at=timezone.now() + timedelta(hours=1),
     )
 
-    refused(HttpError, buyer, tier, other(ANN))
-    buy(buyer, tier, own())
+    refused(HttpError, buyer, tier, other(ANN), other(BEN))
+    buy(buyer, tier, other(ANN))
+
+    assert WaitlistOffer.objects.get().status == WaitlistOffer.WaitlistOfferStatus.CLAIMED
 
 
 # --- After the checkout ---
+
+
+def test_account_erasure_names_no_buyer_on_a_ticket_for_another_person(buyer: RevelUser, make_tier: MakeTier) -> None:
+    RevelUser.objects.filter(pk=buyer.pk).update(first_name="Bruno", last_name="Baker")
+    buyer.refresh_from_db()
+    tickets = t.cast(list[Ticket], buy(buyer, make_tier(), own(), other(ANN)))
+    Ticket.objects.update(guest_name="")
+
+    snapshot_holders(buyer, KeptHoldings(ticket_ids=frozenset(x.pk for x in tickets), pass_ids=frozenset()))
+
+    assert Ticket.objects.get(day_member__isnull=False).guest_name == ""
+    assert Ticket.objects.get(day_member__isnull=True).guest_name == "Bruno Baker"
 
 
 def test_cancelled_ticket_loses_the_person(buyer: RevelUser, make_tier: MakeTier) -> None:

@@ -9,8 +9,6 @@ from uuid import UUID
 
 from django.http import Http404
 
-from accounts.models import RevelUser
-from accounts.service.global_ban_service import is_email_globally_banned
 from events.day_member_errors import DayMemberConfirmPersonError, DayMemberMissingError, DayMemberNotInformedError
 from events.models import (
     Event,
@@ -23,32 +21,12 @@ from events.models import (
 from events.models.ticket_day_member import DAY_MEMBER_QR_PREFIX
 from events.schema.day_member import DoorDayMemberSchema, DoorDayMemberState
 from events.service import (
-    blacklist_fuzzy,
     day_member_service,
     day_member_texts,
     day_member_view,
     day_membership_service,
 )
-from events.service.blacklist_service import is_email_hard_blacklisted
-from events.utils.visibility import shut_out_user_ids
-
-
-def is_person_banned(organization: Organization, email: str) -> bool:
-    """Whether the person with this address gets no membership in the organization.
-
-    A blacklist entry with the address, a global ban, or an account with this verified address that is BANNED
-    or hard-blacklisted in the organization.
-    """
-    if is_email_hard_blacklisted(organization, email) or is_email_globally_banned(email):
-        return True
-    accounts = RevelUser.objects.filter(email__iexact=email, email_verified=True).values("pk")
-    return bool(shut_out_user_ids(organization, accounts))
-
-
-def _needs_name_check(organization: Organization, full_name: str) -> bool:
-    """Whether the name is similar to a blacklist entry without an account. It tells staff, it blocks nothing."""
-    entries = blacklist_fuzzy.named_unlinked_entries().filter(organization=organization)
-    return any(blacklist_fuzzy.get_name_match_score(full_name, entry) is not None for entry in entries)
+from events.service.day_member_bans import is_person_banned, needs_name_check
 
 
 def _waiting_view(row: TicketDayMember, organization: Organization) -> DoorDayMemberSchema:
@@ -57,7 +35,7 @@ def _waiting_view(row: TicketDayMember, organization: Organization) -> DoorDayMe
         full_name=row.full_name,
         informed=row.emailed_at is not None,
         banned=is_person_banned(organization, row.email),
-        name_check=_needs_name_check(organization, row.full_name),
+        name_check=needs_name_check(organization, row.full_name),
     )
 
 

@@ -397,7 +397,18 @@ class UserTicketSchema(ModelSchema):
         return _group_members(obj)[1]
 
 
-class ConfirmedTicketSchema(UserTicketSchema):
+class StaffTicketSchema(UserTicketSchema):
+    """The ticket in a staff answer: the person of a ticket as in the staff list, without their email (#2072)."""
+
+    day_member: TicketDayMemberSummarySchema | None = None  # type: ignore[assignment]
+
+    @staticmethod
+    def resolve_day_member(obj: t.Any, context: t.Any) -> t.Any:
+        """The staff view of the person; null for OAuth app tokens."""
+        return AdminTicketSchema.resolve_day_member(obj, context)
+
+
+class ConfirmedTicketSchema(StaffTicketSchema):
     """The staff answer to a payment confirmation. Never used for the attendee's own views."""
 
     # True when the holder is BANNED from the organization or hard-blacklisted in it. For a holder the

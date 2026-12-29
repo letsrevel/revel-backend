@@ -3,8 +3,6 @@
 from uuid import uuid4
 
 import pytest
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
 
 from accounts.models import RevelUser
 from events.day_member_errors import (
@@ -38,7 +36,7 @@ def held(event: Event, buyer: RevelUser, event_ticket_tier: TicketTier) -> Ticke
 
 
 def _people(*emails: str) -> list[rules.PersonPosition]:
-    return [rules.PersonPosition(TIER_ID, index, email) for index, email in enumerate(emails)]
+    return [rules.PersonPosition(TIER_ID, index, email, "Ann Other") for index, email in enumerate(emails)]
 
 
 def test_clean_person_normalizes_name_and_address() -> None:
@@ -104,11 +102,3 @@ def test_unverified_guest_can_enter_a_person(event: Event, buyer: RevelUser) -> 
     buyer.email_verified, buyer.guest = False, True
 
     rules.check_persons(buyer, event, _people("a@example.org"))
-
-
-def test_no_lookup_of_an_account_or_a_ban(event: Event, buyer: RevelUser) -> None:
-    with CaptureQueriesContext(connection) as queries:
-        rules.check_persons(buyer, event, _people("a@example.org"))
-
-    sql = " ".join(q["sql"] for q in queries.captured_queries).lower()
-    assert "accounts_reveluser" not in sql and "ban" not in sql.replace("urban", "") and "blacklist" not in sql
