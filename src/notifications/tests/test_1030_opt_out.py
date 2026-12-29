@@ -1,10 +1,12 @@
 """Opt-out posture (#1030): mandatory types, digest opt-out, unsubscribe and resubscribe."""
 
+import copy
 import typing as t
 from unittest.mock import MagicMock, patch
 
 import pytest
 from django.conf import settings
+from django.db import transaction
 from django.test.client import Client
 from django.utils import timezone
 from ninja_jwt.tokens import RefreshToken
@@ -61,17 +63,20 @@ class TestMayEmailMatrix:
     """Every type x every opt-out: only mandatory types still email."""
 
     @pytest.mark.parametrize("scenario", OPT_OUT_SCENARIOS)
-    @pytest.mark.parametrize("notification_type", ALL_TYPES)
-    def test_may_email(self, regular_user: RevelUser, notification_type: str, scenario: str) -> None:
-        _apply_scenario(regular_user.notification_preferences, scenario, notification_type)
-        assert may_email(regular_user, notification_type) is (notification_type in MANDATORY_TYPES)
-
-    @pytest.mark.parametrize("scenario", OPT_OUT_SCENARIOS)
-    @pytest.mark.parametrize("notification_type", ALL_TYPES)
-    def test_email_channel_can_deliver(self, regular_user: RevelUser, notification_type: str, scenario: str) -> None:
-        _apply_scenario(regular_user.notification_preferences, scenario, notification_type)
-        notification = _notify(regular_user, notification_type)
-        assert EmailChannel().can_deliver(notification) is (notification_type in MANDATORY_TYPES)
+    def test_may_email_and_can_deliver(self, regular_user: RevelUser, scenario: str, subtests: pytest.Subtests) -> None:
+        assert set(ALL_TYPES) == set(NotificationType)
+        prefs = regular_user.notification_preferences  # the instance that may_email reads
+        untouched = {field.attname: getattr(prefs, field.attname) for field in prefs._meta.concrete_fields}
+        untouched = copy.deepcopy(untouched)
+        for notification_type in ALL_TYPES:
+            with subtests.test(notification_type=notification_type.value), transaction.atomic():
+                for name, value in copy.deepcopy(untouched).items():
+                    setattr(prefs, name, value)
+                _apply_scenario(prefs, scenario, notification_type)
+                expected = notification_type in MANDATORY_TYPES
+                assert may_email(regular_user, notification_type) is expected
+                assert EmailChannel().can_deliver(_notify(regular_user, notification_type)) is expected
+                transaction.set_rollback(True)
 
 
 class TestDetermineDeliveryChannels:

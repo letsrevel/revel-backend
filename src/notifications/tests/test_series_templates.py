@@ -8,7 +8,7 @@ subclass, so email/Telegram delivery raised ``ValueError`` at ``get_template``.
 import pytest
 
 from accounts.models import RevelUser
-from notifications.context_schemas import NOTIFICATION_CONTEXT_SCHEMAS, SeriesEventsGeneratedContext
+from notifications.context_schemas import SeriesEventsGeneratedContext
 from notifications.enums import NotificationType
 from notifications.models import Notification
 from notifications.service.templates.registry import (
@@ -128,14 +128,3 @@ class TestSeriesEventsGeneratedTemplate:
         template = SeriesEventsGeneratedTemplate()
         assert "draft" not in template.get_in_app_title(notification)
         assert "draft" not in template.get_in_app_body(notification)
-
-
-def test_every_context_schema_has_a_registered_template() -> None:
-    """Guardrail (#461): a context schema without a template fails delivery.
-
-    Every ``NotificationType`` that ships a context schema is deliverable, so it
-    must also have a registered template. This would have caught the missing
-    SERIES_EVENTS_GENERATED template at CI time.
-    """
-    missing = sorted(nt.value for nt in NOTIFICATION_CONTEXT_SCHEMAS if not is_template_registered(nt))
-    assert not missing, f"NotificationTypes with a context schema but no registered template: {missing}"

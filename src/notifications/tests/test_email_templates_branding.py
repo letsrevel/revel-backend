@@ -1,3 +1,4 @@
+import copy
 import typing as t
 
 import pytest
@@ -26,26 +27,29 @@ RAW_CONTEXT: dict[str, t.Any] = {
 }
 
 
-@pytest.mark.parametrize("ntype", list(NotificationType))
-def test_email_template_extends_base_and_has_no_legacy_hex(ntype: NotificationType) -> None:
-    tpl = f"notifications/email/{ntype.value}.html"
-    # Provide events_count/new_event_count/ticket_count as numbers so blocktranslate count works in
-    # series_events_generated / series_pass_extended / staff_banned_buyer_paid. All other context keys default to
-    # falsy values which templates handle via {% if %} guards.
-    # The context is enriched exactly like the real render path (service/templates/base.py)
-    # so the Python-generated fragments injected via |safe are scanned too.
-    ctx: dict[str, t.Any] = {
-        "frontend_base_url": "https://letsrevel.io",
-        "user": None,
-        "context": get_formatted_context_for_template(RAW_CONTEXT),
-    }
-    try:
-        html = render_to_string(tpl, ctx)
-    except TemplateDoesNotExist:
-        pytest.skip(f"no html template for {ntype}")
-    assert "revel-email-logo.png" in html, f"{tpl} not using branded base"
-    for legacy in LEGACY_BRAND_HEXES:
-        assert legacy not in html, f"{tpl} still contains legacy {legacy}"
+def test_email_template_extends_base_and_has_no_legacy_hex(subtests: pytest.Subtests) -> None:
+    notification_types = list(NotificationType)
+    assert notification_types
+    for ntype in notification_types:
+        with subtests.test(ntype=ntype.value):
+            tpl = f"notifications/email/{ntype.value}.html"
+            # Provide events_count/new_event_count/ticket_count as numbers so blocktranslate count works in
+            # series_events_generated / series_pass_extended / staff_banned_buyer_paid. All other context keys
+            # default to falsy values which templates handle via {% if %} guards.
+            # The context is enriched exactly like the real render path (service/templates/base.py)
+            # so the Python-generated fragments injected via |safe are scanned too.
+            ctx: dict[str, t.Any] = {
+                "frontend_base_url": "https://letsrevel.io",
+                "user": None,
+                "context": get_formatted_context_for_template(copy.deepcopy(RAW_CONTEXT)),
+            }
+            try:
+                html = render_to_string(tpl, ctx)
+            except TemplateDoesNotExist:
+                pytest.skip(f"no html template for {ntype}")
+            assert "revel-email-logo.png" in html, f"{tpl} not using branded base"
+            for legacy in LEGACY_BRAND_HEXES:
+                assert legacy not in html, f"{tpl} still contains legacy {legacy}"
 
 
 def test_python_generated_email_fragments_have_no_legacy_hex() -> None:

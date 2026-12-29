@@ -10,9 +10,11 @@ It also pins the branchy title/subject logic of the potluck and waitlist templat
 and the straight-line follow / whitelist / invitation templates.
 """
 
+import itertools
 import typing as t
 
 import pytest
+from django.db import transaction
 
 from accounts.models import RevelUser
 from notifications.context_schemas import NOTIFICATION_CONTEXT_SCHEMAS
@@ -72,17 +74,22 @@ def _assert_rendered(value: str) -> None:
 # --- Registry-wide coverage ---
 
 
-@pytest.mark.parametrize("notification_type", list(NotificationType))
-def test_every_notification_type_renders_title_and_subject(
-    regular_user: RevelUser, notification_type: NotificationType
-) -> None:
-    """Every notification type resolves to a template that renders both headers."""
-    assert is_template_registered(notification_type)
-    template = get_template(notification_type)
-    notification = _make_notification(regular_user, notification_type, _sample_context(notification_type))
+def test_every_notification_type_renders_title_and_subject(regular_user: RevelUser, subtests: pytest.Subtests) -> None:
+    """Every notification type resolves to a template that renders both headers.
 
-    _assert_rendered(template.get_in_app_title(notification))
-    _assert_rendered(template.get_email_subject(notification))
+    This also guards #461: a type with a context schema but no registered template fails delivery.
+    """
+    notification_types = list(NotificationType)
+    assert notification_types
+    for notification_type in notification_types:
+        with subtests.test(notification_type=notification_type.value), transaction.atomic():
+            assert is_template_registered(notification_type)
+            template = get_template(notification_type)
+            notification = _make_notification(regular_user, notification_type, _sample_context(notification_type))
+
+            _assert_rendered(template.get_in_app_title(notification))
+            _assert_rendered(template.get_email_subject(notification))
+            transaction.set_rollback(True)
 
 
 # --- Potluck templates ---
@@ -91,36 +98,41 @@ def test_every_notification_type_renders_title_and_subject(
 POTLUCK_ACTIONS = ["created", "created_and_claimed", "claimed", "unclaimed", "deleted", ""]
 
 
-@pytest.mark.parametrize("action", POTLUCK_ACTIONS)
-@pytest.mark.parametrize("is_organizer", [True, False])
-@pytest.mark.parametrize("actor_name", ["Ada", None])
-def test_potluck_title_and_subject_branches(
-    regular_user: RevelUser, action: str, is_organizer: bool, actor_name: str | None
-) -> None:
+def test_potluck_title_and_subject_branches(regular_user: RevelUser, subtests: pytest.Subtests) -> None:
     """Every organizer/action combination yields a substituted title and subject."""
-    notification = _make_notification(
-        regular_user,
-        NotificationType.POTLUCK_ITEM_CREATED,
-        {
-            "action": action,
-            "item_name": "Potato Salad",
-            "event_name": "Summer Picnic",
-            "actor_name": actor_name,
-            "is_organizer": is_organizer,
-        },
+    branches: list[tuple[str, bool, str | None]] = list(
+        itertools.product(POTLUCK_ACTIONS, [True, False], ["Ada", None])
     )
-    template = get_template(NotificationType.POTLUCK_ITEM_CREATED)
+    assert branches
+    for action, is_organizer, actor_name in branches:
+        with (
+            subtests.test(action=action, is_organizer=is_organizer, actor_name=actor_name),
+            transaction.atomic(),
+        ):
+            notification = _make_notification(
+                regular_user,
+                NotificationType.POTLUCK_ITEM_CREATED,
+                {
+                    "action": action,
+                    "item_name": "Potato Salad",
+                    "event_name": "Summer Picnic",
+                    "actor_name": actor_name,
+                    "is_organizer": is_organizer,
+                },
+            )
+            template = get_template(NotificationType.POTLUCK_ITEM_CREATED)
 
-    title = template.get_in_app_title(notification)
-    subject = template.get_email_subject(notification)
-    _assert_rendered(title)
-    _assert_rendered(subject)
-    assert "Potato Salad" in title
-    if is_organizer and actor_name and action in ("created", "created_and_claimed", "claimed"):
-        assert actor_name in title
-        assert actor_name in subject
-    else:
-        assert "Summer Picnic" in subject
+            title = template.get_in_app_title(notification)
+            subject = template.get_email_subject(notification)
+            _assert_rendered(title)
+            _assert_rendered(subject)
+            assert "Potato Salad" in title
+            if is_organizer and actor_name and action in ("created", "created_and_claimed", "claimed"):
+                assert actor_name in title
+                assert actor_name in subject
+            else:
+                assert "Summer Picnic" in subject
+            transaction.set_rollback(True)
 
 
 def test_potluck_unknown_action_falls_back_to_generic_title(regular_user: RevelUser) -> None:

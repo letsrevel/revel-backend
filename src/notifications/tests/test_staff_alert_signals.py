@@ -5,14 +5,13 @@ from decimal import Decimal
 from unittest.mock import patch
 
 import pytest
-from django.db import transaction
 
 from accounts.models import RevelUser
 from conftest import RevelUserFactory
 from events.models import Event, Organization, Payment, Ticket, TicketSaleSource, TicketTier
 from notifications.enums import NotificationType
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = pytest.mark.django_db
 
 
 def _tier(event: Event, payment_method: TicketTier.PaymentMethod, price: str = "0.00") -> TicketTier:
@@ -22,12 +21,15 @@ def _tier(event: Event, payment_method: TicketTier.PaymentMethod, price: str = "
 
 
 def test_ticket_created_sends_buyer_type_to_holder_and_staff_type_to_owner(
-    public_event: Event, organization: Organization, member_user: RevelUser
+    public_event: Event,
+    organization: Organization,
+    member_user: RevelUser,
+    django_capture_on_commit_callbacks: t.Any,
 ) -> None:
     tier = _tier(public_event, TicketTier.PaymentMethod.FREE)
 
     with patch("notifications.signals.ticket.notification_requested.send") as send_mock:
-        with transaction.atomic():
+        with django_capture_on_commit_callbacks(execute=True):
             Ticket.objects.create(
                 event=public_event,
                 tier=tier,
@@ -49,7 +51,10 @@ def test_ticket_created_sends_buyer_type_to_holder_and_staff_type_to_owner(
 
 
 def test_ticket_cancelled_sends_staff_type_to_owner(
-    public_event: Event, organization: Organization, member_user: RevelUser
+    public_event: Event,
+    organization: Organization,
+    member_user: RevelUser,
+    django_capture_on_commit_callbacks: t.Any,
 ) -> None:
     tier = _tier(public_event, TicketTier.PaymentMethod.FREE)
     ticket = Ticket.objects.create(
@@ -61,7 +66,7 @@ def test_ticket_cancelled_sends_staff_type_to_owner(
     )
 
     with patch("notifications.signals.ticket.notification_requested.send") as send_mock:
-        with transaction.atomic():
+        with django_capture_on_commit_callbacks(execute=True):
             ticket.status = Ticket.TicketStatus.CANCELLED
             ticket.save()
 
@@ -72,7 +77,10 @@ def test_ticket_cancelled_sends_staff_type_to_owner(
 
 
 def test_ticket_refunded_sends_staff_type_to_owner(
-    public_event: Event, organization: Organization, member_user: RevelUser
+    public_event: Event,
+    organization: Organization,
+    member_user: RevelUser,
+    django_capture_on_commit_callbacks: t.Any,
 ) -> None:
     tier = _tier(public_event, TicketTier.PaymentMethod.ONLINE, "40.00")
     ticket = Ticket.objects.create(
@@ -93,7 +101,7 @@ def test_ticket_refunded_sends_staff_type_to_owner(
     )
 
     with patch("notifications.signals.payment.notification_requested.send") as send_mock:
-        with transaction.atomic():
+        with django_capture_on_commit_callbacks(execute=True):
             payment.status = Payment.PaymentStatus.REFUNDED
             payment.save()
 
@@ -112,14 +120,17 @@ def _staff_contexts(send_mock: t.Any, notification_type: str) -> list[dict[str, 
 
 
 def test_staff_context_for_box_office_holder_carries_typed_name_not_account_name(
-    public_event: Event, organization: Organization, revel_user_factory: RevelUserFactory
+    public_event: Event,
+    organization: Organization,
+    revel_user_factory: RevelUserFactory,
+    django_capture_on_commit_callbacks: t.Any,
 ) -> None:
     """A holder known only through a box-office ticket shows staff the typed name, never the account name."""
     stranger = revel_user_factory(username="stranger", first_name="Legal", last_name="Surname")
     tier = _tier(public_event, TicketTier.PaymentMethod.FREE)
 
     with patch("notifications.signals.ticket.notification_requested.send") as send_mock:
-        with transaction.atomic():
+        with django_capture_on_commit_callbacks(execute=True):
             ticket = Ticket.objects.create(
                 event=public_event,
                 tier=tier,
@@ -134,7 +145,7 @@ def test_staff_context_for_box_office_holder_carries_typed_name_not_account_name
     assert "Legal" not in str(staff_context)
 
     with patch("notifications.signals.ticket.notification_requested.send") as send_mock:
-        with transaction.atomic():
+        with django_capture_on_commit_callbacks(execute=True):
             ticket.status = Ticket.TicketStatus.CANCELLED
             ticket.save()
     (cancel_context,) = _staff_contexts(send_mock, NotificationType.STAFF_TICKET_CANCELLED)
@@ -142,12 +153,15 @@ def test_staff_context_for_box_office_holder_carries_typed_name_not_account_name
 
 
 def test_staff_context_for_unknown_holder_falls_back_to_email(
-    public_event: Event, organization: Organization, revel_user_factory: RevelUserFactory
+    public_event: Event,
+    organization: Organization,
+    revel_user_factory: RevelUserFactory,
+    django_capture_on_commit_callbacks: t.Any,
 ) -> None:
     stranger = revel_user_factory(username="stranger2", first_name="Legal", last_name="Surname")
     tier = _tier(public_event, TicketTier.PaymentMethod.FREE)
     with patch("notifications.signals.ticket.notification_requested.send") as send_mock:
-        with transaction.atomic():
+        with django_capture_on_commit_callbacks(execute=True):
             Ticket.objects.create(
                 event=public_event,
                 tier=tier,
@@ -161,7 +175,10 @@ def test_staff_context_for_unknown_holder_falls_back_to_email(
 
 
 def test_staff_refund_context_for_box_office_holder_carries_typed_name(
-    public_event: Event, organization: Organization, revel_user_factory: RevelUserFactory
+    public_event: Event,
+    organization: Organization,
+    revel_user_factory: RevelUserFactory,
+    django_capture_on_commit_callbacks: t.Any,
 ) -> None:
     stranger = revel_user_factory(username="stranger3", first_name="Legal", last_name="Surname")
     tier = _tier(public_event, TicketTier.PaymentMethod.ONLINE, "40.00")
@@ -183,7 +200,7 @@ def test_staff_refund_context_for_box_office_holder_carries_typed_name(
         stripe_session_id=f"cs_test_{ticket.id}",
     )
     with patch("notifications.signals.payment.notification_requested.send") as send_mock:
-        with transaction.atomic():
+        with django_capture_on_commit_callbacks(execute=True):
             payment.status = Payment.PaymentStatus.REFUNDED
             payment.save()
     (staff_context,) = _staff_contexts(send_mock, NotificationType.STAFF_TICKET_REFUNDED)

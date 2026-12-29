@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+from django.db import transaction
 
 from accounts.models import RevelUser
 from notifications.enums import NotificationType
@@ -91,22 +92,25 @@ ATTACKS = [
 ]
 
 
-@pytest.mark.parametrize("attack", ATTACKS)
 @pytest.mark.parametrize(("notification_type", "key", "extra"), MARKDOWN_SLOTS, ids=SLOT_IDS)
 def test_disallowed_html_is_removed(
     nonmember_user: RevelUser,
     notification_type: NotificationType,
     key: str,
     extra: dict[str, t.Any],
-    attack: str,
+    subtests: pytest.Subtests,
 ) -> None:
     """Unescaped markdown is still sanitized: no script, event handler, javascript: link or unsupported tag."""
-    message = _telegram_message(nonmember_user, notification_type, key, f"before {attack} after", extra).lower()
+    assert ATTACKS
+    for attack in ATTACKS:
+        with subtests.test(attack=attack), transaction.atomic():
+            message = _telegram_message(nonmember_user, notification_type, key, f"before {attack} after", extra).lower()
 
-    for forbidden in ("<script", "onclick", "onerror", 'href="javascript', "<img", "<div", "<iframe"):
-        assert forbidden not in message
-    assert "before" in message
-    assert "after" in message
+            for forbidden in ("<script", "onclick", "onerror", 'href="javascript', "<img", "<div", "<iframe"):
+                assert forbidden not in message
+            assert "before" in message
+            assert "after" in message
+            transaction.set_rollback(True)
 
 
 def test_plain_text_field_stays_escaped(nonmember_user: RevelUser) -> None:

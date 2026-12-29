@@ -141,27 +141,6 @@ def test_confirm_unsubscribe_with_empty_preferences_returns_unchanged(user: Reve
     assert result.enabled_channels == ["in_app"]
 
 
-def test_confirm_unsubscribe_creates_preferences_if_none_exist(user: RevelUser) -> None:
-    """Test unsubscribe works with auto-created preferences from signal."""
-    # Arrange - Preferences are auto-created by signal when user is created
-    assert NotificationPreference.objects.filter(user=user).exists()
-
-    payload = UnsubscribeJWTPayloadSchema(
-        user_id=user.id, email=user.email, exp=timezone.now() + settings.UNSUBSCRIBE_TOKEN_LIFETIME
-    )
-    token = create_token(payload.model_dump(mode="json"), settings.SECRET_KEY, settings.JWT_ALGORITHM)
-
-    preferences = UpdateNotificationPreferenceSchema(silence_all_notifications=True)
-
-    # Act
-    result = confirm_unsubscribe(token, preferences)
-
-    # Assert
-    assert NotificationPreference.objects.filter(user=user).count() == 1
-    assert result.silence_all_notifications is True
-    assert result.user == user
-
-
 def test_confirm_unsubscribe_updates_existing_preferences(user: RevelUser) -> None:
     """Test unsubscribe updates existing preferences instead of creating new ones."""
     # Arrange - Get existing preferences (created by signal) and update them

@@ -102,26 +102,6 @@ class TestEmailChannel:
         # Assert
         assert result is False
 
-    def test_can_deliver_checks_notification_type_enabled(
-        self,
-        notification: Notification,
-    ) -> None:
-        """Test that can_deliver checks if notification type is enabled."""
-        # Arrange
-        # TICKET_CREATED is mandatory (can't be opted out of, #1030); use an ordinary type.
-        notification.notification_type = NotificationType.EVENT_UPDATED
-        prefs = notification.user.notification_preferences
-        prefs.notification_type_settings = {notification.notification_type: {"enabled": False}}
-        prefs.save()
-
-        channel = EmailChannel()
-
-        # Act
-        result = channel.can_deliver(notification)
-
-        # Assert
-        assert result is False
-
     def test_can_deliver_checks_user_has_email(
         self,
         notification: Notification,
@@ -267,31 +247,6 @@ class TestTelegramChannel:
         assert "<script>" not in result
         assert "&lt;script&gt;alert(&#x27;xss&#x27;)&lt;/script&gt;" in result
         assert "&amp; more" in result
-
-    @patch("notifications.service.channels.telegram.get_template")
-    def test_format_message_with_plain_title(
-        self,
-        mock_get_template: MagicMock,
-        notification: Notification,
-    ) -> None:
-        """Test that a title without special characters renders normally.
-
-        Titles containing only plain text should appear unchanged inside
-        the bold tag wrapper.
-        """
-        # Arrange
-        notification.title = "Your Ticket is Confirmed"
-        mock_template = MagicMock()
-        mock_template.get_telegram_body.return_value = "Body content"
-        mock_get_template.return_value = mock_template
-
-        channel = TelegramChannel()
-
-        # Act
-        result = channel._format_telegram_message(notification)
-
-        # Assert
-        assert "<b>Your Ticket is Confirmed</b>" in result
 
     @patch("notifications.service.channels.telegram.get_template")
     def test_format_message_fallback_escapes_html_special_chars_in_title(

@@ -1,5 +1,6 @@
 """Tests for the OrganizationContactMessage post_save signal handler."""
 
+import typing as t
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -9,7 +10,7 @@ from events.models import Organization, OrganizationContactMessage, Organization
 from notifications.enums import DeliveryChannel, NotificationType
 from notifications.models import get_default_notification_type_settings
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = pytest.mark.django_db
 
 
 @pytest.fixture
@@ -41,6 +42,7 @@ def test_signal_dispatches_to_owner_and_edit_org_staff(
     mock_email: MagicMock,
     org_in_form_mode: Organization,
     regular_user: RevelUser,
+    django_capture_on_commit_callbacks: t.Any,
 ) -> None:
     """A new contact message dispatches notifications to org owner + staff with edit_organization."""
     # `regular_user` owns `org_in_form_mode` (per notifications/tests/conftest.py).
@@ -62,13 +64,14 @@ def test_signal_dispatches_to_owner_and_edit_org_staff(
     )
 
     sender = RevelUser.objects.create_user(username="contactsender", email="contactsender@example.com", password="pass")
-    OrganizationContactMessage.objects.create(
-        organization=org_in_form_mode,
-        sender=sender,
-        sender_email_snapshot=sender.email,
-        subject="Question",
-        message="Hello there",
-    )
+    with django_capture_on_commit_callbacks(execute=True):
+        OrganizationContactMessage.objects.create(
+            organization=org_in_form_mode,
+            sender=sender,
+            sender_email_snapshot=sender.email,
+            subject="Question",
+            message="Hello there",
+        )
 
     # Filter to ORG_CONTACT_MESSAGE_RECEIVED dispatches only
     calls = [
@@ -93,19 +96,22 @@ def test_signal_does_not_fire_on_update(
     mock_email: MagicMock,
     org_in_form_mode: Organization,
     regular_user: RevelUser,
+    django_capture_on_commit_callbacks: t.Any,
 ) -> None:
     """Only post_save with created=True triggers dispatch."""
-    msg = OrganizationContactMessage.objects.create(
-        organization=org_in_form_mode,
-        sender=regular_user,
-        sender_email_snapshot=regular_user.email,
-        message="Body",
-    )
+    with django_capture_on_commit_callbacks(execute=True):
+        msg = OrganizationContactMessage.objects.create(
+            organization=org_in_form_mode,
+            sender=regular_user,
+            sender_email_snapshot=regular_user.email,
+            message="Body",
+        )
     mock_signal.reset_mock()
     mock_email.reset_mock()
 
     msg.subject = "Changed"
-    msg.save(update_fields=["subject"])
+    with django_capture_on_commit_callbacks(execute=True):
+        msg.save(update_fields=["subject"])
 
     contact_calls = [
         call

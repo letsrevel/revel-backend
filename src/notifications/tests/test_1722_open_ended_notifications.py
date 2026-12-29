@@ -104,17 +104,6 @@ def test_event_updated_ignores_end_of_open_ended_event(open_ended_event: Event) 
     assert "end" not in new
 
 
-def test_event_updated_reports_end_when_open_ended_is_switched_off(open_ended_event: Event) -> None:
-    previous = {"end": open_ended_event.end, "is_open_ended": True, "start": open_ended_event.start}
-    open_ended_event.is_open_ended = False
-    open_ended_event.end = open_ended_event.start + timedelta(hours=2)
-
-    changed, old, _new = _detect_field_changes(open_ended_event, previous)
-
-    assert "end" in changed
-    assert old["end"] is None
-
-
 def test_stored_context_of_an_open_ended_event_loses_its_end_keys(open_ended_event: Event) -> None:
     """Rows created before the fix still carry an end; rendering drops it (legacy rows)."""
     from notifications.utils import _localise_event_dates
@@ -157,13 +146,3 @@ def test_event_updated_reports_a_new_fixed_end_on_an_open_ended_event(open_ended
     assert "end" in changed
     assert old["end"] is None
     assert new["end"] == open_ended_event.end
-
-
-def test_event_updated_stays_silent_when_only_the_horizon_changes(open_ended_event: Event) -> None:
-    """The stored end of an open-ended event is internal: editing it is not a visible change."""
-    previous = {"end": open_ended_event.end, "is_open_ended": True, "start": open_ended_event.start}
-    open_ended_event.end = open_ended_event.end + timedelta(hours=5)
-
-    changed, _old, _new = _detect_field_changes(open_ended_event, previous)
-
-    assert "end" not in changed

@@ -241,33 +241,6 @@ class TestAppleWalletEmailLink:
 
         assert html is not None and "/wallet/apple/signed" not in html
 
-    def test_payment_confirmation_gets_badges(
-        self,
-        ticket_holder: RevelUser,
-        active_ticket: Ticket,
-        apple_wallet_settings: None,
-        google_wallet_settings: None,
-    ) -> None:
-        notification = _create_notification_for_test(
-            user=ticket_holder,
-            notification_type=NotificationType.PAYMENT_CONFIRMATION,
-            context={
-                "event_name": active_ticket.event.name,
-                "ticket_id": str(active_ticket.id),
-                "event_id": str(active_ticket.event.id),
-                "tier_name": active_ticket.tier.name,
-                "payment_amount": "10.00",
-                "payment_currency": "EUR",
-                "payment_id": "pay_123",
-                "payment_date": "2026-08-10",
-            },
-        )
-
-        # NOTE: context-level assertion — see test_apple_url_present_and_verifiable above.
-        ctx = PaymentConfirmationTemplate()._get_template_context(notification)
-        assert "apple_wallet_signed_url" in ctx["context"]
-        assert "google_wallet_save_url" in ctx["context"]
-
     def test_payment_confirmation_badges_rendered_in_html(
         self,
         ticket_holder: RevelUser,
@@ -275,7 +248,7 @@ class TestAppleWalletEmailLink:
         apple_wallet_settings: None,
         google_wallet_settings: None,
     ) -> None:
-        """HTML-level counterpart to test_payment_confirmation_gets_badges.
+        """Payment confirmation shows both wallet links (context keys reach the HTML).
 
         Task 4 wired the badge partial into payment_confirmation.html.
         """

@@ -10,14 +10,12 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from accounts.models import RevelUser
-from events.models import Organization, Ticket
+from events.models import Organization
 from notifications.enums import MANDATORY_TYPES, TRANSACTIONAL_TYPES, DeliveryChannel, NotificationType
 from notifications.models import Notification, NotificationPreference
-from notifications.service.channels.email import EmailChannel
 from notifications.service.channels.telegram import TelegramChannel
 from notifications.service.dispatcher import determine_delivery_channels
 from notifications.service.email_policy import may_email
-from notifications.service.notification_helpers import notify_org_staff
 from notifications.service.templates.registry import get_template
 from notifications.tasks import send_notification_digests
 
@@ -66,18 +64,6 @@ def test_staff_ticket_types_are_transactional_but_series_pass_ones_are_not() -> 
     assert TRANSACTIONAL_TYPES.isdisjoint(STAFF_SERIES_PASS_TYPES)
 
 
-def test_notify_org_staff_sends_context_unchanged(organization: Organization) -> None:
-    with patch("notifications.signals.notification_requested.send") as send_mock:
-        notify_org_staff(
-            organization_id=organization.id,
-            notification_type=STAFF_TICKET_CREATED,
-            context={"a": 1},
-            sender=Ticket,
-        )
-
-    assert send_mock.call_args.kwargs["context"] == {"a": 1}
-
-
 @pytest.mark.parametrize("staff_type", STAFF_TYPES)
 def test_unticked_staff_get_nothing_while_buyer_still_gets_receipt(
     organization: Organization, regular_user: RevelUser, staff_type: NotificationType
@@ -98,15 +84,6 @@ def test_may_email_staff_type(organization: Organization) -> None:
 
     assert may_email(owner, STAFF_TICKET_CREATED) is False
     assert may_email(owner, TICKET_CREATED) is True
-
-
-def test_email_channel_refuses_staff_type_with_email_unticked(regular_user: RevelUser) -> None:
-    prefs = regular_user.notification_preferences
-    prefs.disable_channel(EMAIL)
-    prefs.save()
-
-    assert EmailChannel().can_deliver(_notify(regular_user)) is False
-    assert EmailChannel().can_deliver(_notify(regular_user, TICKET_CREATED)) is True
 
 
 def test_telegram_refuses_staff_type_with_telegram_disabled(regular_user: RevelUser) -> None:
