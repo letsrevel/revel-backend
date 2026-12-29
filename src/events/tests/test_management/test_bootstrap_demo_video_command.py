@@ -84,9 +84,43 @@ class TestBootstrapDemoVideo:
     """Coverage for the demo-video scenario seed."""
 
     @override_settings(DEMO_MODE=True)
-    def test_seeds_the_five_scenarios(self) -> None:
+    def test_full_seed(self, subtests: pytest.Subtests) -> None:
+        """One seed for the checks on its result, then one second run for the idempotency checks."""
         output = _run()
 
+        with subtests.test("seeds the five scenarios"):
+            self._check_five_scenarios(output)
+        with subtests.test("every org gets a logo and every event cover art"):
+            self._check_artwork(output)
+        # The signal creates the default tier paused (#1766); the demo reuses it and must sell from it.
+        with subtests.test("every demo tier is on sale"):
+            demo_events = Event.objects.filter(organization__slug__in=DEMO_ORG_SLUGS)
+            assert not TicketTier.objects.filter(event__in=demo_events, sales_paused=True).exists()
+        with subtests.test("every demo account signs in with the shared password"):
+            users = RevelUser.objects.filter(email__endswith=f"@{DEMO_EMAIL_DOMAIN}")
+            assert users.count() == 29
+            assert all(user.check_password("password123") and user.email_verified for user in users)
+
+        logos, covers = _stored(LOGO_STORAGE_PREFIX), _stored(COVER_STORAGE_PREFIX)
+        with subtests.test("stores one file per artwork and rendition"):
+            assert logos == sorted(
+                f"{slug}{suffix}.jpg" for slug in DEMO_ORG_SLUGS for suffix in ("", "_jpg_thumbnail")
+            )
+            assert covers == sorted(
+                f"{slug}{suffix}.jpg" for slug in DEMO_EVENT_SLUGS for suffix in ("", "_jpg_thumbnail", "_jpg_social")
+            )
+        first = _demo_counts()
+
+        _run()
+
+        # A second run must refresh the same rows, never duplicate them.
+        with subtests.test("second run is idempotent"):
+            assert _demo_counts() == first
+        # Storage must not accumulate ``<slug>_A1b2C3.jpg`` copies on every reseed.
+        with subtests.test("second run relinks the artwork instead of re-uploading it"):
+            assert (_stored(LOGO_STORAGE_PREFIX), _stored(COVER_STORAGE_PREFIX)) == (logos, covers)
+
+    def _check_five_scenarios(self, output: str) -> None:
         assert set(Organization.objects.values_list("slug", flat=True)) == DEMO_ORG_SLUGS
         for slug in DEMO_ORG_SLUGS:
             assert f"/org/{slug}" in output
@@ -131,11 +165,8 @@ class TestBootstrapDemoVideo:
         assert invitation.waives_membership_required is True
         assert Event.objects.get(slug="monthly-reading-circle").event_type == Event.EventType.MEMBERS_ONLY
 
-    @override_settings(DEMO_MODE=True)
-    def test_every_org_gets_a_logo_and_every_event_cover_art(self) -> None:
+    def _check_artwork(self, output: str) -> None:
         """The scenarios are recorded on camera, so nothing may render bare."""
-        output = _run()
-
         for org in Organization.objects.filter(slug__in=DEMO_ORG_SLUGS):
             assert org.logo.name == f"{LOGO_STORAGE_PREFIX}/{org.slug}.jpg"
             assert org.logo_thumbnail.name, f"{org.slug} has no logo thumbnail"
@@ -152,38 +183,6 @@ class TestBootstrapDemoVideo:
             assert default_storage.exists(event.cover_art_social.name)
 
         assert "cover art" in output
-
-    @override_settings(DEMO_MODE=True)
-    def test_every_demo_tier_is_on_sale(self) -> None:
-        """The signal creates the default tier paused (#1766); the demo reuses it and must sell from it."""
-        _run()
-
-        demo_events = Event.objects.filter(organization__slug__in=DEMO_ORG_SLUGS)
-        assert not TicketTier.objects.filter(event__in=demo_events, sales_paused=True).exists()
-
-    @override_settings(DEMO_MODE=True)
-    def test_is_idempotent(self) -> None:
-        """A second run must refresh the same rows, never duplicate them."""
-        _run()
-        first = _demo_counts()
-
-        _run()
-
-        assert _demo_counts() == first
-
-    @override_settings(DEMO_MODE=True)
-    def test_a_second_run_relinks_the_artwork_instead_of_re_uploading_it(self) -> None:
-        """Storage must not accumulate ``<slug>_A1b2C3.jpg`` copies on every reseed."""
-        _run()
-        logos, covers = _stored(LOGO_STORAGE_PREFIX), _stored(COVER_STORAGE_PREFIX)
-        assert logos == sorted(f"{slug}{suffix}.jpg" for slug in DEMO_ORG_SLUGS for suffix in ("", "_jpg_thumbnail"))
-        assert covers == sorted(
-            f"{slug}{suffix}.jpg" for slug in DEMO_EVENT_SLUGS for suffix in ("", "_jpg_thumbnail", "_jpg_social")
-        )
-
-        _run()
-
-        assert (_stored(LOGO_STORAGE_PREFIX), _stored(COVER_STORAGE_PREFIX)) == (logos, covers)
 
     @override_settings(DEMO_MODE=True)
     def test_a_failed_thumbnail_aborts_instead_of_persisting_a_gap(self, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -118,7 +118,8 @@ def _owner_client(organization: Organization) -> Client:
     return Client(HTTP_AUTHORIZATION=f"Bearer {token}")
 
 
-def test_moves_the_account_and_the_payment_methods(
+def test_moved_account_and_seeded_sales(
+    subtests: pytest.Subtests,
     alpha: Organization,
     venue: Organization,
     bystander: TicketTier,
@@ -126,12 +127,27 @@ def test_moves_the_account_and_the_payment_methods(
     django_capture_on_commit_callbacks: t.Any,
     mailoutbox: list[t.Any],
 ) -> None:
+    """One move for the checks on its result. The invoice check is last: it generates invoices."""
     venue_plans = MembershipSubscriptionPlan.objects.filter(tier__organization=venue)
     plans_before = list(venue_plans.values_list("payment_method", flat=True))
 
     with django_capture_on_commit_callbacks(execute=True):
         move_test_stripe_account()
 
+    with subtests.test("moves the account and the payment methods"):
+        _check_moved_account(alpha, venue, bystander, plans_before)
+        no_stripe.assert_not_called()
+        assert not mailoutbox
+    with subtests.test("records one card sale per seeded ticket"):
+        _check_one_card_sale_per_ticket(venue)
+    with subtests.test("seeded sales make no invoice"):
+        _check_no_invoice(venue)
+
+
+def _check_moved_account(
+    alpha: Organization, venue: Organization, bystander: TicketTier, plans_before: list[str]
+) -> None:
+    venue_plans = MembershipSubscriptionPlan.objects.filter(tier__organization=venue)
     alpha.refresh_from_db()
     venue.refresh_from_db()
     assert alpha.stripe_account_id is None
@@ -155,13 +171,9 @@ def test_moves_the_account_and_the_payment_methods(
     assert methods == {(ONLINE, True), (TicketTier.PaymentMethod.FREE, False)}
     assert SeriesPass.objects.get(event_series__organization=venue).payment_method == ONLINE
     assert plans_before and list(venue_plans.values_list("payment_method", flat=True)) == plans_before
-    no_stripe.assert_not_called()
-    assert not mailoutbox
 
 
-def test_records_one_card_sale_per_seeded_ticket(alpha: Organization, venue: Organization) -> None:
-    move_test_stripe_account()
-
+def _check_one_card_sale_per_ticket(venue: Organization) -> None:
     sold = Ticket.objects.filter(event__organization=venue, tier__payment_method=ONLINE)
     payments = Payment.objects.filter(ticket__event__organization=venue)
     assert sold.exists()
@@ -187,9 +199,7 @@ def test_records_one_card_sale_per_seeded_ticket(alpha: Organization, venue: Org
     assert gross == payments.aggregate(total=Sum("amount"))["total"]
 
 
-def test_seeded_sales_make_no_invoice(alpha: Organization, venue: Organization) -> None:
-    move_test_stripe_account()
-
+def _check_no_invoice(venue: Organization) -> None:
     today = timezone.localdate()
     generate_invoices_for_period(today.replace(day=1), today)
 
@@ -198,74 +208,69 @@ def test_seeded_sales_make_no_invoice(alpha: Organization, venue: Organization) 
     assert not Payment.objects.filter(ticket__event__organization=venue, buyer_billing_snapshot__isnull=False).exists()
 
 
-def test_the_owner_can_cancel_a_seeded_card_ticket(
-    alpha: Organization, venue: Organization, no_stripe: MagicMock, django_capture_on_commit_callbacks: t.Any
+def test_the_owner_acts_on_seeded_card_sales(
+    subtests: pytest.Subtests,
+    alpha: Organization,
+    venue: Organization,
+    no_stripe: MagicMock,
+    django_capture_on_commit_callbacks: t.Any,
 ) -> None:
+    """One move for the owner's actions, in an order where each one leaves the next one's start state."""
     move_test_stripe_account()
-    ticket = Ticket.objects.filter(
-        event__organization=venue,
-        event__start__gt=timezone.now(),
-        tier__payment_method=ONLINE,
-        held_pass__isnull=True,
-    ).first()
-    assert ticket is not None
-
-    with django_capture_on_commit_callbacks(execute=True):
-        response = _owner_client(venue).post(
-            reverse("api:cancel_ticket", kwargs={"event_id": ticket.event_id, "ticket_id": ticket.pk}),
-            data={},
-            content_type="application/json",
+    # Not of "nachtschicht": the event cancellation below needs that night as the seed left it.
+    ticket = (
+        Ticket.objects.filter(
+            event__organization=venue,
+            event__start__gt=timezone.now(),
+            tier__payment_method=ONLINE,
+            held_pass__isnull=True,
         )
-
-    assert response.status_code == 200, response.content
-    ticket.refresh_from_db()
-    assert ticket.status == Ticket.TicketStatus.CANCELLED
-    no_stripe.assert_not_called()
-
-
-def test_a_refund_of_a_seeded_card_ticket_is_refused(
-    alpha: Organization, venue: Organization, no_stripe: MagicMock
-) -> None:
-    """A known demo limit: the seeded sale has no PaymentIntent, so there is no charge to refund."""
-    move_test_stripe_account()
-    ticket = Ticket.objects.filter(
-        event__organization=venue,
-        event__start__gt=timezone.now(),
-        tier__payment_method=ONLINE,
-        held_pass__isnull=True,
-    ).first()
-    assert ticket is not None
-
-    response = _owner_client(venue).post(
-        reverse("api:cancel_ticket", kwargs={"event_id": ticket.event_id, "ticket_id": ticket.pk}),
-        data={"refund_amount": "1.00"},
-        content_type="application/json",
+        .exclude(event__slug="nachtschicht")
+        .first()
     )
+    assert ticket is not None
+    client = _owner_client(venue)
+    cancel_url = reverse("api:cancel_ticket", kwargs={"event_id": ticket.event_id, "ticket_id": ticket.pk})
 
-    assert response.status_code == 409, response.content
-    ticket.refresh_from_db()
-    assert ticket.status != Ticket.TicketStatus.CANCELLED
-    no_stripe.assert_not_called()
+    # A known demo limit: the seeded sale has no PaymentIntent, so there is no charge to refund.
+    with subtests.test("a refund of a seeded card ticket is refused"):
+        response = client.post(cancel_url, data={"refund_amount": "1.00"}, content_type="application/json")
 
+        assert response.status_code == 409, response.content
+        ticket.refresh_from_db()
+        assert ticket.status != Ticket.TicketStatus.CANCELLED
+        no_stripe.assert_not_called()
 
-def test_the_owner_can_cancel_an_event_with_refunds(
-    alpha: Organization, venue: Organization, no_stripe: MagicMock, django_capture_on_commit_callbacks: t.Any
-) -> None:
-    """A night with single tickets and pass tickets, all with a seeded ``Payment``."""
-    move_test_stripe_account()
-    night = Event.objects.get(organization=venue, slug="nachtschicht")
-    assert Ticket.objects.filter(event=night, held_pass__isnull=False).exists()
+    with subtests.test("the owner can cancel a seeded card ticket"):
+        with django_capture_on_commit_callbacks(execute=True):
+            response = client.post(cancel_url, data={}, content_type="application/json")
 
-    with django_capture_on_commit_callbacks(execute=True):
-        response = _owner_client(venue).post(
-            reverse("api:update_event_status", kwargs={"event_id": night.pk, "status": Event.EventStatus.CANCELLED}),
-            data={"refund_tickets": True},
-            content_type="application/json",
-        )
+        assert response.status_code == 200, response.content
+        ticket.refresh_from_db()
+        assert ticket.status == Ticket.TicketStatus.CANCELLED
+        no_stripe.assert_not_called()
 
-    assert response.status_code == 200, response.content
-    assert not Ticket.objects.filter(event=night).exclude(status=Ticket.TicketStatus.CANCELLED).exists()
-    no_stripe.assert_not_called()
+    # A night with single tickets and pass tickets, all with a seeded ``Payment``.
+    with subtests.test("the owner can cancel an event with refunds"):
+        night = Event.objects.get(organization=venue, slug="nachtschicht")
+        night_tickets = Ticket.objects.filter(event=night)
+        assert night_tickets.filter(held_pass__isnull=False, status__in=Ticket.ATTENDING_STATUSES).exists()
+        assert night_tickets.filter(held_pass__isnull=True, status__in=Ticket.ATTENDING_STATUSES).exists()
+        assert not night_tickets.filter(status=Ticket.TicketStatus.CANCELLED).exists()
+
+        with django_capture_on_commit_callbacks(execute=True):
+            response = client.post(
+                reverse(
+                    "api:update_event_status",
+                    kwargs={"event_id": night.pk, "status": Event.EventStatus.CANCELLED},
+                ),
+                data={"refund_tickets": True},
+                content_type="application/json",
+            )
+
+        assert response.status_code == 200, response.content
+        assert not Ticket.objects.filter(event=night).exclude(status=Ticket.TicketStatus.CANCELLED).exists()
+        no_stripe.assert_not_called()
 
 
 def test_the_scheduled_demo_reset_asks_for_card_payments() -> None:
@@ -294,7 +299,11 @@ def test_without_an_account_id_nothing_changes(settings: t.Any, alpha: Organizat
 def test_reset_events_moves_the_account_only_with_the_flag(
     monkeypatch: pytest.MonkeyPatch, no_stripe: MagicMock
 ) -> None:
-    """Real seeds and resets. Bootstrap and a plain reset leave Alpha connected; two resets with the flag agree."""
+    """Real seeds and resets. Bootstrap and a plain reset leave Alpha connected; two resets with the flag agree.
+
+    Only the venue persona is seeded: the move touches Alpha and the venue only. The reset of all personas over the
+    rows of an earlier reset is in ``test_bootstrap_demo_personas.py``.
+    """
     monkeypatch.setenv("CONNECTED_TEST_STRIPE_ID", ACCOUNT)  # bootstrap_events reads the environment
 
     def state() -> tuple[t.Any, ...]:
@@ -305,16 +314,23 @@ def test_reset_events_moves_the_account_only_with_the_flag(
             Payment.objects.count(),
         )
 
-    call_command("bootstrap_events")
-    call_command("bootstrap_demo_personas", stdout=StringIO())
-    assert Organization.objects.get(slug=ALPHA_SLUG).stripe_account_id == ACCOUNT
+    def reset(*flags: str) -> None:
+        old_venue = Organization.objects.get(slug=VENUE_SLUG).pk
+        call_command("reset_events", "--no-input", *flags, stdout=StringIO())
+        assert Organization.objects.get(slug=VENUE_SLUG).pk != old_venue  # the reset seeded the venue again
 
-    call_command("reset_events", "--no-input", stdout=StringIO())
-    assert Organization.objects.get(stripe_account_id=ACCOUNT).slug == ALPHA_SLUG
+    venue_only = [persona for persona in PERSONAS if persona.key == "venue"]
+    with patch("events.management.commands.bootstrap_demo_personas.PERSONAS", venue_only):
+        call_command("bootstrap_events")
+        call_command("bootstrap_demo_personas", stdout=StringIO())
+        assert Organization.objects.get(slug=ALPHA_SLUG).stripe_account_id == ACCOUNT
 
-    call_command("reset_events", "--no-input", "--venue-card-payments", stdout=StringIO())
-    first = state()
-    call_command("reset_events", "--no-input", "--venue-card-payments", stdout=StringIO())
+        reset()
+        assert Organization.objects.get(stripe_account_id=ACCOUNT).slug == ALPHA_SLUG
+
+        reset("--venue-card-payments")
+        first = state()
+        reset("--venue-card-payments")
 
     assert state() == first
     assert Organization.objects.get(stripe_account_id=ACCOUNT).slug == VENUE_SLUG

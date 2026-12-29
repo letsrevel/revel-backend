@@ -190,8 +190,28 @@ def test_persona_contract(persona: Persona) -> None:
     )
 
 
-def test_second_run_changes_nothing() -> None:
-    _run()
+def test_full_seed(
+    subtests: pytest.Subtests, django_capture_on_commit_callbacks: t.Any, mailoutbox: list[t.Any]
+) -> None:
+    """One seed of all personas for the checks on its result. The second run is last: it is the only write."""
+    before = set(RevelUser.objects.values_list("pk", flat=True))
+
+    with django_capture_on_commit_callbacks(execute=True):
+        _run()
+
+    with subtests.test("sends no email"):
+        _check_no_email(mailoutbox)
+    with subtests.test("users, tiers and counters are consistent"):
+        _check_users_tiers_and_counters(before)
+    with subtests.test("seated tickets and passes carry their price and count"):
+        _check_seated_tickets_and_passes()
+    with subtests.test("attaches real artwork"):
+        _check_artwork()
+    with subtests.test("second run changes nothing"):
+        _check_second_run_changes_nothing()
+
+
+def _check_second_run_changes_nothing() -> None:
     first = _counts()
     sold = dict(TicketTier.objects.values_list("pk", "quantity_sold"))
 
@@ -204,6 +224,7 @@ def test_second_run_changes_nothing() -> None:
 
 
 def test_leaves_existing_rows_alone() -> None:
+    """Its own world: the account exists before the seed, so it keeps its email channel."""
     owner = RevelUser.objects.create_user(
         username="alice.owner@example.com", email="alice.owner@example.com", password="pass"
     )
@@ -216,9 +237,12 @@ def test_leaves_existing_rows_alone() -> None:
     org_row = Organization.objects.filter(pk=org.pk).values()
     user_row = RevelUser.objects.filter(pk__in=[owner.pk, guest.pk]).order_by("pk").values()
     before = (list(org_row), list(user_row))
+    venue = [persona for persona in PERSONAS if persona.key == "venue"]
 
-    _run()
+    with patch("events.management.commands.bootstrap_demo_personas.PERSONAS", venue):
+        _run()
 
+    assert Ticket.objects.filter(user=guest, event__organization__slug=venue[0].org_slug).exists()  # it was used
     assert (list(org_row.all()), list(user_row.all())) == before
     assert not org.events.exists()
     assert not org.members.exists()
@@ -238,11 +262,7 @@ def test_never_takes_over_an_organization_with_a_persona_slug() -> None:
     assert (org.owner, org.name) == (owner, "Someone Else")
 
 
-def test_users_tiers_and_counters_are_consistent() -> None:
-    before = set(RevelUser.objects.values_list("pk", flat=True))
-
-    _run()
-
+def _check_users_tiers_and_counters(before: set[t.Any]) -> None:
     created = RevelUser.objects.exclude(pk__in=before)
     assert created.exists()
     assert all(user.email.endswith("@example.com") for user in created)
@@ -254,9 +274,7 @@ def test_users_tiers_and_counters_are_consistent() -> None:
         assert tier.quantity_sold == tier.tickets.filter(status__in=Ticket.ATTENDING_STATUSES).count(), tier
 
 
-def test_seated_tickets_and_passes_carry_their_price_and_count() -> None:
-    _run()
-
+def _check_seated_tickets_and_passes() -> None:
     front_seat = Ticket.objects.filter(event__organization__slug="theater-am-guertel", seat__row_label="A").first()
     rear_seat = Ticket.objects.filter(event__organization__slug="theater-am-guertel", seat__row_label="H").first()
     assert front_seat and front_seat.price_paid == Decimal("28.00")
@@ -266,11 +284,8 @@ def test_seated_tickets_and_passes_carry_their_price_and_count() -> None:
         assert series_pass.quantity_sold == series_pass.held_passes.count() > 0, series_pass
 
 
-def test_sends_no_email(django_capture_on_commit_callbacks: t.Any, mailoutbox: list[t.Any]) -> None:
+def _check_no_email(mailoutbox: list[t.Any]) -> None:
     """A reseed issues many tickets at once: notifications stay in-app, also the mandatory types."""
-    with django_capture_on_commit_callbacks(execute=True):
-        _run()
-
     assert Notification.objects.exists()  # the callbacks ran
     by_email = Notification.objects.filter(deliveries__channel=DeliveryChannel.EMAIL)
     assert set(by_email.values_list("notification_type", flat=True)) == set()
@@ -298,9 +313,7 @@ def test_emits_no_webhook_events(settings: t.Any) -> None:
     assert set(OutboundEvent.objects.values_list("type", flat=True)) == set()
 
 
-def test_attaches_real_artwork() -> None:
-    _run()
-
+def _check_artwork() -> None:
     for persona in PERSONAS:
         org = Organization.objects.get(slug=persona.org_slug)
         assert org.logo.name and default_storage.exists(org.logo.name)
@@ -340,9 +353,24 @@ def test_bootstrap_runs_the_personas_only_in_demo_mode(settings: t.Any, demo: bo
     assert ("bootstrap_demo_personas" in called) is demo
 
 
-def test_venue_members_get_a_cheaper_nachtschicht_and_a_pass() -> None:
-    org = _seed("venue")
+def test_venue_persona(subtests: pytest.Subtests, client: Client, django_capture_on_commit_callbacks: t.Any) -> None:
+    """One venue seed. The read-only checks come first; the discount code is last because it sells a ticket."""
+    with django_capture_on_commit_callbacks(execute=True):
+        org = _seed("venue")
 
+    with subtests.test("members get a cheaper Nachtschicht and a pass"):
+        _check_members_price_and_pass(org)
+    with subtests.test("accessible seats stay free"):
+        _check_accessible_seats_free(org)
+    with subtests.test("sold out night offers the waitlist"):
+        _check_sold_out_night_waitlist(org)
+    with subtests.test("staff logs in with limited permissions"):
+        _check_staff_login(org, client)
+    with subtests.test("discount code works at checkout and only for the series"):
+        _check_discount_code(org)
+
+
+def _check_members_price_and_pass(org: Organization) -> None:
     tier = MembershipTier.objects.get(organization=org, name="Hallenfreunde")
     members = OrganizationMember.objects.filter(tier=tier, status=OrganizationMember.MembershipStatus.ACTIVE)
     subscriptions = MembershipSubscription.objects.filter(
@@ -369,8 +397,47 @@ def test_venue_members_get_a_cheaper_nachtschicht_and_a_pass() -> None:
     assert series_pass.price < sum(link.tier.price for link in links)
 
 
-def test_venue_discount_code_works_at_checkout_and_only_for_the_series() -> None:
-    org = _seed("venue")
+def _check_accessible_seats_free(org: Organization) -> None:
+    seats = VenueSeat.objects.filter(sector__venue__organization=org, is_accessible=True)
+    assert sorted(seats.values_list("label", flat=True)) == ["A1", "A11", "A12", "A2"]
+    assert Ticket.objects.filter(event__organization=org, seat__isnull=False).exists()
+    assert not Ticket.objects.filter(seat__in=seats).exists()
+
+
+def _check_sold_out_night_waitlist(org: Organization) -> None:
+    night = Event.objects.with_venue().get(organization=org, slug="kesselraum-session")
+    assert night.is_full
+    assert night.waitlist_open
+    waiting = set(EventWaitList.objects.filter(event=night).values_list("user_id", flat=True))
+    assert len(waiting) == 4
+    assert not Ticket.objects.filter(event=night, user_id__in=waiting).exists()
+
+    eligibility = EventManager(_fresh_user("late.buyer@example.com"), night).check_eligibility()
+    assert (eligibility.allowed, eligibility.next_step) == (False, NextStep.JOIN_WAITLIST)
+    assert process_waitlist_for_event(night.pk).status == "no_spots"
+
+    first = Event.objects.filter(organization=org, start__gt=timezone.now()).order_by("start").first()
+    assert first != night
+
+
+def _check_staff_login(org: Organization, client: Client) -> None:
+    response = client.post(
+        reverse("api:token_obtain_pair"),
+        data={"username": "venue.staff@example.com", "password": "password123"},
+        content_type="application/json",
+    )
+
+    assert response.status_code == 200, response.content
+    assert response.json()["access"]
+    staff = RevelUser.objects.get(username="venue.staff@example.com")
+    assert org.has_org_permission(staff.pk, "create_event")
+    assert org.has_org_permission(staff.pk, "check_in_attendees")
+    assert not org.has_org_permission(staff.pk, "edit_organization")
+    assert not org.has_org_permission(staff.pk, "manage_members")
+    assert not org.has_org_permission(staff.pk, "manage_subscriptions")
+
+
+def _check_discount_code(org: Organization) -> None:
     user = _fresh_user()
     night = Event.objects.get(organization=org, slug="nachtschicht")
     regular = night.ticket_tiers.get(name="Regular")
@@ -392,53 +459,6 @@ def test_venue_discount_code_works_at_checkout_and_only_for_the_series() -> None
         discount_code_service.validate_discount_code("HAFEN20", org, concert, user, 1)
     assert refused.value.status_code == 400
     assert "not valid for this" in str(refused.value)
-
-
-def test_venue_sold_out_night_offers_the_waitlist(django_capture_on_commit_callbacks: t.Any) -> None:
-    with django_capture_on_commit_callbacks(execute=True):
-        org = _seed("venue")
-
-    night = Event.objects.with_venue().get(organization=org, slug="kesselraum-session")
-    assert night.is_full
-    assert night.waitlist_open
-    waiting = set(EventWaitList.objects.filter(event=night).values_list("user_id", flat=True))
-    assert len(waiting) == 4
-    assert not Ticket.objects.filter(event=night, user_id__in=waiting).exists()
-
-    eligibility = EventManager(_fresh_user(), night).check_eligibility()
-    assert (eligibility.allowed, eligibility.next_step) == (False, NextStep.JOIN_WAITLIST)
-    assert process_waitlist_for_event(night.pk).status == "no_spots"
-
-    first = Event.objects.filter(organization=org, start__gt=timezone.now()).order_by("start").first()
-    assert first != night
-
-
-def test_venue_staff_logs_in_with_limited_permissions(client: Client) -> None:
-    org = _seed("venue")
-
-    response = client.post(
-        reverse("api:token_obtain_pair"),
-        data={"username": "venue.staff@example.com", "password": "password123"},
-        content_type="application/json",
-    )
-
-    assert response.status_code == 200, response.content
-    assert response.json()["access"]
-    staff = RevelUser.objects.get(username="venue.staff@example.com")
-    assert org.has_org_permission(staff.pk, "create_event")
-    assert org.has_org_permission(staff.pk, "check_in_attendees")
-    assert not org.has_org_permission(staff.pk, "edit_organization")
-    assert not org.has_org_permission(staff.pk, "manage_members")
-    assert not org.has_org_permission(staff.pk, "manage_subscriptions")
-
-
-def test_venue_keeps_its_accessible_seats_free() -> None:
-    org = _seed("venue")
-
-    seats = VenueSeat.objects.filter(sector__venue__organization=org, is_accessible=True)
-    assert sorted(seats.values_list("label", flat=True)) == ["A1", "A11", "A12", "A2"]
-    assert Ticket.objects.filter(event__organization=org, seat__isnull=False).exists()
-    assert not Ticket.objects.filter(seat__in=seats).exists()
 
 
 @pytest.mark.parametrize("day", range(7))
