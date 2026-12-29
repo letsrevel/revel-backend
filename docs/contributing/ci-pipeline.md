@@ -55,9 +55,17 @@ Two steps keep the startup of a shard short:
   translations compile. Each worker then copies that database: `TEST_DB_TEMPLATE` sets Django's
   `TEST["TEMPLATE"]` in `src/conftest.py`. Django still runs `migrate` on the copy. Nothing is
   cached between runs. Without the variable (local runs), each worker runs the migrations.
+  If you make a template locally, set `PUSHOVER_APP_TOKEN`, `PUSHOVER_USER_KEY` and
+  `DISCORD_ADMIN_WEBHOOK_URL` to an empty value for `migrate`. If not, `webhooks/0003` imports a
+  destination from your `.env`, and tests fail.
 
 Each shard records the tests that it ran. The **Test collection** job lists the full suite without
 the split. The coverage gate compares the two, and fails when a test did not run or ran more than once.
+
+The warning "Error when trying to teardown test databases" at the end of a shard is known, and it does not
+come from the template. The async telegram tests use the database in a thread that asgiref keeps until the
+process ends. Its idle connection to the database of its own worker stays open, so the worker cannot drop
+that database. The database goes away with the job.
 
 Measurements of these two steps on 2026-12-29 (same runners and shards, 26222 tests on both sides,
 paired runs, no job queued for more than 3 s). Times are in seconds, as "before / after":
