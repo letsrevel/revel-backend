@@ -15,7 +15,9 @@ from django.utils import timezone, translation
 from freezegun import freeze_time
 
 from accounts.models import RevelUser
+from common.fields import render_markdown
 from common.models import EmailLog, SiteSettings
+from common.templatetags.markdown_tags import html_to_text
 from events.models import CheckboxText, Event, Organization, ResourceVisibility, Ticket, TicketDayMember, TicketTier
 from events.service import day_member_email, day_member_service
 from events.tasks import erase_unconfirmed_day_members, send_day_member_email
@@ -177,6 +179,64 @@ def test_buyer_without_a_usable_name_and_no_texts(
         assert buyer.email not in part
         assert "example.com" not in part
         assert buyer.username not in part
+
+
+GUEST_LINES = ("{} bought a ticket for you", "received from {}. They", "goes back to {}, and")
+
+
+def test_guest_without_a_name_is_named_by_their_address(
+    party: Event, tier: TicketTier, buyer: RevelUser, django_capture_on_commit_callbacks: Capture
+) -> None:
+    address = "o'x&y_z*q*r@example.net"
+    RevelUser.objects.filter(pk=buyer.pk).update(guest=True, first_name="", last_name="", email=address)
+    buyer.refresh_from_db()
+    row = _person(party, tier, buyer)
+
+    with structlog.testing.capture_logs() as logs:
+        message = _send(django_capture_on_commit_callbacks, row)
+
+    assert message.subject == f"Your ticket for Event from {address}"
+    for line in GUEST_LINES:
+        assert line.format(address) in message.body
+        assert line.format("o&#x27;x&amp;y_z*q*r@example.net") in _html(message)
+    assert "o'x&y_z*q*r" not in _html(message)
+    assert "omeone who bought" not in message.body and "person who bought" not in message.body
+    # Read at each use: not stored with the person, not logged.
+    row.refresh_from_db()
+    assert address not in repr(row.__dict__) + repr(logs)
+    assert not EmailLog.objects.exists()
+    # The page shows markdown.
+    notice = day_member_email.data_notice(row)
+    assert f"received from <{address}>. They" in notice  # an autolink: the whole address is the link
+    assert f"received from {address}. They" in html_to_text(render_markdown(notice))
+
+
+@pytest.mark.parametrize("language", ["de", "es", "fr", "it", "pt"])
+def test_guest_address_is_in_each_language(
+    party: Event, tier: TicketTier, buyer: RevelUser, django_capture_on_commit_callbacks: Capture, language: str
+) -> None:
+    RevelUser.objects.filter(pk=buyer.pk).update(
+        guest=True, first_name="", last_name="", email="guest@example.net", language=language
+    )
+    buyer.refresh_from_db()
+
+    message = _send(django_capture_on_commit_callbacks, _person(party, tier, buyer))
+
+    assert "guest@example.net" in message.subject
+    # The first sentence, the return of the ticket and the source of the data.
+    assert message.body.count("guest@example.net") == 3
+
+
+def test_an_erased_guest_is_not_named_by_the_placeholder_address(
+    party: Event, tier: TicketTier, buyer: RevelUser
+) -> None:
+    RevelUser.objects.filter(pk=buyer.pk).update(guest=True, first_name="", last_name="", erased_at=timezone.now())
+    buyer.refresh_from_db()
+
+    notice = day_member_email.data_notice(_person(party, tier, buyer))
+
+    assert "received from the person who bought the ticket" in notice
+    assert buyer.email not in notice
 
 
 def test_long_texts_are_listed_with_the_link(

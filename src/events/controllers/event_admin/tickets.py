@@ -245,7 +245,8 @@ class EventAdminTicketsController(EventAdminBaseController):
             "tier__name",
             "guest_name",
             "holder_email",  # an erased holder's kept email (#1476)
-            "person_name",  # the other person of a ticket (#2072); annotated below
+            "person_name",  # the other person of a ticket (#2072); both annotated below
+            "person_email",
         ],
     )
     def list_tickets(
@@ -285,11 +286,14 @@ class EventAdminTicketsController(EventAdminBaseController):
             .annotate(invoice_skipped=skipped_fiscal_document_service.invoice_skipped_annotation()),
             event.organization_id,
         )
-        # App tokens never see the person of a ticket, so their search must not find one by name either.
+        # App tokens never see the person of a ticket, so their search must not find one either.
         app_token = controller_uses_app_token(self)
         # A cancelled person is shown to nobody, so a search must not find them either.
-        waits = When(day_member__state=models.TicketDayMember.State.WAITING, then=F("day_member__full_name"))
-        qs = qs.annotate(person_name=Value("") if app_token else Case(waits, default=Value("")))
+        # The answer never holds the email: staff can only search for it.
+        waits = Q(day_member__state=models.TicketDayMember.State.WAITING)
+        for alias, field in (("person_name", "day_member__full_name"), ("person_email", "day_member__email")):
+            found = Value("") if app_token else Case(When(waits, then=F(field)), default=Value(""))
+            qs = qs.annotate(**{alias: found})
         if source is not None:
             qs = qs.filter(held_pass__isnull=(source == "direct"))
         qs = params.filter(qs).annotate(effective_price_paid=EFFECTIVE_PRICE_PAID)

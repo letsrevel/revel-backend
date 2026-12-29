@@ -14,6 +14,7 @@ from ninja_jwt.tokens import RefreshToken
 
 from accounts.models import RevelUser
 from events.models import Blacklist, Event, OrganizationUserNote, Ticket, TicketDayMember
+from events.service import day_member_service
 from events.tests.day_member_door_helpers import (  # noqa: F401  (fixtures)
     EMAIL,
     EVENT_RULE,
@@ -25,6 +26,7 @@ from events.tests.day_member_door_helpers import (  # noqa: F401  (fixtures)
     make_ticket,
     own_code,
     person_ticket,
+    row_of,
     tier,
 )
 from mcp_server.tests.conftest import make_token
@@ -206,6 +208,31 @@ def test_search_finds_the_person_for_a_session_only(
     # Waiting for the cancellation email: the name is stored, but nobody sees it.
     TicketDayMember.objects.update(state=TicketDayMember.State.CANCELLED, code=None)
     assert _search(organization_owner_client, door_event, "ada pers") == []
+
+
+def test_search_finds_the_person_by_email_for_a_session_only(
+    organization_owner_client: Client, app_client: Client, door_event: Event, person_ticket: Make, make_ticket: Make
+) -> None:
+    ticket = person_ticket()
+    make_ticket()
+    url = reverse("api:list_tickets", kwargs={"event_id": door_event.pk})
+
+    assert _search(organization_owner_client, door_event, EMAIL.upper()) == [str(ticket.pk)]
+    answer = organization_owner_client.get(url, {"search": EMAIL}).content.decode()
+    assert NAME in answer and EMAIL not in answer  # staff find it, but do not see the address
+    assert _search(app_client, door_event, EMAIL) == []
+
+    TicketDayMember.objects.update(state=TicketDayMember.State.CANCELLED, code=None)
+    assert _search(organization_owner_client, door_event, EMAIL) == []
+
+
+def test_search_by_email_finds_nothing_after_the_deletion(
+    organization_owner_client: Client, door_event: Event, person_ticket: Make
+) -> None:
+    ticket = person_ticket()
+    day_member_service.erase_by_token(day_member_service.make_token(row_of(ticket)))
+
+    assert _search(organization_owner_client, door_event, EMAIL) == []
 
 
 def test_normal_check_in_runs_no_day_member_query(

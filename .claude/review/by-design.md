@@ -376,6 +376,12 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - boundary: a name or email on an `erased` or `confirmed` row, a hash that survives the clean-up, or a way to turn such a ticket into the buyer's own is still a bug.
 - reference: `docs/architecture/member-register.md` (Day memberships for other people); #2072.
 
+## Day memberships for other people: who sees an address
+- behaviour: the ticket search of staff finds a waiting person by email, as it does for the buyer. The answers do not show the address before the check-in (owner decision).
+- behaviour: the email and the page of the person name a guest buyer without a name by their email address (owner decision). A buyer with an account and without a name is never named by an address.
+- boundary: the person's address in a staff answer, a search with an app token that finds a person, a hit after the deletion or cancellation, or the buyer's address stored on the row or in a log is still a bug.
+- reference: `docs/architecture/member-register.md` (Day memberships for other people); #2072.
+
 ## Day memberships for other people: cancellation email and saved files
 - behaviour: the cancellation email is sent at most once and can be lost (a crash, a broker failure, a cancellation during the send of the ticket email). The data is deleted in each case.
 - behaviour: a downloaded PDF or a saved wallet pass keeps the person's name after a deletion. Its code no longer works. There is no wallet update service.

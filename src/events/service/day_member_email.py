@@ -159,8 +159,15 @@ def contact_email_for(organization: Organization) -> str | None:
 
 
 def _buyer_name(buyer: RevelUser) -> str:
-    """The buyer's name when it is a name, else "". Never the email or the username."""
-    return safe_person_name(buyer.preferred_name) or safe_person_name(buyer.get_full_name())
+    """Who bought the ticket, as the person sees it: the buyer's name when it is a name.
+
+    A guest without one is named by their email address (owner decision). It is read at each use and never stored.
+    An account without one gives "", and an erased account has only a placeholder address.
+    """
+    name = safe_person_name(buyer.preferred_name) or safe_person_name(buyer.get_full_name())
+    if name or not buyer.guest or buyer.erased_at is not None:
+        return name
+    return buyer.email
 
 
 def _privacy_url() -> str:
@@ -192,7 +199,11 @@ def data_notice(row: TicketDayMember) -> str:
     Load the row with ``ticket__user`` and ``ticket__event__organization``.
     """
     url = _privacy_url()
-    text = str(copy.EMAIL_DATA).format(**data_values(row), privacy_url=f"[{url}]({url})")
+    values = data_values(row)
+    if "@" in values["buyer"]:  # never in a name
+        # An autolink: "_" or "*" in a bare address makes emphasis or a link to a part of it.
+        values["buyer"] = f"<{values['buyer']}>"
+    text = str(copy.EMAIL_DATA).format(**values, privacy_url=f"[{url}]({url})")
     return f"**{copy.EMAIL_DATA_HEADING}** {text}\n\n{copy.EMAIL_FILES}"
 
 
