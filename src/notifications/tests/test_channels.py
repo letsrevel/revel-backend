@@ -1,8 +1,10 @@
 """Tests for notification channel delivery."""
 
+import base64
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.core import mail
 from django.utils import timezone
 
 from notifications.enums import DeliveryChannel, DeliveryStatus, NotificationType
@@ -209,6 +211,34 @@ class TestEmailChannel:
         assert delivery.status == DeliveryStatus.FAILED
         assert "SMTP error" in delivery.error_message
         assert delivery.retry_count == 1
+
+    @patch("notifications.service.templates.registry.get_template")
+    def test_deliver_attaches_the_files_of_the_template(
+        self,
+        mock_get_template: MagicMock,
+        notification_with_delivery: tuple[Notification, NotificationDelivery],
+    ) -> None:
+        """The email carries each file with its name, decoded content and type."""
+        notification, delivery = notification_with_delivery
+        template = mock_get_template.return_value
+        template.get_email_subject.return_value = "Subject"
+        template.get_email_text_body.return_value = "Text"
+        template.get_email_html_body.return_value = None
+        template.get_email_attachments.return_value = {
+            "ticket.pdf": {"content_base64": base64.b64encode(b"%PDF-1").decode(), "mimetype": "application/pdf"},
+            "pass.pkpass": {
+                "content_base64": base64.b64encode(b"zip").decode(),
+                "mimetype": "application/vnd.apple.pkpass",
+            },
+        }
+
+        assert EmailChannel().deliver(notification, delivery) is True
+
+        (message,) = mail.outbox
+        assert [tuple(attachment) for attachment in message.attachments] == [
+            ("ticket.pdf", b"%PDF-1", "application/pdf"),
+            ("pass.pkpass", b"zip", "application/vnd.apple.pkpass"),
+        ]
 
 
 class TestTelegramChannel:
