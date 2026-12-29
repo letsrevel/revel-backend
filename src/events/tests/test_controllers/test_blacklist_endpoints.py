@@ -161,7 +161,7 @@ class TestCreateBlacklistEntry:
 # --- Blacklist Update Endpoint Tests ---
 
 
-class TestBlacklistEntryCRUD:
+class TestUpdateBlacklistEntry:
     """Tests for updating a single blacklist entry."""
 
     def test_update_blacklist_entry(self, organization_owner_client: Client, organization: Organization) -> None:

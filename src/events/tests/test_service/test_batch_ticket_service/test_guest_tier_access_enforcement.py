@@ -235,9 +235,7 @@ class TestGuestInvitationLinkClaim:
 
 
 class TestGuestInvitationLinkRsvp:
-    """Same claim on the guest RSVP path: a private RSVP event's invitation gate
-    otherwise blocks every guest, link or no link.
-    """
+    """On the guest RSVP path, a private event refuses a guest who has no link."""
 
     @pytest.fixture
     def private_rsvp_event(self, organization: Organization) -> Event:
@@ -255,14 +253,12 @@ class TestGuestInvitationLinkRsvp:
         )
 
     @staticmethod
-    def _rsvp(event: Event, email: str, *, event_token: str | None = None) -> t.Any:
-        headers = _token_headers(event_token)
+    def _rsvp(event: Event, email: str) -> t.Any:
         with TestCase.captureOnCommitCallbacks(execute=True):
             return Client().post(
                 reverse("api:guest_rsvp", kwargs={"event_id": event.pk, "answer": "yes"}),
                 data={"email": email, "first_name": "Guest", "last_name": "Rsvp"},
                 content_type="application/json",
-                headers=headers,
             )
 
     @patch("events.tasks.send_guest_rsvp_confirmation.delay")

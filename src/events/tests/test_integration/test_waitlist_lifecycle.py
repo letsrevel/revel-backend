@@ -1,7 +1,4 @@
-"""End-to-end waitlist lifecycle tests.
-
-A pending offer reserves its seat: the event manager refuses the RSVP of a person without an offer.
-"""
+"""A pending offer reserves its seat: the event manager refuses the RSVP of a person without an offer."""
 
 import datetime as dt
 import uuid

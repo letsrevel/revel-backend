@@ -1,4 +1,4 @@
-"""Tests for application deadline gate and effective_apply_deadline property."""
+"""Tests for the application deadline gate."""
 
 import typing as t
 from datetime import timedelta
@@ -162,7 +162,7 @@ def test_apply_deadline_members_exempt_questionnaire(
     assert eligibility.allowed is True
 
 
-# --- Test Cases for effective_apply_deadline Property ---
+# --- Without apply_before the event start is the deadline ---
 
 
 def test_apply_deadline_fallback_to_event_start_blocks_user(public_user: RevelUser, private_event: Event) -> None:
