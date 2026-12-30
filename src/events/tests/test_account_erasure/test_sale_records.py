@@ -32,6 +32,7 @@ from events.models import (
     TicketTier,
 )
 from events.service import revenue_aggregation
+from events.service.event_update_service import delete_event
 from events.service.invoice_service import generate_invoices_for_period
 from events.service.platform_fee_record_service import record_removed_sales
 from events.service.platform_fee_sources import fee_sources, period_bounds, read_together
@@ -657,20 +658,27 @@ def test_a_new_org_vat_rate_does_not_change_the_tax_of_a_removed_sale(
     assert after["events"] == before["events"]
 
 
-def test_a_deleted_event_takes_its_sales_out_and_the_records_stay(
+def test_the_sales_of_a_deleted_event_stay_in_the_organization_totals_and_the_report(
     org: Organization, holder: RevelUser, old_event: Event, ended_event_factory: Factory
 ) -> None:
+    """The organizer can delete an event when all its buyers deleted their accounts."""
     other_event = ended_event_factory(timedelta(days=300))
-    gone = _org_rate(holder, old_event)
-    stays = _offline_active(holder, other_event)
+    _org_rate(holder, old_event)
+    _offline_part_refund(holder, old_event)
+    _offline_active(holder, other_event)
+    before = _output(org, [other_event])
     _delete(holder)
-    name = old_event.name
 
-    Event.objects.get(pk=old_event.pk).delete()
+    delete_event(Event.objects.get(pk=old_event.pk))
 
-    assert [row.payment_id for row in _rows(_output(org))] == [f"offline:{stays.record_id}"]
-    record = PlatformFeeRecord.objects.get(pk=gone.record_id)
-    assert (record.event_id, record.item_name) == (None, name)
+    assert not Event.objects.filter(pk=old_event.pk).exists()
+    after = _output(org, [other_event])
+    assert after["report"] == before["report"]
+    assert after["events"] == before["events"]
+    assert after["organization"].totals == before["organization"].totals
+    assert after["organization"].combined_totals == before["organization"].combined_totals
+    assert {event.event_id for event in before["organization"].events} == {old_event.pk, other_event.pk}
+    assert [event.event_id for event in after["organization"].events] == [other_event.pk]
 
 
 def test_a_deleted_tier_keeps_its_name_in_the_report(org: Organization, holder: RevelUser, old_event: Event) -> None:

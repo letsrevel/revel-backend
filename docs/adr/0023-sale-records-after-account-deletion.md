@@ -34,7 +34,10 @@ online ticket, because a sale can have refunds in several periods.
 - Sales of accounts that were deleted before this change do not come back. Their records hold only the fee.
 - The class name is narrower than its content. A rename is not an expand-only migration. The admin shows "sale record".
 - `event` and `tier` have no database constraint. The previous release does not know these links, so its delete of
-  an event would fail on a constraint. When an event is deleted, its records leave the revenue, as live sales do.
+  an event would fail on a constraint.
+- An event with sold tickets cannot be deleted (#1784). When all its buyers deleted their accounts, no ticket is left
+  and the delete is allowed. The sales then stay in the totals, the VAT buckets and the report of the organization,
+  under the stored names. They are not in the list by event, so that list can sum to less than the totals.
 - A new reader of sales must read the records too.
 
 ## Alternatives rejected

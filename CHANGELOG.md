@@ -19,6 +19,8 @@ Release authors: a release that the previous release's code cannot run against n
   - A refund that Stripe reports after the deletion is in the revenue too.
   - Revel deletes these records after 10 years.
   - The time starts at the end of the year of the sale, of the event or of the last refund, whichever is later.
+  - When the event of such a sale is deleted later, the sale stays in the totals of the organization and in the report.
+    - It is not in the list by event, so that list can sum to less than the totals.
   - Sales of accounts that were deleted before this release do not come back.
 - Platform fee invoices: a ticket without a platform fee stays in the ticket count and the ticket revenue after its buyer deletes the account (#2099).
   - No fee changes.

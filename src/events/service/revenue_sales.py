@@ -26,7 +26,8 @@ class TicketSale:
     """A ticket sale with its tax and its refunds, each refund with the date that decides its period."""
 
     payment_id: str
-    event: Event
+    event: Event | None  # None: a sale record whose event was deleted
+    event_name: str
     tier: str
     sold_at: datetime
     currency: str
@@ -75,6 +76,7 @@ def sale_of_payment(payment: Payment, org_rate: Decimal) -> TicketSale:
     return TicketSale(
         payment_id=str(payment.id),
         event=ticket.event,
+        event_name=ticket.event.name,
         tier=ticket.tier.name if ticket.tier else "",
         sold_at=payment.created_at,
         currency=payment.currency,
@@ -114,6 +116,7 @@ def sale_of_offline_ticket(ticket: Ticket, org: Organization) -> TicketSale:
     return TicketSale(
         payment_id=f"offline:{ticket.id}",
         event=ticket.event,
+        event_name=ticket.event.name,
         tier=ticket.tier.name if ticket.tier else "",
         sold_at=ticket.created_at,
         currency=ticket.tier.currency if ticket.tier else org.vat_country_code,
@@ -143,7 +146,8 @@ def sale_of_record(record: PlatformFeeRecord) -> TicketSale:
         ]
     return TicketSale(
         payment_id=payment_id,
-        event=t.cast(Event, record.event),  # revenue_aggregation._ticket_records reads only these
+        event=record.event,
+        event_name=record.event.name if record.event else record.item_name,
         tier=record.tier.name if record.tier else record.tier_name,
         sold_at=t.cast(datetime, record.sold_at),
         currency=record.currency,

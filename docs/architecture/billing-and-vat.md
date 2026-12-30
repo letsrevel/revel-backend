@@ -304,7 +304,7 @@ pass over the revenue sources and folds them into buckets keyed by **currency** 
 |---|---|
 | Online (Stripe) | `Payment` records on `ONLINE` tiers with status `SUCCEEDED` or `REFUNDED` |
 | Offline / at-the-door | Paid `Ticket` records on `OFFLINE` / `AT_THE_DOOR` tiers, plus cancelled tickets carrying an `offline_refund_amount` |
-| Sales of deleted accounts | `PlatformFeeRecord` rows with a `sold_at` date, whose event still exists |
+| Sales of deleted accounts | `PlatformFeeRecord` rows with a `sold_at` date |
 
 Key behaviors:
 
@@ -330,6 +330,7 @@ The revenue of a period is the same before and after an account deletion ([ADR-0
 - **Tax:** fixed at the deletion. A later change of the organization's VAT rate moves live offline sales, but not records.
 - **Read order:** live rows first, then records. If a sale is in both, the record counts.
 - **Report:** in the membership sheet, the member name and email address are empty for a record. The report hash includes the records, so a deletion makes the next request build a new file.
+- **Deleted event:** an event can be deleted when none of its sold tickets is left, for example because all buyers deleted their accounts. Its sales stay in the organization totals, the VAT buckets and the report, under the stored `item_name` and `tier_name`. The list by event of `/organization-admin/{slug}/revenue` does not hold them, so that list can sum to less than the totals.
 - **Late refunds:** the refund webhooks update the record and its `SaleRecordRefund` rows (`sale_record_refunds`). They send no email to the buyer and no `ticket.refunded` event, and they make no credit note. The organizer still gets the notice of a failed refund.
 - **One Stripe payment with removed tickets:** a refund with a known id goes to its own sale. The only sale with a price takes any refund. A refund of all that remains goes to every open sale. Any other refund is unclear, and the organizer gets the unmatched-refund notice.
 - **Passes:** a series pass counts through its tickets. When a pass that was paid online gave a ticket on an offline tier, the record of the payment has no `sold_at`, and the ticket gets its own record.

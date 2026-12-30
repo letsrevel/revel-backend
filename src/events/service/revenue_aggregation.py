@@ -331,12 +331,12 @@ def _offline_tickets(scope: ReportScope) -> QuerySet[Ticket]:
 
 
 def _ticket_records(scope: ReportScope) -> QuerySet[PlatformFeeRecord]:
-    """The ticket sales that account deletions removed. A deleted event takes its sales out, as for live rows."""
+    """The ticket sales that account deletions removed, also those whose event was deleted later."""
     qs = (
         PlatformFeeRecord.objects.select_related("event", "tier")
         .prefetch_related("refunds")
         .filter(
-            event__organization=scope.org,
+            organization=scope.org,
             sold_at__isnull=False,
             source__in=[PlatformFeeRecord.Source.TICKET, PlatformFeeRecord.Source.OFFLINE_TICKET],
         )
@@ -382,7 +382,7 @@ def _process_sale(
             TxnRow(
                 date=_local_date(sale.sold_at, tz),
                 payment_id=sale.payment_id,
-                event=sale.event.name,
+                event=sale.event_name,
                 tier=sale.tier,
                 buyer_country=sale.buyer_country,
                 reverse_charge=sale.reverse_charge,
@@ -571,23 +571,38 @@ def _currency_section(currency: str, acc: _CurrencyAcc) -> CurrencySection | Non
     )
 
 
-def _aggregate(scope: ReportScope, *, include_transactions: bool = True) -> dict[UUID, _EventAgg]:
-    """Single per-row pass; returns per-event accumulators keyed by event id."""
+def _aggregate(
+    scope: ReportScope, *, include_transactions: bool = True
+) -> tuple[dict[UUID, _EventAgg], dict[str, _CurrencyAcc]]:
+    """Single per-row pass; returns the per-event accumulators keyed by event id, and the sales without an event.
+
+    A sale without an event is a sale record whose event was deleted. It counts in the totals of the organization.
+    """
     tz = organization_timezone(scope.org)
     events: dict[UUID, _EventAgg] = {}
+    without_event: dict[str, _CurrencyAcc] = {}
     for sale in _ticket_sales(scope):
         ev = sale.event
+        if ev is None:
+            _process_sale(sale, scope, tz, without_event, include_transactions)
+            continue
         agg = events.setdefault(ev.id, _EventAgg(ev.id, ev.name, ev.start))
         _process_sale(sale, scope, tz, agg.currencies, include_transactions)
-    return events
+    return events, without_event
+
+
+def _merge_all(events: dict[UUID, _EventAgg], without_event: dict[str, _CurrencyAcc]) -> dict[str, _CurrencyAcc]:
+    """The totals of the organization per currency, over both results of :func:`_aggregate`."""
+    merged: dict[str, _CurrencyAcc] = {}
+    for currencies in (*(agg.currencies for agg in events.values()), without_event):
+        for currency, acc in currencies.items():
+            _merge_currency(merged.setdefault(currency, _CurrencyAcc()), acc)
+    return merged
 
 
 def build_revenue_report_data(scope: ReportScope) -> RevenueReportData:
     """Aggregate ticket revenue by currency and VAT rate, plus the membership ledger (org-wide)."""
-    merged: dict[str, _CurrencyAcc] = {}
-    for agg in _aggregate(scope).values():
-        for currency, acc in agg.currencies.items():
-            _merge_currency(merged.setdefault(currency, _CurrencyAcc()), acc)
+    merged = _merge_all(*_aggregate(scope))
     sections = [s for currency, acc in sorted(merged.items()) if (s := _currency_section(currency, acc))]
     membership_accs = sorted(_aggregate_memberships(scope).items())
     membership_rows = sorted(
@@ -818,7 +833,7 @@ def _event_financials(agg: _EventAgg) -> EventFinancials:
 
 def event_financials(event: "Event", scope: ReportScope) -> EventFinancials:
     """Per-event projection: aggregate just this event and shape it for the API."""
-    agg = _aggregate(scope, include_transactions=False).get(event.id)
+    agg = _aggregate(scope, include_transactions=False)[0].get(event.id)
     if agg is None:
         return EventFinancials(event_id=event.id, event_name=event.name, event_start=event.start, by_currency=[])
     return _event_financials(agg)
@@ -831,15 +846,16 @@ def organization_financials(
     sort: str,
     order: str,
 ) -> OrganizationFinancials:
-    """Org-wide projection grouped by event, scoped/sorted for the dashboard."""
-    events_agg = _aggregate(scope, include_transactions=False)
+    """Org-wide projection grouped by event, scoped/sorted for the dashboard.
+
+    A sale record whose event was deleted counts in the totals and not in ``events``. So the events can sum to
+    less than the totals.
+    """
+    events_agg, without_event = _aggregate(scope, include_transactions=False)
     event_fins = [ef for agg in events_agg.values() if (ef := _event_financials(agg)).by_currency]
 
     # Org-wide per-currency totals (roll up across events).
-    merged: dict[str, _CurrencyAcc] = {}
-    for agg in events_agg.values():
-        for cur, acc in agg.currencies.items():
-            _merge_currency(merged.setdefault(cur, _CurrencyAcc()), acc)
+    merged = _merge_all(events_agg, without_event)
     totals_all = [cf for cur, acc in sorted(merged.items()) if (cf := _currency_financials(cur, acc))]
 
     memberships_all = [
