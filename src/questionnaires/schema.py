@@ -385,6 +385,7 @@ class SubmissionListItemSchema(ModelSchema):
     evaluation_score: Decimal | None = None
     requires_evaluation: bool
     metadata: dict[str, t.Any] | None = None
+    answers_deleted: bool = Field(default=False, description="The guest deleted the content of these answers.")
 
     class Meta:
         model = QuestionnaireSubmission
@@ -492,6 +493,7 @@ class SubmissionDetailSchema(Schema):
     answers: list[QuestionAnswerDetailSchema]
     created_at: datetime
     metadata: dict[str, t.Any] | None = None
+    answers_deleted: bool = Field(default=False, description="The guest deleted the content of these answers.")
 
     @staticmethod
     def resolve_requires_evaluation(obj: QuestionnaireSubmission) -> bool:

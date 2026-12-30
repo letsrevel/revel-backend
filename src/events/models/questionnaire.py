@@ -178,6 +178,16 @@ class EventQuestionnaireSubmission(TimeStampedModel):
         max_length=20,
         db_index=True,
     )
+    # A secret: no API response, export, admin form, log or notification context has it (not editable: no export).
+    guest_link = models.ForeignKey(
+        "events.EventToken",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        editable=False,
+        related_name="+",
+        help_text="The invitation link that a guest sent the answers with. The result email uses it (#2118).",
+    )
 
     class Meta:
         ordering = ["-created_at"]

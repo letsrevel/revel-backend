@@ -162,6 +162,8 @@ SENSITIVE_KEYS = {
     "refresh_token",
     "access",
     "access_token",
+    "x-event-token",  # an invitation link
+    "event_token",
     "day_member",  # name and email of the other person of a ticket (#2072)
     "note",  # free text that a person typed (#2116)
     "pronouns",

@@ -1,12 +1,13 @@
 """Templates for questionnaire-related notifications."""
 
 import typing as t
+from uuid import UUID
 
 from django.template.loader import render_to_string
 from django.utils.translation import gettext as _
 
 from common.utils import render_plain_text
-from events.service.guest_answers_tokens import delete_url_for_submission
+from events.service.guest_answers_tokens import delete_url_for_submission, invitation_link_for_submission
 from notifications.enums import NotificationType
 from notifications.models import Notification
 from notifications.service.templates.base import NotificationTemplate
@@ -61,7 +62,14 @@ class QuestionnaireEvaluationTemplate(NotificationTemplate):
         # Built here, not in Notification.context: the link is not stored.
         submission_id = notification.context.get("submission_id")
         delete_url = delete_url_for_submission(submission_id) if submission_id else None
-        return {**self._get_template_context(notification), "delete_answers_url": delete_url}
+        template_context = {**self._get_template_context(notification), "delete_answers_url": delete_url}
+        context = template_context["context"]
+        # An approved guest has no account that opens a private event: the email link carries the invitation.
+        if notification.user.guest and context.get("evaluation_status") == "APPROVED" and context.get("event_url"):
+            link = invitation_link_for_submission(UUID(str(submission_id))) if submission_id else None
+            if link:
+                template_context["context"] = {**context, "event_url": f"{context['event_url']}?et={link}"}
+        return template_context
 
 
 # Register templates

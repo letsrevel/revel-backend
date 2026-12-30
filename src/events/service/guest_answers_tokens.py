@@ -25,8 +25,9 @@ from common.keys import (
     unsubscribe_verification_keys,
     verification_keys,
 )
-from events.models import Organization
+from events.models import Event, EventQuestionnaireSubmission, Organization
 from events.service.guest_answers_store import GUEST_ANSWERS_LIFETIME
+from events.service.tokens import get_event_token
 from events.utils.frontend_urls import frontend_base_url_for
 from questionnaires.models import QuestionnaireSubmission
 
@@ -127,6 +128,25 @@ def confirm_url(organization: Organization, token: str) -> str:
 def delete_url(organization: Organization, token: str) -> str:
     """The page where a guest deletes the answers."""
     return f"{frontend_base_url_for(organization)}/events/delete-answers?token={token}"
+
+
+def invitation_link_for_submission(submission_id: UUID) -> str | None:
+    """The token of the invitation link that opens the event of a guest's submission.
+
+    Args:
+        submission_id: The submission.
+
+    Returns:
+        The token, or None when everybody can see the event, or when the guest had no link or it has ended.
+    """
+    row = (
+        EventQuestionnaireSubmission.objects.filter(submission_id=submission_id, guest_link__isnull=False)
+        .exclude(event__visibility__in=Event.Visibility.publicly_accessible())
+        .only("guest_link_id", "event_id")
+        .first()
+    )
+    link = get_event_token(row.guest_link_id) if row is not None and row.guest_link_id else None
+    return link.pk if link is not None and row is not None and link.event_id == row.event_id else None
 
 
 def delete_url_for_submission(submission_id: UUID | str) -> str | None:

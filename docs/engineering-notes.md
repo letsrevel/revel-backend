@@ -643,9 +643,13 @@ A guest can answer the admission questionnaires of an event without an account w
 - **An anonymous RSVP or checkout does not depend on the stored answers.** `StoredAnswers` says what the eligibility check
   does with them: `DEFER` (the click checks them), `IGNORE` (the person counts as not answered) or `READ`. A cart with an
   online tier is `IGNORE`: a paid online cart has no email click, and the check does not wait for the total. Every new anonymous caller of `EventManager` must choose one.
-- **A guest RSVP or checkout on such an event only tries the claim of the link** in a savepoint that it takes back. The
+- **The result email of an approved guest opens a private event.** `EventQuestionnaireSubmission.guest_link` keeps the
+  link of the request. The email adds it as `?et=` while it is valid, when the email is made. It is a secret: it is in no
+  API response, export, log or notification context, and the delete link removes it too.
+- **A guest RSVP or checkout on such an event only tries the claim of the link** in an `atomic()` block that it rolls back
+  (a manual savepoint would keep the queued notice). The
   emailed token carries the link and the click claims it. So a refused click costs no use, and the use count does not
-  depend on what is stored for an address. With the setting off, the request claims the link, as before.
+  depend on what is stored for an address. The click checks again that the guest can see the event and the tiers. With the setting off, the request claims the link, as before.
 - **Locks.** Advisory locks of class `7314005`: the `batch`, then the address. Then the `RevelUser` row and the
   submission locks (class `7314003`) in the order of the questionnaire ids. The delete takes the
   `batch`, the submission locks in the same order, and then the submission rows in pk order.

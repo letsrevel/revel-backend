@@ -19,6 +19,11 @@ from events.service.holder_visibility import is_known_holder_id
 from events.utils import get_invitation_message
 from events.utils.visibility import is_shut_out
 
+TOKEN_GONE_MESSAGES = {
+    "expired": _("This invitation link has expired."),
+    "used_up": _("This invitation link has reached its maximum number of uses."),
+}
+
 
 def foreign_tier_ids(event_id: UUID, tier_ids: t.Iterable[UUID]) -> list[UUID]:
     """Return the tier IDs that do not belong to the event, in input order.

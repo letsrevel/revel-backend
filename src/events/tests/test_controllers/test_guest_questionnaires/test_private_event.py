@@ -5,12 +5,25 @@ from datetime import timedelta
 
 import pytest
 from django.core import mail
+from django.urls import reverse
 from django.utils import timezone
 
 from accounts.models import RevelUser
 from api.tests.helpers.access import confirm_from_email, guest_buy, guest_rsvp
-from api.tests.helpers.http import send_mail_to_real_addresses
-from events.models import Event, EventInvitation, EventRSVP, EventToken, Ticket, TicketTier
+from api.tests.helpers.http import export_via_api, send_mail_to_real_addresses
+from events.models import (
+    Event,
+    EventInvitation,
+    EventQuestionnaireSubmission,
+    EventRSVP,
+    EventToken,
+    OrganizationQuestionnaire,
+    Ticket,
+    TicketTier,
+)
+from notifications.enums import NotificationType
+from notifications.models import Notification
+from notifications.service.templates.registry import get_template
 from questionnaires.models import QuestionnaireSubmission
 
 from .conftest import EMAIL, Form, Sent, confirm, delete_answers
@@ -174,3 +187,111 @@ def test_the_use_of_the_link_is_the_same_for_every_address(
         link.refresh_from_db()
         assert link.uses == 0
     assert not EventInvitation.objects.exists()
+
+
+def _result_email(user: RevelUser) -> tuple[str, str]:
+    notice = Notification.objects.get(user=user, notification_type=NotificationType.QUESTIONNAIRE_EVALUATION_RESULT)
+    assert "?et=" not in str(notice.context)
+    template = get_template(notice.notification_type)
+    html = template.get_email_html_body(notice)
+    assert html is not None
+    return template.get_email_text_body(notice), html
+
+
+@pytest.mark.parametrize(
+    "case", ["private", "public", "used_up", "expired", "deleted", "rejected", "account", "without_link"]
+)
+def test_the_result_email_opens_a_private_event_for_an_approved_guest(
+    open_event: Event,
+    form: Form,
+    link: EventToken,
+    send_answers: t.Callable[..., Sent],
+    click: t.Callable[[str], t.Any],
+    case: str,
+) -> None:
+    if case in ("public", "without_link"):
+        Event.objects.filter(pk=open_event.pk).update(visibility=Event.Visibility.PUBLIC)
+    headers = {} if case == "without_link" else {"HTTP_X_EVENT_TOKEN": link.pk}
+    sent = send_answers(open_event, form.answers(correct=case != "rejected"), **headers)
+    assert click(sent.token).status_code == 200
+    if case == "used_up":
+        EventToken.objects.filter(pk=link.pk).update(uses=1)
+    elif case == "expired":
+        EventToken.objects.filter(pk=link.pk).update(expires_at=timezone.now() - timedelta(minutes=1))
+    elif case == "deleted":
+        link.delete()
+    elif case == "account":
+        RevelUser.objects.filter(email=EMAIL).update(guest=False)
+    elif case == "without_link":
+        Event.objects.filter(pk=open_event.pk).update(visibility=Event.Visibility.PRIVATE)
+
+    for body in _result_email(RevelUser.objects.get(email=EMAIL)):
+        assert f"/events/{open_event.pk}" in body
+        assert (f"/events/{open_event.pk}?et={link.pk}" in body) is (case == "private")
+        assert ("?et=" in body) is (case == "private")
+
+
+def test_the_stored_link_is_in_no_response_or_export_and_goes_with_the_answers(
+    open_event: Event,
+    form: Form,
+    link: EventToken,
+    send_answers: t.Callable[..., Sent],
+    click: t.Callable[[str], t.Any],
+    organization_owner_client: t.Any,
+) -> None:
+    sent = send_answers(open_event, form.answers(correct=False), HTTP_X_EVENT_TOKEN=link.pk)
+    assert click(sent.token).status_code == 200
+    row = EventQuestionnaireSubmission.objects.get()
+    assert row.guest_link_id == link.pk
+    kwargs = {"org_questionnaire_id": form.link.pk}
+
+    detail_url = reverse("api:get_submission_detail", kwargs={**kwargs, "submission_id": row.submission_id})
+    list_url = reverse("api:list_submissions", kwargs=kwargs)
+    detail, listing = organization_owner_client.get(detail_url), organization_owner_client.get(list_url)
+    assert detail.status_code == listing.status_code == 200
+    assert link.pk not in detail.content.decode() + listing.content.decode()
+    assert detail.json()["answers_deleted"] is False
+    assert listing.json()["results"][0]["answers_deleted"] is False
+    _export, raw = export_via_api(row.user)
+    assert str(row.pk) in raw
+    assert "guest_link" not in raw
+    assert link.pk not in raw
+
+    assert delete_answers(sent.delete_token).status_code == 204
+    assert not EventQuestionnaireSubmission.objects.filter(guest_link__isnull=False).exists()
+    assert organization_owner_client.get(detail_url).json()["answers_deleted"] is True
+    assert organization_owner_client.get(list_url).json()["results"][0]["answers_deleted"] is True
+
+
+@pytest.mark.parametrize("path", ["rsvp", "private_tier"])
+def test_one_use_gives_one_place(open_event: Event, link: EventToken, path: str) -> None:
+    """The link is needed only to see the event or the tier: no rule asks for the invitation itself."""
+    OrganizationQuestionnaire.objects.all().delete()
+    Event.objects.filter(pk=open_event.pk).update(event_type=Event.EventType.PUBLIC)
+    if path == "private_tier":
+        Event.objects.filter(pk=open_event.pk).update(visibility=Event.Visibility.PUBLIC)
+        _prepare(open_event, "free_ticket")
+        TicketTier.objects.filter(name="Free").update(visibility=TicketTier.Visibility.PRIVATE)
+    open_event.refresh_from_db()
+    emails = ("one@example.com", "two@example.com")
+    for email in emails:
+        assert _attend(open_event, path, email, link.pk).status_code == 200
+
+    assert [confirm_from_email(email).status_code for email in emails] == [200, 410]
+
+    model: t.Any = EventRSVP if path == "rsvp" else Ticket
+    assert [row.user.email for row in model.objects.filter(event=open_event)] == [emails[0]]
+
+
+@pytest.mark.parametrize("path", ["rsvp", "free_ticket"])
+def test_the_invitation_notice_goes_out_once_at_the_click(open_event: Event, link: EventToken, path: str) -> None:
+    OrganizationQuestionnaire.objects.all().delete()
+    _prepare(open_event, path)
+    notices = Notification.objects.filter(notification_type=NotificationType.INVITATION_RECEIVED)
+
+    for _ in range(2):
+        assert _attend(open_event, path, EMAIL, link.pk).status_code == 200
+    assert not notices.exists()
+
+    assert confirm_from_email(EMAIL).status_code == 200
+    assert notices.count() == 1

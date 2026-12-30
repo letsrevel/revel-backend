@@ -76,3 +76,10 @@ def test_questionnaire_answers_of_a_guest_are_masked() -> None:
         "last_name": "********",
         "submissions": [{"free_text_answers": [{"question_id": "q", "answer": "********"}]}],
     }
+
+
+def test_an_invitation_link_is_masked() -> None:
+    assert obfuscate({"X-Event-Token": "secret", "event_token": "secret"}) == {
+        "X-Event-Token": "********",
+        "event_token": "********",
+    }

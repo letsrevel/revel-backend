@@ -279,7 +279,9 @@ def _confirm(
         org_questionnaire = linked.get(answers.questionnaire_id)
         if org_questionnaire is None:
             raise GuestQuestionnaireRefusedError(questionnaire_id=answers.questionnaire_id)
-        _submit(user_answers=answers, org_questionnaire=org_questionnaire, event=event, user=user, batch=batch)
+        _submit(
+            user_answers=answers, org_questionnaire=org_questionnaire, event=event, user=user, batch=batch, link=link
+        )
 
     consume_one_shot_token(token)
 
@@ -314,6 +316,7 @@ def _submit(
     event: Event,
     user: RevelUser,
     batch: str,
+    link: EventToken | None,
 ) -> None:
     """Submit one questionnaire and queue its evaluation.
 
@@ -339,6 +342,8 @@ def _submit(
     except DisallowedMultipleAnswersError as error:
         detail = format_validation_error(error)
     else:
+        if link is not None and link.event_id == event.pk:
+            EventQuestionnaireSubmission.objects.filter(submission=submission).update(guest_link=link)
         queue_evaluation(submission, org_questionnaire, service.questionnaire)
         return
     raise GuestQuestionnaireRefusedError(
@@ -514,6 +519,7 @@ def _blank(submissions: list[QuestionnaireSubmission]) -> None:
     QuestionnaireEvaluation.objects.filter(submission__in=submissions).update(
         score=None, comments=None, raw_evaluation_data=None, proposed_status=None
     )
+    EventQuestionnaireSubmission.objects.filter(submission__in=submissions).update(guest_link=None)
     for submission in submissions:
         submission.metadata = {**(submission.metadata or {}), "answers_deleted": True}
     QuestionnaireSubmission.objects.bulk_update(submissions, ["metadata"])
