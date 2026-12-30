@@ -62,7 +62,7 @@ The checkbox columns ("Checkbox 1", "Checkbox 2", ...) are the last columns of *
 - The columns come from the stored [answers](checkboxes.md#stored-answers) of the exported rows. Without stored answers the file has no checkbox column and no third sheet.
 - One column is one text in one place (the event, or the ticket tiers). A changed text is a new column. Two tiers with the same text share a column. The same text on the event and on a tier has two columns, because the buyer can answer them differently.
 - The values are "Accepted", "Not accepted" (an optional checkbox) and "No answer" (not asked, or an optional checkbox that the client did not send).
-- A ticket shows the entries of its event and tier. An RSVP shows its newest answers. The other people of a group ticket have "No answer": only the buyer answers.
+- A ticket shows the entries of its event and tier. An RSVP shows its newest answers. All tickets of one purchase show the answers of the buyer, and the sheet says that another person on such a ticket did not answer. The other people of a group ticket have "No answer": only the buyer answers.
 
 A [ticket for another person](member-register.md#day-memberships-for-other-people) has the buyer in its row, with an empty "Guest Name". The export never has the person.
 

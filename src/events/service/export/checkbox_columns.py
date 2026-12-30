@@ -23,12 +23,14 @@ from .formatting import auto_fit_columns, sanitize_cell, style_header_row
 _BATCH_SIZE = 100  # one series pass can store megabytes of texts
 
 _NOTES: tuple[str, ...] = (
-    "Accepted: the person ticked the checkbox.",
-    "Not accepted: the checkbox is optional. The person saw it and did not tick it.",
-    "No answer: the person was not asked. For example, staff issued the ticket, "
-    "or the checkbox was added or changed later.",
+    "The answers are those of the buyer of the ticket, or of the person who said yes to the event.",
+    "All tickets of one purchase show the answers of the buyer, also a ticket with the name of another person. "
+    "That other person did not answer.",
+    "Accepted: the buyer (or the person who said yes) ticked the checkbox.",
+    "Not accepted: the checkbox is optional, and they did not tick it.",
+    "No answer: nobody was asked. For example, staff issued the ticket, or the checkbox was added or changed later.",
     "No answer can also mean that the checkbox is optional and the answers did not include it.",
-    'Only the buyer of a group ticket answers. The other people of the group have "No answer".',
+    'A group ticket has the answers on the row of the buyer only. The other people of the group have "No answer".',
     "A changed text gets a new column.",
 )
 

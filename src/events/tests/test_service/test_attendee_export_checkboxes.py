@@ -162,13 +162,21 @@ def test_accepted_not_accepted_and_no_answer(
     assert sheet.auto_filter.ref == "A1:C3"
     assert sheet["C2"].alignment.wrap_text and sheet["C2"].alignment.vertical == "top"
     assert sheet["A4"].value is None
-    assert str(sheet["A5"].value).startswith("Accepted:")
+    assert str(sheet["A5"].value).startswith("The answers are those of the buyer")
     assert sheet.column_dimensions["A"].width < 20
 
 
 def test_columns_are_ordered_event_first_then_oldest(
     staff: RevelUser, event: Event, tier: TicketTier, revel_user_factory: RevelUserFactory
 ) -> None:
+    """A text with several answers counts from its first answer, not from its last one."""
+    for days_ago in (20, 2):
+        buyer = revel_user_factory()
+        row = _answer(event, ("Oldest.", None, True), user=buyer, days_ago=days_ago)
+        _ticket(tier, buyer, f"D{days_ago}", row)
+    guest = revel_user_factory()
+    rsvp = EventRSVP.objects.create(event=event, user=guest, status=EventRSVP.RsvpStatus.YES)
+    _answer(event, ("Oldest.", None, True), user=guest, rsvp=rsvp, days_ago=0)
     newer, older = revel_user_factory(), revel_user_factory()
     _ticket(tier, newer, "Newer", _answer(event, ("New.", None, True), user=newer, days_ago=1))
     row = _answer(event, (STUDENT, tier, True), ("Old.", None, True), ("Old two.", None, True), user=older, days_ago=9)
@@ -176,7 +184,7 @@ def test_columns_are_ordered_event_first_then_oldest(
 
     wb = _workbook(staff, event)
 
-    assert [r[2] for r in _table(wb)] == ["Old.", "Old two.", "New.", STUDENT]
+    assert [r[2] for r in _table(wb)] == ["Oldest.", "Old.", "Old two.", "New.", STUDENT]
 
 
 def test_a_cart_of_two_tiers_shows_only_the_tier_of_the_ticket(
@@ -191,6 +199,22 @@ def test_a_cart_of_two_tiers_shows_only_the_tier_of_the_ticket(
 
     assert _answers_by_guest(wb) == {"Student": (YES, NONE), "Eco": (NONE, NO)}
     assert _table(wb) == [("Checkbox 1", "Ticket tier: Student", STUDENT), ("Checkbox 2", "Ticket tier: Eco", CUP)]
+
+
+def test_all_tickets_of_a_purchase_show_the_answers_of_the_buyer(
+    staff: RevelUser, event: Event, tier: TicketTier, revel_user_factory: RevelUserFactory
+) -> None:
+    """As the staff detail does. The sheet says that the other person did not answer."""
+    buyer = revel_user_factory()
+    row = _answer(event, (RULES, None, True), user=buyer)
+    _ticket(tier, buyer, "Ann", row)
+    _ticket(tier, buyer, "Bob", row)
+
+    wb = _workbook(staff, event)
+
+    assert _answers_by_guest(wb) == {"Ann": (YES,), "Bob": (YES,)}
+    notes = " ".join(str(r[0]) for r in wb["Checkboxes"].iter_rows(values_only=True))
+    assert "a ticket with the name of another person. That other person did not answer." in notes
 
 
 def test_an_rsvp_uses_its_newest_answers(staff: RevelUser, event: Event, revel_user_factory: RevelUserFactory) -> None:
@@ -277,7 +301,10 @@ def test_only_the_lead_of_a_group_has_answers(
 
     assert _answers_by_guest(wb) == {"Lead": (YES,), "Companion": (NONE,)}
     notes = [r[0] for r in wb["Checkboxes"].iter_rows(values_only=True)]
-    assert 'Only the buyer of a group ticket answers. The other people of the group have "No answer".' in notes
+    assert (
+        'A group ticket has the answers on the row of the buyer only. The other people of the group have "No answer".'
+        in notes
+    )
 
 
 def test_a_ticket_for_another_person_shows_the_answers_of_the_buyer(
