@@ -57,7 +57,7 @@ Generates a workbook with two sheets, and a third one when there are checkbox an
 - **Attendees** — one row per ticket/RSVP: name, email, pronouns, type, tier, status, seat, payment info, note, and one column for each checkbox
 - **Checkboxes** — the full text of each checkbox column, where it was shown, and notes on the values
 
-The "Note" cell has the note of the ticket purchase or of the RSVP. Each ticket of a purchase has the same note. The "Pronouns" cell of a ticket has the pronouns that the guest typed for it, and else the pronouns of the profile, when staff can see the profile. The pronoun counts on **Summary** use only the profiles.
+The "Note" cell has the note of the ticket purchase or of the RSVP. Each ticket of a purchase has the same note. The "Pronouns" cell of a ticket has the pronouns that the guest typed for it, and else the pronouns of the profile, when staff can see the profile. The pronoun counts on **Summary** use only the profiles. Everyone who can export (`manage_event`) sees the notes and the typed pronouns, also without the permission for the ticket list or the RSVP list.
 
 The checkbox columns ("Checkbox 1", "Checkbox 2", ...) are the last columns of **Attendees**. The code is in `events/service/export/checkbox_columns.py`.
 
