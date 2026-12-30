@@ -214,7 +214,7 @@ def test_all_tickets_of_a_purchase_show_the_answers_of_the_buyer(
 
     assert _answers_by_guest(wb) == {"Ann": (YES,), "Bob": (YES,)}
     notes = " ".join(str(r[0]) for r in wb["Checkboxes"].iter_rows(values_only=True))
-    assert "a ticket with the name of another person. That other person did not answer." in notes
+    assert "also when it has the name of another person. That other person did not answer." in notes
 
 
 def test_an_rsvp_uses_its_newest_answers(staff: RevelUser, event: Event, revel_user_factory: RevelUserFactory) -> None:
@@ -301,10 +301,7 @@ def test_only_the_lead_of_a_group_has_answers(
 
     assert _answers_by_guest(wb) == {"Lead": (YES,), "Companion": (NONE,)}
     notes = [r[0] for r in wb["Checkboxes"].iter_rows(values_only=True)]
-    assert (
-        'A group ticket has the answers on the row of the buyer only. The other people of the group have "No answer".'
-        in notes
-    )
+    assert any("on a group ticket only one row of the group has the answers" in str(note) for note in notes)
 
 
 def test_a_ticket_for_another_person_shows_the_answers_of_the_buyer(

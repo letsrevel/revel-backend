@@ -24,13 +24,15 @@ _BATCH_SIZE = 100  # one series pass can store megabytes of texts
 
 _NOTES: tuple[str, ...] = (
     "The answers are those of the buyer of the ticket, or of the person who said yes to the event.",
-    "All tickets of one purchase show the answers of the buyer, also a ticket with the name of another person. "
+    "A ticket shows the answers of the buyer also when it has the name of another person. "
     "That other person did not answer.",
+    'Exception: on a group ticket only one row of the group has the answers. The other rows have "No answer", '
+    "also when they show the name and email of the buyer.",
     "Accepted: the buyer (or the person who said yes) ticked the checkbox.",
     "Not accepted: the checkbox is optional, and they did not tick it.",
-    "No answer: nobody was asked. For example, staff issued the ticket, or the checkbox was added or changed later.",
+    "No answer: this checkbox was not asked for this ticket or RSVP. For example, it belongs to another ticket tier, "
+    "staff issued the ticket, or the checkbox was added or changed later.",
     "No answer can also mean that the checkbox is optional and the answers did not include it.",
-    'A group ticket has the answers on the row of the buyer only. The other people of the group have "No answer".',
     "A changed text gets a new column.",
 )
 
