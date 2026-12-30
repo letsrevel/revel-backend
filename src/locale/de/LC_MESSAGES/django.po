@@ -2538,6 +2538,9 @@ msgstr "Deine Verifizierungsanfrage wartet auf Genehmigung."
 msgid "Your verification request was rejected."
 msgstr "Deine Verifizierungsanfrage wurde abgelehnt."
 
+msgid "This event does not accept notes."
+msgstr "Diese Veranstaltung akzeptiert keine Notizen."
+
 msgid "This event does not accept RSVP notes."
 msgstr "Diese Veranstaltung akzeptiert keine RSVP-Notizen."
 
