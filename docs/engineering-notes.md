@@ -265,6 +265,8 @@ The register transfer lock (#1950) is a transaction-scoped advisory lock on (org
 
 The account deletion also takes the account's `MembershipPayment` rows, then its `MembershipSubscription` rows, each in pk order (`platform_fee_record_service`). The refund webhook and the delete cascade use this order. Before that, the register hand-back locks the subscriptions that have a register entry; they leave the account, so their payments are not in this set. The invoice webhook inserts a renewal while it holds the subscription, so the service reads the payments again after both locks, and locks a renewal that arrived in between. This takes a payment after its subscription, as the cascade does later in the same transaction: a full refund of that renewal can deadlock with the deletion, and Postgres stops one of the two. The invoiced fee stays the same. The staff payment edit (`payment_edits._lock`) and the invoice webhook, when it updates an existing payment, take the subscription first: if one overlaps a deletion, Postgres stops one of the two on the deadlock. A stopped deletion rolls back and runs again (`DATABASE_ERROR_RETRIES`).
 
+A sale record (`PlatformFeeRecord`, #2099) comes after `Payment` and after `MembershipPayment`. A refund webhook locks the live rows of the Stripe payment first, then its records. A refund that waited for a deletion then finds the record that the deletion wrote. The other order loses that refund. `SaleRecordRefund` rows have no lock of their own: lock the record.
+
 A group ticket (#1770) takes the `Payment` rows of all its members, then the tier, then all its `Ticket` rows (`ticket_group.lock_group`).
 
 Sector and venue deletes lock their tiers (and, for a venue, events) before the seats, as checkout does. These locks are `FOR NO KEY UPDATE` and do not block a tier, event or ticket that is linked to the sector or venue during the delete. So the delete checks the deferred foreign keys right after the `DELETE` and answers 409 when one fails (`late_reference.delete_or_refuse_late_reference`). The API writers that link a tier or an event to a venue or sector (tier and event create and update) take `venue_service.lock_venue_link` before their write: the sector, then the venue, `FOR NO KEY UPDATE`, after their tier and event locks (#1814). The event copy (`duplicate_event`, also used by recurring series generation) takes `venue_service.lock_venue_links` after its template lock and before it writes: all the sectors, then all the venues of the copy, in pk order. It answers 409 when one is gone: the delete has set the template's link to NULL, so a retry copies the template without that link. A seated tier that lost its sector stays invalid, and its copy answers 400 until the organizer fixes the tier (#1858). So they wait for a delete and then answer 404 (409 for the copy), or the delete waits for them and sets the new link to NULL (the foreign keys are `SET_NULL`). Not covered: a tier or event linked after the delete read its pre-lock set can still deadlock with the delete; Postgres stops it. Seat creation locks its sector in the same mode as the deletes, so no seat can appear after `delete_sector` has checked the seats. The `Venue` row comes after `VenueSeat`: every seat write ends with the chart bump, an UPDATE of the venue row. `delete_venue` locks the venue after the seat check, then checks the seats again, so a sector created during the first check is seen.
@@ -748,11 +750,13 @@ is one Stripe call while one `MembershipPayment` row is locked.
 
 **Refund of a removed ticket.** An account deletion removes a cancelled ticket with its `Payment` and `Refund` rows,
 and Stripe can settle the refund later. A refund that Revel creates for a ticket names that ticket in the metadata (`ticket_id`,
-`refund_id`, `source`). When that ticket does not exist, the webhook matches the refund to no other `Payment` of the
-intent and changes no row. When the refund failed, it logs the ERROR `removed_ticket_refund_failed` (ids only) and
+`refund_id`, `source`). When that ticket does not exist, the webhook applies the refund to the sale record
+(`sale_record_refunds`, #2099) and matches it to no other `Payment` of the intent. Without a record (a deletion before
+#2099), it changes no row. When the refund failed, it logs the ERROR `removed_ticket_refund_failed` (ids only) and
 sends `REFUND_FAILED` to the owner and the staff with `manage_tickets`, without an event or a buyer. The Stripe
 account of the event gives the organization. A refund made in the Stripe Dashboard, which includes every membership
-refund, has no such metadata: after an account deletion its failure shows only in Stripe.
+refund, has no such metadata. A record finds it by its Stripe id, or as the refund of its payment intent, and the same
+notice goes out when it fails. Without a record, its failure shows only in Stripe.
 
 On the webhook side, `stripe_webhook_refunds`'s `_resolve_refunds` (the `Refund.list` fallback for
 API versions where `charge.refunded` doesn't embed the refunds list) is called **before** any

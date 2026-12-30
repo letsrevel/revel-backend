@@ -180,6 +180,7 @@ nav:
       - adr/0019-calendar-aligned-membership-plans.md
       - adr/0020-staff-originated-rows.md
       - adr/0022-mcp-endpoint.md
+      - adr/0023-sale-records-after-account-deletion.md
   - Self-Hosting:
       - Overview: self-hosting/index.md
       - Quickstart: self-hosting/quickstart.md

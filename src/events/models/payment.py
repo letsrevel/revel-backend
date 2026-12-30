@@ -19,9 +19,8 @@ class Payment(TimeStampedModel):
         SUCCEEDED = "succeeded", "Succeeded"
         FAILED = "failed", "Failed"
 
-    # note: we cascade on ticket and user deletion because stripe holds financial records for us/the org
-    # this is not THE BEST solution, but it's the simplest to keep local GDPR compliance.
-    # In the future, a more complex solution will be proposed
+    # An account deletion removes the payment with its ticket or its user. Before that, it writes the sale to a
+    # PlatformFeeRecord without the person (platform_fee_record_service), so the organizer's revenue stays.
     ticket = models.OneToOneField("events.Ticket", on_delete=models.CASCADE, related_name="payment")
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="payments")
     # Not unique: batch purchases share the same session_id across multiple tickets

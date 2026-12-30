@@ -29,7 +29,7 @@ class Refund(TimeStampedModel):
         STRIPE_DASHBOARD = "stripe_dashboard", "Stripe dashboard"
         LATE_PAYMENT = "late_payment", "Late payment"
 
-    # CASCADE mirrors Payment→Ticket→User (GDPR cascade; Stripe keeps the financial record).
+    # CASCADE mirrors Payment→Ticket→User. An account deletion copies the row to a SaleRecordRefund first.
     payment = models.ForeignKey("events.Payment", on_delete=models.CASCADE, related_name="refunds")
     amount = models.DecimalField(max_digits=10, decimal_places=2)
     currency = models.CharField(max_length=3)

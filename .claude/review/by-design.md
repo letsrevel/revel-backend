@@ -119,6 +119,11 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - boundary: a failed dispatch that is not logged, that leaves the account active, or that gives the access back remains a valid finding.
 - reference: owner decision 2026-11-23 (#1476, PR #1509).
 
+## Sale records stay after an account deletion
+- behaviour: a deletion writes a `PlatformFeeRecord` for each paid sale that it removes, and copies its refunds. The record keeps the event name, the ticket number, the buyer country and the Stripe ids for 10 years, without a name, an email address or a user id. It is treated as personal data. A refund after the deletion changes only the record: no email to the buyer, no `ticket.refunded` event, no credit note. The tax is fixed at the deletion. Records from before #2099 hold only the fee; they are not in the revenue and take no refunds. The list of membership payments, the weekly organization summary and the daily operator summary read live rows only.
+- boundary: a name, email address, user id, note or free text of a person in a record, a sale that counts twice or not at all in the revenue or in the platform fee invoice, a refund that goes to the wrong sale, or a record that is deleted too early or never, is a valid finding.
+- reference: owner decision 2026-12-30 (#2099), ADR-0023.
+
 ## Stored Stripe webhook events keep the payload of an erased buyer
 - behaviour: `StripeWebhookEvent.payload` stores each Stripe event as it arrived, also for a buyer whose account is erased, so it can hold that buyer's billing details (name, email, address). It is an access-restricted audit log with no link to the user, it is deleted after `STRIPE_WEBHOOK_EVENT_RETENTION_DAYS` (90 days), and its content matches the billing details that kept payments of kept tickets retain for the same reason. The erasure clears `Payment.raw_response`, not this log.
 - boundary: an API, export or staff view that serves these payloads, a retention longer than the setting, or a new copy of buyer details from this log onto another row after the erasure remains a valid finding.
