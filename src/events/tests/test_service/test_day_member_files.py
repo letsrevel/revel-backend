@@ -25,6 +25,7 @@ from events.models import Event, Ticket, TicketDayMember, TicketTier
 from events.service import day_member_email, day_member_files, day_member_service, ticket_file_service
 from events.tasks import send_day_member_email
 from events.utils import create_ticket_pdf
+from events.utils.pass_identity import person_sees_address
 from wallet.apple.generator import ApplePassGenerator
 from wallet.apple.signer import ApplePassSigner
 from wallet.google.builder import build_ticket_payload
@@ -191,13 +192,23 @@ def test_person_google_link(row: TicketDayMember, held: Ticket, buyer: RevelUser
 
 
 @pytest.mark.parametrize(
-    "visibility,shown",
-    [("private", True), ("attendees-only", True), ("members-only", False), ("staff-only", False)],
+    "visibility,status,shown",
+    [
+        ("private", "active", True),
+        ("attendees-only", "active", True),
+        ("members-only", "active", False),
+        ("staff-only", "active", False),
+        ("public", "pending", True),
+        ("private", "pending", False),
+        ("attendees-only", "pending", False),
+    ],
 )
 def test_address_follows_the_page_rule(
-    row: TicketDayMember, party: Event, apple: None, google: None, visibility: str, shown: bool
+    row: TicketDayMember, party: Event, apple: None, google: None, visibility: str, status: str, shown: bool
 ) -> None:
     """The buyer holds the ticket and can see more than the person: the person's rule counts."""
+    Ticket.objects.filter(pk=row.ticket_id).update(status=status)
+    row = TicketDayMember.objects.get(pk=row.pk)
     Event.objects.filter(pk=party.pk).update(visibility_settings={"address_visibility": visibility})
     party.organization.owner = row.ticket.user  # the buyer sees every address
     party.organization.save()
@@ -348,3 +359,16 @@ def test_the_task_gets_the_row_id_only_and_its_queries_do_not_grow(
     with django_assert_num_queries(len(first.captured_queries)):
         send_day_member_email.delay(str(other.pk))
     assert len(mail.outbox) == 2
+
+
+@pytest.mark.parametrize(
+    "status,shown",
+    [("active", True), ("checked_in", True), ("pending", False), ("cancelled", False)],
+)
+def test_an_address_for_attendees_needs_an_attending_ticket(
+    held: Ticket, party: Event, status: str, shown: bool
+) -> None:
+    party.visibility_settings = {"address_visibility": "attendees-only"}
+    held.event, held.status = party, status
+
+    assert person_sees_address(held) is shown

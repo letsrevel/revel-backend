@@ -243,10 +243,10 @@ The row stays after a deletion, without name and email. It marks the ticket as "
 1. **Checkout.** A cart item can have `day_member: {full_name, email}`. The item cannot have `guest_name` too (422). The person's name satisfies `require_ticket_names`.
 2. **One own ticket.** The buyer can hold at most one ticket without a person on the tier. Series pass tickets do not count.
 3. **Email.** The task `events.send_day_member_email` sends it when the ticket is ACTIVE. That is after the online payment, after staff confirm an offline payment, or after a guest confirms. A PENDING ticket sends nothing.
-4. **Frozen texts.** The queueing step stores the required boxes of the event and the tier. A later edit changes nothing for this person. Optional boxes are not shown and not recorded.
+4. **Frozen texts.** The queueing step stores the required boxes of the event and the tier. A later edit changes nothing for this person. If a lost email is queued again, the step stores the current boxes again. The page and the register use the texts of the last email. Optional boxes are not shown and not recorded.
    - The email and the page name the buyer. A guest without a name is named by their email address, but not in the subject. It is read from the account each time and not stored on the row. An account without a name, or an erased account, is "the person who bought the ticket".
    - The PDF, the passes and the cancellation email do not name the buyer.
-5. **Page.** The email links to `/day-member-pass?token=`. `GET /day-member-pass` shows the QR code, the data and the texts. It changes nothing, so a mail scanner can open it.
+5. **Page.** The email links to `/day-member-pass?token=`. `GET /day-member-pass` shows the QR code, the data and the texts. It changes nothing, so a mail scanner can open it. The page and the files show an address for attendees only while the ticket is ACTIVE or CHECKED_IN.
 6. **Check-in.** The check-in writes the `MembershipRecord` and removes the name and email from the row. The record has no account and nothing of the buyer.
 7. **Deletion.** See [the triggers](#deletion).
 
@@ -277,7 +277,7 @@ A cancelled ticket ends the person's code in the same transaction (`day_member_s
 
 - If the ticket email was sent, the row goes to `cancelled`. The task `events.send_day_member_cancelled_email` sends one email and then deletes the data.
 - If the ticket email was not sent, the data is deleted at once and there is no email.
-- The task claims the send before it starts. A crash can lose the email, but it never sends two. After 3 failed retries, and for an address on the suppression list, the data is deleted without an email.
+- The task claims the send before it starts. A crash can lose the email, but it never sends two. A send that failed is tried again. If the mail server took the message but the connection ended before its answer, the person can get the email twice. After 3 failed retries, and for an address on the suppression list, the data is deleted without an email.
 - The hourly clean-up deletes `cancelled` rows older than one hour. It never sends.
 - No page, list or search shows the name of a `cancelled` row. The buyer sees the state `cancelled`, also when only the event is cancelled.
 
@@ -390,6 +390,7 @@ A guest who pays online gets PENDING tickets and rows at once. A declined addres
 - The person gets no email when the date of the event changes.
 - If the ticket is cancelled while the ticket email is being sent, the person gets no cancellation email.
 - Staff cannot replace a person at the door.
+- When a person has two tickets, they have one register entry. After the check-in, the staff detail of the second ticket shows no name.
 - Names with zero-width joiners are refused. A space works.
 - The buyer's PDF or wallet ticket is a second way in. Staff must confirm the person for it.
 - A ticket tier that stops granting before a ticket is paid: the ticket email goes out with the next hourly run, not at once.

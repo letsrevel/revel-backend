@@ -29,7 +29,8 @@ def send_day_member_cancelled_email(self: Task, row_id: str) -> None:  # type: i
     """Tell the person of a ticket that it is cancelled, once, then delete their data.
 
     The send is claimed (``emailed_at`` emptied) and committed before it starts, so a second message or worker
-    sends nothing. A lost email is better than two. After a crash:
+    sends nothing. A send that raises is tried again, so the person can get two emails when the mail server took the
+    message but the connection ended before its answer. After a crash:
 
     - before the claim: a redelivery sends; without one, the hourly clean-up erases and no email goes out;
     - between the claim and the erase (during or after the send): no further send; the clean-up erases;

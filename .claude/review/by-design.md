@@ -383,10 +383,10 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - reference: `docs/architecture/member-register.md` (Day memberships for other people); #2072.
 
 ## Day memberships for other people: cancellation email and saved files
-- behaviour: the cancellation email is sent at most once and can be lost (a crash, a broker failure, a cancellation during the send of the ticket email). The data is deleted in each case.
+- behaviour: the cancellation email is sent once and can be lost (a crash, a broker failure, a cancellation during the send of the ticket email). It can come twice only when the mail server took the message and the connection ended before its answer: a failed send is tried again, because a lost email is worse than a second copy. The data is deleted in each case.
 - behaviour: a downloaded PDF or a saved wallet pass keeps the person's name after a deletion. Its code no longer works. There is no wallet update service.
 - behaviour: a cancelled event that opens again leaves its tickets for other people without a person. The buyer's own waitlist offer can be used for another person.
-- boundary: two cancellation emails, a name or address that stays longer than the clean-up, a file with the ticket id or data of the buyer, or a stored file of the person is still a bug.
+- boundary: two cancellation emails for another reason, a name or address that stays longer than the clean-up, a file with the ticket id or data of the buyer, or a stored file of the person is still a bug.
 - reference: `docs/architecture/member-register.md` (Files of the person, Cancellation); #2072.
 
 ## Day memberships for other people: suppressed and failed emails look the same
