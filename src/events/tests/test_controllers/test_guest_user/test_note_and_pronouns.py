@@ -336,7 +336,7 @@ def test_longest_note_fits_the_link_with_a_cart_and_too_large_a_cart_is_refused(
     refused, no_token = checkout(50)
 
     assert fits.status_code == 200 and token is not None and len(token) <= 4096
-    assert guest_tokens.validate_and_decode_guest_token(token).note == "😀" * 200  # type: ignore[union-attr]
+    assert guest_tokens.validate_and_decode_guest_token(token).note == "😀" * 200
     assert (refused.status_code, refused.json()["code"], no_token) == (400, "guest_cart_too_large", None)
 
 

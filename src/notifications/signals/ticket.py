@@ -132,6 +132,20 @@ def group_context(ticket: Ticket) -> dict[str, t.Any]:
     return {"group_size": size, "group_member_names": [" ".join(name.split()) for name in names]}
 
 
+def _staff_note_context(ticket: Ticket) -> dict[str, str]:
+    """The buyer's note for the one staff notification of a purchase that carries it (#2116).
+
+    Args:
+        ticket: The ticket whose staff notification carries the note.
+
+    Returns:
+        ``ticket_note`` on one line, or ``{}`` when there is no note.
+    """
+    # One line: a newline in the note must not start a new row in the Markdown or text templates.
+    note = " ".join(ticket.note.split())
+    return {"ticket_note": note} if note else {}
+
+
 def _build_ticket_created_context(ticket: Ticket, *, for_staff: bool = False) -> dict[str, t.Any]:
     """Build notification context for TICKET_CREATED (unrestricted location when ``for_staff``)."""
     event = ticket.event
@@ -304,6 +318,7 @@ def send_batch_ticket_created_notifications(tickets: list[Ticket], *, free: bool
 
     # Send notifications for each ticket
     holder_known = is_known_holder(event.organization, first_ticket.user)  # one user per batch
+    note_ticket = next((tk for tk in tickets if not tk.is_group_companion), None)  # one note per purchase
     for ticket in tickets:
         if ticket.is_group_companion:
             continue  # One purchase email per group, sent for the lead (#1770)
@@ -356,6 +371,7 @@ def send_batch_ticket_created_notifications(tickets: list[Ticket], *, free: bool
             **_staff_location_context(event),
             "ticket_holder_name": staff_holder_name(ticket, known=holder_known),
             "ticket_holder_email": holder_email(ticket),
+            **(_staff_note_context(ticket) if ticket is note_ticket else {}),
         }
         notify_org_staff(
             organization_id=event.organization_id,
@@ -453,6 +469,8 @@ def _handle_ticket_status_change(ticket: Ticket, old_status: str | None) -> None
                 **_build_ticket_created_context(ticket, for_staff=True),
                 "ticket_holder_name": staff_holder_name(ticket),
                 "ticket_holder_email": holder_email(ticket),
+                # Set by the Stripe webhook. A manual confirmation does not repeat the note.
+                **(_staff_note_context(ticket) if getattr(ticket, "_carries_purchase_note", False) else {}),
             }
             notify_org_staff(
                 organization_id=ticket.event.organization_id,

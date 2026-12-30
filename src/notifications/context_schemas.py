@@ -135,6 +135,7 @@ class StaffTicketCreatedContext(TicketCreatedContext):
 
     ticket_holder_name: str
     ticket_holder_email: str
+    ticket_note: t.NotRequired[str]  # The buyer's note, on one notification per purchase (#2116).
 
 
 class StaffTicketCancelledContext(TicketCancelledContext):

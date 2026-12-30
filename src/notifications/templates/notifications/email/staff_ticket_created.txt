@@ -8,7 +8,8 @@
 - {% blocktranslate with size=context.group_size %}Group ticket for {{ size }} people{% endblocktranslate %}{% if context.group_member_names %}
 - {% trans "Other people:" %} {{ context.group_member_names|join:", " }}{% endif %}{% endif %}
 - {% trans "Status:" %} {{ context.ticket_status }}
-- {% trans "Ticket ID:" %} {{ context.ticket_id }}
+- {% trans "Ticket ID:" %} {{ context.ticket_id }}{% if context.ticket_note %}
+- {% trans "Note:" %} {{ context.ticket_note }}{% endif %}
 
 {% trans "View event details:" %} {{ context.event_url }}
 
