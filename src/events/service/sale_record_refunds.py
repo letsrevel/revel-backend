@@ -132,6 +132,16 @@ class RemovedSales:
         ticket_id = _uuid_or_none((refund.get("metadata") or {}).get("ticket_id"))
         return next((record for record in self.records if ticket_id and record.ticket_id == ticket_id), None)
 
+    def named_first[T](self, refunds: list[tuple[dict[str, t.Any], T]]) -> list[tuple[dict[str, t.Any], T]]:
+        """The refunds that name a ticket, then the others; unchanged when no sale was removed.
+
+        :meth:`match_new` compares a refund without a ticket with everything that remains. So the refunds of
+        one delivery whose ticket is known must count first, in whatever order Stripe lists them.
+        """
+        if not self.records:
+            return refunds
+        return sorted(refunds, key=lambda item: not (item[0].get("metadata") or {}).get("ticket_id"))
+
     def match_new(self, refund: dict[str, t.Any], payments: list[Payment]) -> list[Sale]:
         """The sales that a refund without a row belongs to, over the live payments and the records.
 

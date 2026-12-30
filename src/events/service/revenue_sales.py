@@ -149,7 +149,7 @@ def sale_of_record(record: PlatformFeeRecord) -> TicketSale:
         event=record.event,
         event_name=record.event.name if record.event else record.item_name,
         tier=record.tier.name if record.tier else record.tier_name,
-        sold_at=t.cast(datetime, record.sold_at),
+        sold_at=record.sold_at or record.paid_at,  # no sold_at: the tier became ONLINE after the deletion
         currency=record.currency,
         gross=record.amount,
         net=record.net_amount or ZERO,

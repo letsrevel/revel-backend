@@ -505,6 +505,68 @@ def test_an_online_payment_of_an_offline_tier_is_counted_once(
     assert _output(org, [old_event]) == before
 
 
+def _set_method(ticket: Ticket, method: str) -> None:
+    """The organizer changes the payment method of a tier that has sold tickets."""
+    TicketTier.objects.filter(pk=ticket.tier_id).update(payment_method=method)
+
+
+@pytest.mark.parametrize(
+    ("at_deletion", "later", "sold_count"),
+    [
+        (Method.ONLINE, Method.OFFLINE, 1),
+        (Method.OFFLINE, Method.ONLINE, 1),
+        (Method.ONLINE, Method.AT_THE_DOOR, 0),  # the holder did not check in: a live sale is not counted either
+        (Method.AT_THE_DOOR, Method.ONLINE, 1),
+    ],
+)
+def test_a_paid_ticket_of_another_person_follows_a_new_payment_method_as_a_live_sale(
+    org: Organization,
+    holder: RevelUser,
+    old_event: Event,
+    revel_user_factory: RevelUserFactory,
+    at_deletion: str,
+    later: str,
+    sold_count: int,
+) -> None:
+    """The payer deletes the account, the tier changes, and then the holder deletes the account too."""
+    other = revel_user_factory.create_user(username="other@example.com", email="other@example.com")
+    ticket = _ticket(other, old_event, method=later, price="103.07")
+    _payment(ticket, "103.07", user=holder)
+    live = _output(org, [old_event])
+    assert _ticket_totals(live)[2] == sold_count
+    _set_method(ticket, at_deletion)
+
+    _delete(holder)
+    _set_method(ticket, later)
+
+    assert _output(org, [old_event]) == live
+
+    _delete(other)
+
+    _assert_rows_gone()
+    assert _output(org, [old_event]) == live
+    _set_method(ticket, at_deletion)
+    assert _output(org, [old_event]) == live
+
+
+def test_the_deletion_of_the_holder_changes_the_data_hash_when_it_changes_the_record(
+    org: Organization, holder: RevelUser, old_event: Event, revel_user_factory: RevelUserFactory
+) -> None:
+    other = revel_user_factory.create_user(username="other@example.com", email="other@example.com")
+    ticket = _ticket(other, old_event, method=Method.OFFLINE, price="103.07")
+    payment = _payment(ticket, "103.07", user=holder)
+    _delete(holder)
+    _set_method(ticket, Method.ONLINE)
+    record = PlatformFeeRecord.objects.get(pk=payment.pk)
+    assert record.sold_at is None
+
+    _delete(other)
+
+    changed = PlatformFeeRecord.objects.get(pk=payment.pk)
+    assert changed.sold_at == changed.paid_at
+    assert changed.updated_at > record.updated_at
+
+
 def test_a_kept_ticket_stays_live_and_counts_once(
     org: Organization, holder: RevelUser, ended_event_factory: Factory
 ) -> None:

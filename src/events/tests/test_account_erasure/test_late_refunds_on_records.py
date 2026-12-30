@@ -281,6 +281,27 @@ def test_a_part_refund_of_a_mixed_intent_goes_to_nobody(mixed_purchase: MixedPur
     assert candidates[str(record.ticket_id)]["amount"] == "7.00"
 
 
+@pytest.mark.parametrize("named_first", [False, True])
+@pytest.mark.parametrize("names_the_kept_ticket", [False, True])
+def test_the_order_of_the_refunds_in_one_delivery_does_not_matter(
+    mixed_purchase: MixedPurchase, names_the_kept_ticket: bool, named_first: bool
+) -> None:
+    """A part refund that names its ticket has no row here. A second refund covers all that then remains."""
+    kept, record, intent = _mixed_amounts(mixed_purchase)
+    ticket_id = kept.ticket_id if names_the_kept_ticket else record.ticket_id
+    metadata = {"ticket_id": str(ticket_id), "refund_id": str(uuid.uuid4()), "source": Refund.Source.ORGANIZER_API}
+    named = _dashboard_refund(intent, 300, "re_named", metadata=metadata)
+    rest = _dashboard_refund(intent, 1400, "re_rest")
+    charge = _charge(named)
+    charge["refunds"]["data"] = [named, rest] if named_first else [rest, named]
+
+    _post_webhook("charge.refunded", charge, "evt_both")
+
+    assert sum(amount for amount, _status in _kept_rows(kept)) == Decimal("10.00")
+    assert sum(amount for amount, _status in _record_rows(record)) == Decimal("7.00")
+    assert _unmatched() == 0
+
+
 def test_the_notice_of_a_failed_shared_refund_names_the_whole_amount(mixed_purchase: MixedPurchase) -> None:
     kept, record, intent = _mixed_amounts(mixed_purchase)
     _post_webhook("charge.refunded", _charge(_dashboard_refund(intent, 1700)), "evt_all")
@@ -618,6 +639,21 @@ def test_a_failure_after_a_success_reopens_a_membership_record(
     assert notification.context["refund_amount"] == "10.00"
     assert notification.context["holder_name"] == ""
     assert notification.context["holder_email"] == ""
+
+
+def test_an_old_charge_with_its_own_refund_list_does_not_bring_back_a_failed_refund(
+    member_record: PlatformFeeRecord,
+) -> None:
+    """An endpoint without a pinned API version sends the refunds in the charge, as they were at that time."""
+    succeeded = _member_refund("re_m1", 1000)
+    failed = _settled(succeeded, "failed")
+    _post_member("refund.updated", succeeded, "evt_ok", [succeeded])
+    _post_member("refund.failed", failed, "evt_failed", [failed])
+    assert _member_state(member_record) == (*_OPEN,)
+
+    _post_member("charge.refunded", {**_member_charge(1000), "refunds": {"data": [succeeded]}}, "evt_old", [failed])
+
+    assert _member_state(member_record) == (*_OPEN,)
 
 
 def test_a_failure_of_one_refund_keeps_the_date_of_the_other(member_record: PlatformFeeRecord) -> None:

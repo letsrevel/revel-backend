@@ -8,9 +8,10 @@ import typing as t
 
 import structlog
 from django.db import transaction
-from django.db.models import Q, QuerySet
+from django.db.models import Q, QuerySet, Subquery
 
 from events.models import (
+    Event,
     MembershipPayment,
     MembershipSubscription,
     Payment,
@@ -88,7 +89,8 @@ def _payment_record(payment: Payment) -> PlatformFeeRecord:
     """The unsaved record of a ticket payment.
 
     A pass that was paid online can give a ticket on an offline tier. The report counts that sale through the
-    ticket, so the record of its payment gets no ``sold_at``.
+    ticket, so the record of its payment gets no ``sold_at``. While the ticket of another person stays, the
+    revenue reads the tier instead of ``sold_at``: see :func:`_settle_records_of_removed_tickets`.
     """
     ticket = payment.ticket
     in_revenue = ticket.tier.payment_method == TicketTier.PaymentMethod.ONLINE
@@ -99,6 +101,24 @@ def _payment_record(payment: Payment) -> PlatformFeeRecord:
         source=PlatformFeeRecord.Source.TICKET,
         sold_at=payment.created_at if in_revenue else None,
     )
+
+
+def _settle_records_of_removed_tickets(tickets: QuerySet[Ticket]) -> None:
+    """Set ``sold_at`` on the records of earlier deletions whose ticket goes now.
+
+    The payer of a ticket can delete the account before the holder. The tier can change its payment method
+    between the two, and it decides whether the payment or the ticket is the sale. Without the ticket the
+    revenue reads ``sold_at``, so it takes the last state of the tier. The save also changes the report hash.
+    """
+    online = set(tickets.filter(tier__payment_method=TicketTier.PaymentMethod.ONLINE).values_list("pk", flat=True))
+    records = PlatformFeeRecord.objects.filter(
+        source=PlatformFeeRecord.Source.TICKET, ticket_id__in=tickets.values("pk")
+    )
+    for record in records.select_for_update(of=("self",)).order_by("pk"):
+        sold_at = record.paid_at if record.ticket_id in online else None
+        if record.sold_at != sold_at:
+            record.sold_at = sold_at
+            record.save(update_fields=["sold_at", "updated_at"])
 
 
 def _refund_record(refund: Refund) -> SaleRecordRefund:
@@ -187,6 +207,7 @@ def record_sales(
     Returns:
         The number of sales that were recorded.
     """
+    _settle_records_of_removed_tickets(tickets)
     paid = list(
         payments.filter(status__in=_PAID_STATUSES)
         .select_related("ticket__event__organization", "ticket__tier")
@@ -206,6 +227,20 @@ def record_sales(
         [_refund_record(refund) for payment in paid for refund in payment.refunds.all()], ignore_conflicts=True
     )
     return len(records)
+
+
+@transaction.atomic
+def keep_event_end(event: Event) -> None:
+    """Copy the last end of ``event`` to its sale records. Call it before the event is deleted.
+
+    The 10 years of a record start at the end of the event, and the event can have moved after the record was
+    written. The end is read from the database: ``event`` can be older than the last change.
+    """
+    records = PlatformFeeRecord.objects.filter(event_id=event.pk)
+    ids = list(records.select_for_update(of=("self",)).order_by("pk").values_list("pk", flat=True))
+    if ids:
+        end = Event.objects.filter(pk=event.pk).values("end")
+        PlatformFeeRecord.objects.filter(pk__in=ids).update(event_end=Subquery(end))
 
 
 def record_removed_sales(user: "RevelUser", kept: "KeptHoldings | None") -> int:

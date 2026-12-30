@@ -422,7 +422,7 @@ class TicketRefundHandlersMixin:
         self._sync_batch_totals(batch, raw_response)
 
         # Pass 2: the refunds with no row yet.
-        for refund, outcome in new_refunds:
+        for refund, outcome in removed.named_first(new_refunds):
             refund_id = str(refund.get("id") or "")
             if outcome == Refund.RefundStatus.FAILED:
                 # ponytail: no money moved, so Revel records nothing for a failed refund it has no row for; a

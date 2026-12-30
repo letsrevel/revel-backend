@@ -15,6 +15,7 @@ from events.models import (
 )
 from events.service import (
     day_membership_service,
+    platform_fee_record_service,
 )
 from events.service.follow_service import get_followers_for_new_event_notification
 from events.utils import format_event_datetime
@@ -49,6 +50,12 @@ def handle_event_save(sender: type[Event], instance: Event, created: bool, **kwa
 def revoke_day_memberships_on_event_delete(sender: type[Event], instance: Event, **kwargs: t.Any) -> None:
     """Deleting an event that has not started leaves no live future day memberships (records survive, #1320)."""
     day_membership_service.revoke_for_deleted_event(instance)
+
+
+@receiver(pre_delete, sender=Event)
+def keep_event_end_on_sale_records(sender: type[Event], instance: Event, **kwargs: t.Any) -> None:
+    """The sale records of a deleted event keep its last end, also when a series or an organization goes (#2099)."""
+    platform_fee_record_service.keep_event_end(instance)
 
 
 @receiver(pre_save, sender=Event)

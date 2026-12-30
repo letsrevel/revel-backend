@@ -20,7 +20,7 @@ from django.utils.translation import gettext_lazy as _
 if t.TYPE_CHECKING:
     from events.models import Event
 
-from django.db.models import Q, QuerySet
+from django.db.models import OuterRef, Q, QuerySet, Subquery
 from django.utils import timezone
 
 from common.service.vat_utils import calculate_vat_inclusive
@@ -331,15 +331,22 @@ def _offline_tickets(scope: ReportScope) -> QuerySet[Ticket]:
 
 
 def _ticket_records(scope: ReportScope) -> QuerySet[PlatformFeeRecord]:
-    """The ticket sales that account deletions removed, also those whose event was deleted later."""
+    """The ticket sales that account deletions removed, also those whose event was deleted later.
+
+    The payer of a ticket can be gone while the holder and the ticket stay. The tier can then still change its
+    payment method, and the record counts by the rule of a live payment: only while the tier is ONLINE. On
+    another tier the ticket itself is the sale. Without the ticket, ``sold_at`` decides.
+    """
+    live_method = Ticket.objects.filter(pk=OuterRef("ticket_id")).values("tier__payment_method")
     qs = (
         PlatformFeeRecord.objects.select_related("event", "tier")
         .prefetch_related("refunds")
+        .annotate(live_method=Subquery(live_method))
         .filter(
             # Like a live sale, a record follows its event. The stored organization counts when the event is gone. The
             # join finds that, not ``event_id``: the previous release deletes an event without clearing the link.
             Q(event__organization=scope.org) | Q(event__organization__isnull=True, organization=scope.org),
-            sold_at__isnull=False,
+            Q(live_method=TicketTier.PaymentMethod.ONLINE) | Q(live_method__isnull=True, sold_at__isnull=False),
             source__in=[PlatformFeeRecord.Source.TICKET, PlatformFeeRecord.Source.OFFLINE_TICKET],
         )
     )

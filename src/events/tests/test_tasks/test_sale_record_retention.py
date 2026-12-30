@@ -7,11 +7,14 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from celery import current_app
+from django.db import transaction
 from django_celery_beat.models import PeriodicTask
 from freezegun import freeze_time
 
 from events.models import Event, Organization, PlatformFeeRecord, Refund, SaleRecordRefund
+from events.service.sale_record_refunds import apply_membership_refunds
 from events.tasks.sale_records import delete_expired_sale_records
+from events.tests.test_cancel_race_1431_1450 import _assert_waits_on_lock, _Pause, _Runner
 
 pytestmark = pytest.mark.django_db
 
@@ -111,6 +114,21 @@ def test_the_copied_end_counts_when_the_event_is_gone(organization: Organization
     _assert_goes_on_new_year(record, 2038)
 
 
+@pytest.mark.parametrize("deleted", ["event", "organization"])
+def test_the_last_end_counts_when_a_moved_event_is_gone(organization: Organization, deleted: str) -> None:
+    """The event moved after the record was written, and was deleted later, alone or with its organization."""
+    event = _event(organization, _at(2027))
+    record = _record(sold_at=_at(2026), event=event, event_end=event.end, organization=organization)
+    other = _record(sold_at=_at(2026), event_end=_at(2027))
+    Event.objects.filter(pk=event.pk).update(start=_at(2028, 8, 1), end=_at(2028, 8, 2))
+
+    (event if deleted == "event" else organization).delete()
+
+    record.refresh_from_db()
+    other.refresh_from_db()
+    assert (record.event_id, record.event_end, other.event_end) == (None, _at(2028, 8, 2), _at(2027))
+
+
 def test_a_later_refund_on_the_record_keeps_it() -> None:
     record = _record(sold_at=_at(2026), refunded_at=_at(2028), refund_amount=Decimal("1.00"))
 
@@ -160,3 +178,32 @@ def test_the_beat_row_runs_a_registered_task_every_day() -> None:
     assert (row.crontab.day_of_week, row.crontab.day_of_month, row.crontab.month_of_year) == ("*", "*", "*")
     assert (row.crontab.minute, row.crontab.hour, str(row.crontab.timezone)) == ("20", "3", "Europe/Vienna")
     assert row.task in current_app.tasks
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_refund_that_commits_during_the_run_keeps_its_record() -> None:
+    record = _record(sold_at=_at(2026), source=PlatformFeeRecord.Source.MEMBERSHIP)
+    gone = _record(sold_at=_at(2026))
+    pause = _Pause(lambda sql: sql.startswith('UPDATE "events_platformfeerecord"'))
+    runner = _Runner()
+
+    @transaction.atomic
+    def refund() -> None:
+        locked = PlatformFeeRecord.objects.select_for_update().get(pk=record.pk)
+        apply_membership_refunds(locked, 400, may_reopen=False)
+
+    with freeze_time(_at(2037), ignore=["threading"]):
+        runner.start("refund", refund, pause)
+        try:
+            assert pause.reached.wait(timeout=10), "the refund never wrote the record"
+            cleanup = runner.start("cleanup", delete_expired_sale_records)
+            _assert_waits_on_lock(cleanup)
+        finally:
+            pause.release.set()
+            runner.join()
+
+    assert runner.outcome["refund"][0] == "ok", runner.outcome["refund"]
+    assert runner.outcome["cleanup"] == ("ok", 1)
+    record.refresh_from_db()
+    assert record.refund_amount == Decimal("4.00")
+    assert not PlatformFeeRecord.objects.filter(pk=gone.pk).exists()

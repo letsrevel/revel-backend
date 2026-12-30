@@ -4,6 +4,7 @@ from datetime import datetime
 
 import structlog
 from celery import shared_task
+from django.db import transaction
 from django.db.models import Exists, OuterRef, Q
 from django.db.models.functions import Coalesce
 from django.utils import timezone
@@ -40,7 +41,10 @@ def delete_expired_sale_records() -> int:
         ~Exists(late_refund),
         sale_date__lt=cutoff,
     )
-    _total, by_model = expired.delete()
+    with transaction.atomic():
+        # A refund that commits meanwhile moves ``refunded_at``: the lock checks the record again after it.
+        ids = list(expired.select_for_update(of=("self",)).order_by("pk").values_list("pk", flat=True))
+        _total, by_model = PlatformFeeRecord.objects.filter(pk__in=ids).delete()
     count = by_model.get(PlatformFeeRecord._meta.label, 0)
     logger.info("expired_sale_records_deleted", count=count, cutoff=cutoff.isoformat())
     return count

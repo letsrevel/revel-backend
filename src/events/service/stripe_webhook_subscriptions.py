@@ -543,7 +543,9 @@ class SubscriptionWebhookHandlersMixin:
             return False
         obj = event.data.object
         is_charge = event.type == "charge.refunded"
-        charge = obj if is_charge else {"id": obj.get("charge")}
+        # Only the id, so the list comes from Stripe: a charge with its own list (an endpoint without a pinned
+        # version) can be older than a failure that is already on the record.
+        charge = {"id": obj.get("id") if is_charge else obj.get("charge")}
         # Under the lock of one record, as for a live payment: see _handle_subscription_refund_object.
         by_id = self._refunds_by_id(charge) if charge.get("id") else {}
         failed = False
