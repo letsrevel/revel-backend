@@ -83,6 +83,15 @@ def refund_rows_on_records(refund: dict[str, t.Any], payment_intent_id: str) -> 
     return list(SaleRecordRefund.objects.select_related("record").filter(_known_rows_q(refund), record__in=records))
 
 
+def record_events_of_refund(refund: dict[str, t.Any], payment_intent_id: str) -> set[uuid.UUID]:
+    """The events of the sale records that a refund belongs to: by its rows, or by the ticket that Revel put in it."""
+    records = _ticket_records(payment_intent_id)
+    rows = SaleRecordRefund.objects.filter(_known_rows_q(refund), record__in=records)
+    ticket_id = _uuid_or_none((refund.get("metadata") or {}).get("ticket_id"))
+    matched = records.filter(Q(pk__in=rows.values("record_id")) | Q(ticket_id=ticket_id))
+    return set(matched.exclude(event_id=None).values_list("event_id", flat=True))
+
+
 class RemovedSales:
     """The locked records of the removed ticket sales on one Stripe payment.
 

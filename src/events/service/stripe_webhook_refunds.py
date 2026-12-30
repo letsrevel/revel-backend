@@ -234,7 +234,7 @@ class TicketRefundHandlersMixin:
             refund,
             payment_intent_id,
             self._event_organization(),
-            event_ids={row.record.event_id for row in rows if row.record.event_id},
+            event_ids=sale_record_refunds.record_events_of_refund(refund, payment_intent_id),
         )
 
     @staticmethod

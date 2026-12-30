@@ -302,7 +302,7 @@ def test_the_notice_of_a_failed_shared_refund_needs_the_permission_on_every_even
     muted: bool,
 ) -> None:
     """The permission rule for a notice about several events (#1913) also counts the event of a removed ticket."""
-    _kept, record, intent = _mixed_amounts(mixed_purchase)
+    kept, record, intent = _mixed_amounts(mixed_purchase)
     other_event = ended_event_factory(-timedelta(days=9))
     PlatformFeeRecord.objects.filter(pk=record.pk).update(event=other_event)
     allowed = django_user_model.objects.create_user(username="allowed@example.com", email="allowed@example.com")
@@ -314,6 +314,15 @@ def test_the_notice_of_a_failed_shared_refund_needs_the_permission_on_every_even
         permissions=PermissionsSchema(
             default=PermissionMap(manage_tickets=True),
             event_overrides={other_event.pk: PermissionMap(manage_tickets=False)},
+        ).model_dump(mode="json"),
+    )
+    denied_on_kept = django_user_model.objects.create_user(username="kept@example.com", email="kept@example.com")
+    OrganizationStaff.objects.create(
+        organization=connected_organization,
+        user=denied_on_kept,
+        permissions=PermissionsSchema(
+            default=PermissionMap(manage_tickets=True),
+            event_overrides={kept.ticket.event_id: PermissionMap(manage_tickets=False)},
         ).model_dump(mode="json"),
     )
     # The owner and the allowed person muted this notice, so nobody gets the shared one.
@@ -328,13 +337,16 @@ def test_the_notice_of_a_failed_shared_refund_needs_the_permission_on_every_even
     assert {n.user_id for n in _failures()} == (set() if muted else {connected_organization.owner_id, allowed.pk})
 
 
+@pytest.mark.parametrize("has_row", [True, False])
 def test_the_notice_of_a_removed_ticket_follows_the_permission_on_its_event(
     holder: RevelUser,
     ended_event_factory: Factory,
     connected_organization: Organization,
     django_user_model: type[RevelUser],
+    has_row: bool,
 ) -> None:
-    intent, _tickets, (record,) = _removed_sales(holder, ended_event_factory)
+    """Without a row (Stripe has the refund, but Revel rolled back), the ticket id in the metadata finds the record."""
+    intent, (ticket,), (record,) = _removed_sales(holder, ended_event_factory)
     assert record.event_id is not None
     allowed = django_user_model.objects.create_user(username="allowed@example.com", email="allowed@example.com")
     denied = django_user_model.objects.create_user(username="denied@example.com", email="denied@example.com")
@@ -347,9 +359,16 @@ def test_the_notice_of_a_removed_ticket_follows_the_permission_on_its_event(
                 event_overrides={record.event_id: PermissionMap(manage_tickets=on_event)},
             ).model_dump(mode="json"),
         )
-    _post_webhook("charge.refunded", _charge(_dashboard_refund(intent, 1000)), "evt_all")
+    metadata = {
+        "ticket_id": str(ticket.pk),
+        "refund_id": str(uuid.uuid4()),
+        "source": Refund.Source.ORGANIZER_API.value,
+    }
+    refund = _dashboard_refund(intent, 1000, metadata={} if has_row else metadata)
+    if has_row:
+        _post_webhook("charge.refunded", _charge(refund), "evt_all")
 
-    _post_webhook("refund.failed", _dashboard_refund(intent, 1000, status="failed"), "evt_failed")
+    _post_webhook("refund.failed", {**refund, "status": "failed"}, "evt_failed")
 
     assert {n.user_id for n in _failures()} == {connected_organization.owner_id, allowed.pk}
 
