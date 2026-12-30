@@ -40,7 +40,7 @@ Release authors: a release that the previous release's code cannot run against n
 - A listing on an outside platform now uses the venue capacity (#2042).
   - A ticket type without its own quantity gets the lower of the event maximum and the venue capacity.
   - An event with a venue capacity and no maximum can now list such a ticket type.
-  - A change or delete of the venue now updates a listing that has auto-sync on.
+  - A new venue capacity, or a delete of the venue, now updates an auto-synced listing of an event that has not ended.
 - A resume of an outside listing no longer puts a ticket type on sale that Revel does not list there (#2086).
 - The AI assistant preview for an event change mentions notifications only for changes that send them (#2016).
 

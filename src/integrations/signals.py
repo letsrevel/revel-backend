@@ -12,8 +12,9 @@ import structlog
 from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Q
-from django.db.models.signals import m2m_changed, post_delete, post_save, pre_delete
+from django.db.models.signals import m2m_changed, post_delete, post_save, pre_delete, pre_save
 from django.dispatch import receiver
+from django.utils import timezone
 
 from common.exception_logging import error_summary
 from events.models import Event, EventSeries, OrganizationQuestionnaire, TicketTier, Venue
@@ -112,23 +113,25 @@ def _on_tier_deleted(sender: type[TicketTier], instance: TicketTier, **kwargs: t
 
 
 def _schedule_venue_pushes(venue: Venue) -> None:
-    """The venue capacity is part of the quantity that a push sends (#2042)."""
-    for event_id in set(EventLink.objects.filter(event__venue=venue).values_list("event_id", flat=True)):
+    """The venue capacity is part of the quantity that a push sends (#2042). An ended event sells nothing."""
+    links = EventLink.objects.filter(event__venue=venue, event__end__gt=timezone.now())
+    for event_id in set(links.values_list("event_id", flat=True)):
         schedule_auto_push(event_id)
 
 
-@receiver(post_save, sender=Venue, dispatch_uid="integrations_venue_saved")
-def _on_venue_saved(
+@receiver(pre_save, sender=Venue, dispatch_uid="integrations_venue_saving")
+def _on_venue_saving(
     sender: type[Venue],
     instance: Venue,
-    created: bool = False,
     raw: bool = False,
     update_fields: frozenset[str] | None = None,
     **kwargs: t.Any,
 ) -> None:
-    if raw or created or (update_fields is not None and "capacity" not in update_fields):
+    if raw or instance._state.adding or (update_fields is not None and "capacity" not in update_fields):
         return
-    _schedule_venue_pushes(instance)
+    # ``update_venue`` and the admin save every field, so compare with the stored value.
+    if not Venue.objects.filter(pk=instance.pk, capacity=instance.capacity).exists():
+        _schedule_venue_pushes(instance)  # the push runs after commit and reads the new value
 
 
 @receiver(pre_delete, sender=Venue, dispatch_uid="integrations_venue_deleting")

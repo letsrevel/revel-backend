@@ -1,9 +1,12 @@
 """Auto-sync: only opted-in, already-pushed, eligible links are scheduled; bursts collapse to one push."""
 
+from datetime import timedelta
 from decimal import Decimal
 
 import pytest
 from django.core.cache import cache
+from django.utils import timezone
+from pytest_django import DjangoCaptureOnCommitCallbacks
 
 from events.models import Event, TicketTier, Venue
 from events.suppression import suppress_event_notifications
@@ -191,8 +194,11 @@ def _quantities(fake: FakeProvider, link: EventLink) -> list[int]:
     return [c.quantity_total for c in fake.events[link.remote_id].ticket_classes]
 
 
-def test_venue_capacity_change_pushes_the_new_quantity(  # type: ignore[no-untyped-def]
-    pushed: EventLink, in_venue: Venue, django_capture_on_commit_callbacks, fake_provider: FakeProvider
+def test_venue_capacity_change_pushes_the_new_quantity(
+    pushed: EventLink,
+    in_venue: Venue,
+    django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
+    fake_provider: FakeProvider,
 ) -> None:
     assert _quantities(fake_provider, pushed) == [200]
     with django_capture_on_commit_callbacks(execute=True):
@@ -201,15 +207,32 @@ def test_venue_capacity_change_pushes_the_new_quantity(  # type: ignore[no-untyp
     assert _quantities(fake_provider, pushed) == [100]
 
 
-def test_venue_delete_schedules_a_push(pushed: EventLink, in_venue: Venue, django_capture_on_commit_callbacks) -> None:  # type: ignore[no-untyped-def]
-    with django_capture_on_commit_callbacks(execute=False) as callbacks:
-        in_venue.delete()
-    assert len(callbacks) == 1
-
-
-def test_venue_save_without_the_capacity_schedules_nothing(  # type: ignore[no-untyped-def]
-    in_venue: Venue, django_capture_on_commit_callbacks
+def test_venue_delete_pushes_the_quantity_without_the_venue(
+    pushed: EventLink,
+    in_venue: Venue,
+    django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
+    fake_provider: FakeProvider,
 ) -> None:
+    Event.objects.filter(pk=pushed.event_id).update(max_attendees=250)
+    with django_capture_on_commit_callbacks(execute=True):
+        in_venue.delete()
+    assert _quantities(fake_provider, pushed) == [250]
+
+
+@pytest.mark.parametrize("ended", [False, True])
+def test_venue_change_that_changes_no_quantity_schedules_nothing(
+    pushed: EventLink,
+    in_venue: Venue,
+    django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
+    ended: bool,
+) -> None:
+    """A full save without a new capacity, or a new capacity for an ended event."""
+    if ended:
+        start = timezone.now() - timedelta(days=2)
+        Event.objects.filter(pk=pushed.event_id).update(start=start, end=start + timedelta(hours=3))
+        in_venue.capacity = 100
+    else:
+        in_venue.name = "Great Hall"
     with django_capture_on_commit_callbacks(execute=False) as callbacks:
-        in_venue.save(update_fields=["name"])
+        in_venue.save()
     assert callbacks == []
