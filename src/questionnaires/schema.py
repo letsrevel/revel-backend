@@ -255,27 +255,25 @@ class FileUploadSubmissionSchema(Schema):
     file_ids: list[UUID] = Field(..., min_length=1)
 
 
-class QuestionnaireSubmissionSchema(Schema):
+class QuestionnaireAnswersSchema(Schema):
+    """The typed answers to one questionnaire. Each question is answered only once."""
+
     questionnaire_id: UUID
     multiple_choice_answers: list[MultipleChoiceSubmissionSchema] = Field(
         default_factory=list, max_length=MAX_SUBMISSION_ANSWERS
     )
     free_text_answers: list[FreeTextSubmissionSchema] = Field(default_factory=list, max_length=MAX_SUBMISSION_ANSWERS)
-    file_upload_answers: list[FileUploadSubmissionSchema] = Field(
-        default_factory=list, max_length=MAX_SUBMISSION_ANSWERS
-    )
-    status: QuestionnaireSubmission.QuestionnaireSubmissionStatus
-    # Cloudflare Turnstile token. Checked by the two answer routes only, and only when Turnstile is configured.
-    turnstile_token: str | None = Field(default=None, max_length=2048)
+
+    def answered_question_ids(self) -> list[UUID]:
+        """The question id of every answer."""
+        return [mc.question_id for mc in self.multiple_choice_answers] + [
+            ft.question_id for ft in self.free_text_answers
+        ]
 
     @model_validator(mode="after")
-    def ensure_unique_question_ids(self) -> "QuestionnaireSubmissionSchema":
+    def ensure_unique_question_ids(self) -> t.Self:
         """A validator to ensure unique question ids are not repeated."""
-        all_question_ids = (
-            [mc.question_id for mc in self.multiple_choice_answers]
-            + [ft.question_id for ft in self.free_text_answers]
-            + [fu.question_id for fu in self.file_upload_answers]
-        )
+        all_question_ids = self.answered_question_ids()
 
         if len(all_question_ids) > MAX_SUBMISSION_ANSWERS:
             raise PydanticCustomError(
@@ -293,6 +291,19 @@ class QuestionnaireSubmissionSchema(Schema):
             )
 
         return self
+
+
+class QuestionnaireSubmissionSchema(QuestionnaireAnswersSchema):
+    file_upload_answers: list[FileUploadSubmissionSchema] = Field(
+        default_factory=list, max_length=MAX_SUBMISSION_ANSWERS
+    )
+    status: QuestionnaireSubmission.QuestionnaireSubmissionStatus
+    # Cloudflare Turnstile token. Checked by the two answer routes only, and only when Turnstile is configured.
+    turnstile_token: str | None = Field(default=None, max_length=2048)
+
+    def answered_question_ids(self) -> list[UUID]:
+        """The question id of every answer, file answers included."""
+        return super().answered_question_ids() + [fu.question_id for fu in self.file_upload_answers]
 
 
 def resolve_requires_evaluation(obj: QuestionnaireSubmission) -> bool:
