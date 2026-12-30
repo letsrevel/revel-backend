@@ -11,6 +11,7 @@ from mcp_server.catalog.base import (
     write,
 )
 from mcp_server.tool import Tool
+from notifications.signals.event import EVENT_UPDATE_FIELDS
 
 PUBLISH_NOTICE = (
     "Publishes the event: it becomes visible and purchasable, and staff, members (public events), invitees, "
@@ -23,23 +24,19 @@ CANCEL_NOTICE = (
     "Unpaid reservations, online and offline, are cancelled and do not come back when the event is reopened. "
     "This tool never refunds paid tickets."
 )
+NOTIFY_NOTICE = "Staff and participants are notified of the update (a draft event notifies nobody)."
 UPDATE_NOTICE = (
-    "Changes a field that attendees see: staff and participants are notified of the update, and a change of "
-    "`visibility` can expose the event publicly. Closing the waitlist ends pending waitlist offers. More "
+    "Changes a field that attendees see. A change of `visibility` can expose the event publicly. "
+    "Closing the waitlist ends pending waitlist offers. More "
     "capacity (`max_attendees` or `venue_id`) sends offers to people on the waitlist, and `event_type` can open "
     "attendance."
 )
 
-#: Event fields whose change notifies participants (or changes who can see the event).
-NOTIFYING_EVENT_FIELDS = (
-    "name",
-    "start",
-    "end",
-    "address",
-    "city_id",
+#: Event fields that need a confirmation: attendees see the change.
+CONFIRM_EVENT_FIELDS = (
+    *EVENT_UPDATE_FIELDS,
     "visibility",
     "visibility_settings",
-    "is_open_ended",
     "waitlist_open",
     "max_attendees",
     "venue_id",
@@ -62,7 +59,9 @@ def _update_event_confirm(args: dict[str, t.Any]) -> str | None:
     Links are only added: an empty or null ``series_pass_links`` changes nothing, so it needs no confirm.
     """
     notices = []
-    if any(k in args for k in NOTIFYING_EVENT_FIELDS):
+    if any(k in args for k in CONFIRM_EVENT_FIELDS):
+        if any(k in args for k in EVENT_UPDATE_FIELDS):
+            notices.append(NOTIFY_NOTICE)
         notices.append(UPDATE_NOTICE)
     if args.get("series_pass_links"):
         notices.append(PASS_LINKS_NOTICE)

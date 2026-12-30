@@ -201,11 +201,10 @@ def _venue(event: Event) -> RemoteVenue | None:
 
 
 def tier_hidden(tier: TicketTier, remote_paused: bool, *, paused_by_import: bool = False) -> bool:
-    """Whether the remote ticket class must be hidden. The single source of this rule.
+    """Whether the class of a listable tier must be hidden.
 
-    Read by ``map_event`` on every push and by ``sync_service.set_remote_paused`` on resume, so
-    clearing the organizer's remote pause can never un-hide a tier that is unlisted or locally
-    ``sales_paused``, or has become limited to members, invitees or non-members (#1332).
+    Read by ``map_event``, which the push and ``sync_service.set_remote_paused`` (resume) both use. A tier
+    that ``map_event`` skips is not listable at all; the resume keeps its class hidden too (#2086).
 
     ``paused_by_import`` (``TierLink.paused_by_import``) means that Revel cannot sell the tier, not that the
     organizer stopped the sale. A pause by the delete of a membership tier still counts: the tier was restricted.
@@ -254,7 +253,7 @@ def _tier_skip_before_currency(tier: TicketTier, event: Event) -> tuple[Integrat
         return IntegrationErrorCode.TIER_OFFLINE_PAYMENT, _(
             "Tiers paid offline or at the door cannot be listed externally."
         )
-    if tier.total_quantity is None and event.max_attendees == 0:
+    if tier.total_quantity is None and event.effective_capacity == 0:
         return IntegrationErrorCode.TIER_NO_CAPACITY, _(
             "Set a quantity on the tier or a maximum attendance on the event."
         )
@@ -314,7 +313,7 @@ def map_event(
                 no_capacity[tier.id] = hidden
             report.append(SyncReportEntry(scope="tier", tier_id=tier.id, tier_name=tier.name, code=code, detail=detail))
             continue
-        quantity = tier.total_quantity if tier.total_quantity is not None else event.max_attendees
+        quantity = tier.total_quantity if tier.total_quantity is not None else event.effective_capacity
         mapped.append(
             MappedTier(
                 tier=tier,

@@ -4,8 +4,10 @@ from decimal import Decimal
 
 import pytest
 from django.conf import settings
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
-from events.models import Event, MembershipTier, TicketTier
+from events.models import Event, MembershipTier, TicketTier, Venue
 from integrations.enums import IntegrationErrorCode
 from integrations.service import mapper
 from integrations.service.mapper import EventNotEligible
@@ -244,6 +246,35 @@ def test_unlimited_tier_uses_max_attendees(clean_event: Event) -> None:
     _tier(clean_event, "Unlimited", total_quantity=None)
     mapped = mapper.map_event(clean_event, remote_paused={}, remote_tier_ids={})
     assert mapped.tiers[0].remote.quantity_total == 250
+
+
+@pytest.mark.parametrize("max_attendees", [250, 0])
+def test_unlimited_tier_respects_the_venue_capacity(clean_event: Event, max_attendees: int) -> None:
+    """The quantity is the effective capacity, as in the Revel checkout (#2042)."""
+    clean_event.venue = Venue.objects.create(organization=clean_event.organization, name="Hall", capacity=100)
+    clean_event.max_attendees = max_attendees
+    clean_event.save()
+    _tier(clean_event, "Unlimited", total_quantity=None)
+    mapped = mapper.map_event(clean_event, remote_paused={}, remote_tier_ids={})
+    assert [m.remote.quantity_total for m in mapped.tiers] == [100]
+    assert mapped.no_capacity == {}
+
+
+def test_the_venue_capacity_costs_no_query_per_tier(clean_event: Event) -> None:
+    clean_event.venue = Venue.objects.create(organization=clean_event.organization, name="Hall", capacity=100)
+    clean_event.save()
+
+    def queries() -> int:
+        event = Event.objects.get(pk=clean_event.pk)
+        with CaptureQueriesContext(connection) as ctx:
+            mapper.map_event(event, remote_paused={}, remote_tier_ids={})
+        return len(ctx)
+
+    _tier(clean_event, "A", total_quantity=None)
+    one_tier = queries()
+    for name in ("B", "C"):
+        _tier(clean_event, name, total_quantity=None)
+    assert queries() == one_tier
 
 
 def test_hidden_and_free_and_remote_ids(clean_event: Event) -> None:
