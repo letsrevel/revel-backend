@@ -26,8 +26,9 @@ def assert_cart(
         buyer: The buyer.
         event: The event.
         groups: The cart's groups, bound to the locked tiers.
-        count_held: Whether the buyer's stored tickets and declined addresses count. False for an anonymous
-            caller, who must not learn them. The same value as for ``assert_per_user_limits``.
+        count_held: Whether the buyer's stored tickets and declined addresses count. False for a guest cart that
+            is confirmed by email later: the confirmation counts them. The same value as for
+            ``assert_per_user_limits``.
         unconfirmed_guest: The buyer did not prove their address: see ``day_member_rules.check_persons``.
 
     Raises:

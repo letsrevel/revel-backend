@@ -317,7 +317,7 @@ The name and email go away on each of these:
 - The ticket or the event is deleted. The row cascades.
 - The clean-up after the event.
 
-**The 48 h promise.** The email and the notice say: deleted within 48 h after the event ends, or after check-in closes if that is later. The task `events.erase_unconfirmed_day_members` runs each hour. It takes rows 46 h after that time (`DAY_MEMBER_RETENTION_HOURS` minus `DAY_MEMBER_RETENTION_MARGIN_HOURS`). It computes the time from the live event and tier at each run. It also removes the data of cancelled tickets and, after the event, the hashes. It queues lost emails again. For tests and support: `python manage.py erase_day_members --event <id> [--ignore-retention]`.
+**The 48 h promise.** The email and the notice say: deleted within 48 h after the event ends, or after check-in closes if that is later. The task `events.erase_unconfirmed_day_members` runs each hour. It takes rows 46 h after that time (`DAY_MEMBER_RETENTION_HOURS` minus `DAY_MEMBER_RETENTION_MARGIN_HOURS`, never less than 0). It computes the time from the live event and tier at each run. It also removes the data of cancelled tickets and, after the event, the hashes. It queues lost emails again. For tests and support: `python manage.py erase_day_members --event <id> [--ignore-retention]`.
 
 The deletion does not reach the email provider's log or the database backups. A bounce or a complaint puts the address on the [suppression list](email-sending.md#suppression-list), which stays.
 

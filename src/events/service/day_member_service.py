@@ -320,9 +320,10 @@ def erase_due(now: datetime, event_id: UUID | None = None, ignore_retention: boo
     """Delete the data of persons who did not check in, after the event.
 
     A row is due ``DAY_MEMBER_RETENTION_MARGIN_HOURS`` before the promised time, so that an hourly run keeps
-    the promise. The time comes from the live event and tier at each run, so changed dates move it. A row of a cancelled
-    ticket loses its data at once. A row in state ``cancelled`` (the cancellation email is due) loses it after
-    ``_UNSENT_EMAIL_HOURS``; this never sends. A confirmed row only loses its hashes of declined addresses.
+    the promise, but never before the event is over. The time comes from the live event and tier at each run, so
+    changed dates move it. A row of a cancelled ticket loses its data at once. A row in state ``cancelled`` (the
+    cancellation email is due) loses it after ``_UNSENT_EMAIL_HOURS``; this never sends. A confirmed row only loses
+    its hashes of declined addresses.
 
     Args:
         now: The time of the run.
@@ -332,7 +333,7 @@ def erase_due(now: datetime, event_id: UUID | None = None, ignore_retention: boo
     Returns:
         The ids of the changed rows.
     """
-    hours = settings.DAY_MEMBER_RETENTION_HOURS - settings.DAY_MEMBER_RETENTION_MARGIN_HOURS
+    hours = max(0, settings.DAY_MEMBER_RETENTION_HOURS - settings.DAY_MEMBER_RETENTION_MARGIN_HOURS)
     cutoff = _Cutoff(now - timedelta(hours=hours), now - timedelta(hours=_UNSENT_EMAIL_HOURS), ignore_retention)
     unsent = Q(state=TicketDayMember.State.CANCELLED)
     candidates = TicketDayMember.objects.filter(
