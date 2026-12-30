@@ -16,7 +16,7 @@ from events.exceptions import GuestEmailConfirmationRequired
 from events.models import Event, Ticket, TicketSaleSource, TicketTier, VenueSeat
 from events.models.checkbox import CheckboxAnswer
 from events.schema import TicketPurchaseItem
-from events.service import checkbox_service
+from events.service import checkbox_service, day_member_checkout
 from events.service.batch_ticket_service.capacity import CapacityMixin
 from events.service.batch_ticket_service.checkout import CheckoutMixin, ResolvedGroup
 from events.service.batch_ticket_service.context import (
@@ -474,6 +474,14 @@ class BatchTicketService(PurchaseEligibilityMixin, CapacityMixin, SeatResolution
         # anonymous, so the answer must not depend on the tickets the address holds; the confirmation counts them.
         only_a_check = self.unconfirmed_guest and locked_tiers[0].payment_method != TicketTier.PaymentMethod.ONLINE
         self.assert_per_user_limits(locked_groups, count_held=not only_a_check)
+        # Tickets for other people (#2072): on the locked tiers, before any price, discount, payment or write.
+        day_member_checkout.assert_cart(
+            self.user,
+            self.event,
+            locked_groups,
+            count_held=not only_a_check,
+            unconfirmed_guest=self.unconfirmed_guest,
+        )
         self._assert_event_not_cancelled()
 
         # The checkboxes of the event and the tiers, on the locked rows (#2071): before any price, discount or

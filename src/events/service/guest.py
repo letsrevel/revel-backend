@@ -27,6 +27,7 @@ from events.exceptions import GuestAccountExistsError, GuestCartTooLargeError, G
 from events.models.checkbox import CheckboxAnswer
 from events.schema.checkbox import CheckboxAnswerInput
 from events.service import checkbox_service, guest_checkbox_service
+from events.service import day_member_guest_store as person_store
 from events.service.event_manager import EventManager, UserIsIneligibleError, assert_event_takes_rsvps
 
 if t.TYPE_CHECKING:
@@ -259,6 +260,7 @@ def create_guest_ticket_token(
                 price_category_id=g.price_category_id,
                 accessible_required=g.accessible_required,
                 checkboxes=guest_checkbox_service.tier_ticks(checkbox_answers or [], g.tier.id),
+                persons=person_store.positions(g),
             )
             for g in groups
         ]
@@ -272,7 +274,8 @@ def create_guest_ticket_token(
             attribution=attribution,
             checkboxes=guest_checkbox_service.event_ticks(checkbox_answers or []),
             checkbox_answered_at=None if checkbox_answers is None else timezone.now(),
-            exp=timezone.now() + timedelta(hours=1),
+            persons_key=person_store.store(groups),
+            exp=timezone.now() + person_store.GUEST_TOKEN_LIFETIME,
             jti=str(uuid4()),
         )
         log_tier_ids = [str(g.tier.id) for g in groups]
@@ -918,15 +921,9 @@ def confirm_guest_action(
         manager = EventManager(user, event)
         manager.check_eligibility(raise_on_false=True)
 
-        # Convert JWT payload items back to TicketPurchaseItem for BatchTicketService,
-        # once per group — shared by the discount re-check and the cart build below.
-        items_by_tier = {
-            raw_group.tier_id: [
-                schema.TicketPurchaseItem(guest_name=item.guest_name or None, seat_id=item.seat_id)
-                for item in raw_group.tickets
-            ]
-            for raw_group in raw_groups
-        }
+        # Back to TicketPurchaseItem, once per group, for the discount re-check and the cart. Persons that are
+        # gone (#2072) refuse here, before any ticket, place, payment or use of the token.
+        items_by_tier = person_store.load(payload.persons_key, raw_groups)
 
         groups = [
             CartGroup(
@@ -970,6 +967,7 @@ def confirm_guest_action(
         # Burn the token only after a successful creation (a failed confirm above leaves it usable); the
         # loser of two concurrent clicks is refused here and the surrounding atomic rolls its tickets back.
         consume_one_shot_token(token)
+        transaction.on_commit(lambda: person_store.discard(payload.persons_key), robust=True)
 
         # Branch on the returned SHAPE, as at the first call site (#740). The token
         # is only minted for non-online tiers, but the tier can be flipped to ONLINE

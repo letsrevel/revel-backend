@@ -14,8 +14,10 @@ from common.schema import ErrorDetail
 from common.throttling import WriteThrottle
 from events import models, schema
 from events.controllers.permissions import CanPurchaseTicket
+from events.schema.day_member import DayMemberErrorSchema
 from events.service import (
     capacity_waiver,
+    day_member_notice,
     discount_code_service,
     ticket_group,
     tier_eligibility,
@@ -94,7 +96,9 @@ class EventPublicTicketsController(EventPublicBaseController):
             event_is_full=remaining == 0,
             event_token=event_token,
         )
+        for_others = day_member_notice.day_member_tier_ids(visible_tiers)
         for tier in visible_tiers:
+            tier.day_members_allowed = tier.id in for_others  # type: ignore[attr-defined]
             tier._can_purchase = tier.id in eligible_ids  # type: ignore[attr-defined]
             tier._capacity_waived = tier.id in waived_ids  # type: ignore[attr-defined]
             # Share the one event instance, so the per-event invoicing flag (#1107) loads the org's
@@ -141,12 +145,13 @@ class EventPublicTicketsController(EventPublicBaseController):
         url_name="multi_tier_checkout",
         response={
             200: schema.BatchCheckoutResponse,
-            400: EventUserEligibility | ErrorDetail | schema.CheckboxErrorSchema,
+            400: EventUserEligibility | ErrorDetail | schema.CheckboxErrorSchema | DayMemberErrorSchema,
             404: ErrorDetail,
             # A cart sector deleted during the checkout (#1810), or a changed checkbox.
             409: schema.CheckboxErrorSchema | ErrorDetail,
             # Paid cart for an organizer whose country blocks paid ticketing (EU layer 1).
             422: ErrorDetail,
+            429: DayMemberErrorSchema | ErrorDetail,
         },
         auth=I18nJWTAuth(),
         throttle=WriteThrottle(),

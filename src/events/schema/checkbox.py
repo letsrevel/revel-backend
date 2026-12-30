@@ -7,6 +7,7 @@ from ninja import Schema
 from pydantic import AwareDatetime, BaseModel, Field, StrictBool, model_validator
 
 from events.exceptions import CheckboxErrorCode
+from events.models import MembershipRecordAcceptanceMethod
 from events.utils.checkboxes import Checkboxes, checkbox_id
 
 # Higher than the 3 boxes of one list, so that a repeated id gets the coded error and not a plain 422.
@@ -89,6 +90,7 @@ class RegisterCheckboxAnswerSchema(CheckboxAnswerSchema):
     """One answer as a member register entry keeps its own copy. Other stored keys are ignored."""
 
     answered_at: AwareDatetime | None = None
+    accepted_via: MembershipRecordAcceptanceMethod | None = None  # null: ticked at the checkout (#2072)
 
 
 class CheckboxErrorSchema(Schema):

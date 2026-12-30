@@ -56,6 +56,8 @@ Generates a workbook with two sheets:
 - **Summary** — event metadata, attendee counts (tickets vs. RSVPs, checked-in), pronoun distribution
 - **Attendees** — one row per ticket/RSVP: name, email, pronouns, type, tier, status, seat, payment info
 
+A [ticket for another person](member-register.md#day-memberships-for-other-people) has the buyer in its row, with an empty "Guest Name". The export never has the person.
+
 ### Questionnaire Export
 
 **Location:** `events/service/export/questionnaire_export.py`

@@ -92,6 +92,16 @@ class MemberRegisterInviteLookupThrottle(_IPRateThrottle, DisableableThrottleMix
     rate = "20/min"
 
 
+class DayMemberPageThrottle(_IPRateThrottle, DisableableThrottleMixin, AnonRateThrottle):
+    """The pages behind the day member links (60 requests/min per client IP, signed in or not).
+
+    The tokens are signed; this is defence in depth. Sized for many guests behind one venue Wi-Fi.
+    """
+
+    scope = "day_member_page"
+    rate = "60/min"
+
+
 class UserDefaultThrottle(DisableableThrottleMixin, UserRateThrottle):
     """Authenticated user default throttle (200 requests/min)."""
 

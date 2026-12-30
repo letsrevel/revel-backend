@@ -307,6 +307,9 @@ fewer than the reserve remain in the shared hourly budget.
   the personal check-in nudge never goes out. `ORG_NUDGE_SIGNATURE` (default `The Revel team`)
   signs that check-in. The daily nudge task ships disabled; enable "Send org setup nudges" under
   Periodic tasks in the Django admin after a dry run of `python manage.py org_nudges`.
+- `DAY_MEMBER_RETENTION_HOURS` (default `48`) and `DAY_MEMBER_MAX_*` — the retention and the limits of
+  [day memberships for other people](../architecture/member-register.md#day-memberships-for-other-people).
+  `.env.example` lists all of them.
 - `UNSUBSCRIBE_TOKEN_LIFETIME_DAYS` (default `3650`) — how long unsubscribe links in emails stay
   valid. Mailbox providers show the one-click unsubscribe button on old mail too, so keep it long.
 

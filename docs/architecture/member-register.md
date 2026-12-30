@@ -26,7 +26,8 @@ All in `src/events/models/membership_record.py` (migration `0140_membershiprecor
 | `ended_reason` | `cancelled`, `expelled` (banned), `removed`, `revoked` (a day membership withdrawn) or `tier_changed`. |
 | `source` | Why the record exists: `application`, `staff`, `token`, `subscription`, `ticket`, `manual`, `import` or `backfill`. |
 | `ticket`, `event`, `subscription` | Provenance FKs (SET_NULL). `ticket` is unique when set (one day record per ticket). |
-| `questionnaire_submission`, `accepted_at`, `questionnaire_name` | Acceptance evidence: the submission the person made, when, and the questionnaire's name, kept even if the submission is deleted. |
+| `questionnaire_submission`, `accepted_at`, `questionnaire_name` | Acceptance evidence: the submission the person made, when, and the questionnaire's name, kept even if the submission is deleted. When `acceptance_method` is set, `accepted_at` is the check-in time and there is no questionnaire. |
+| `acceptance_method` | Nullable. `check_in`: the person showed their own code. `check_in_staff`: staff confirmed the person. Null: all other records. Only [day memberships for other people](#day-memberships-for-other-people) set it. |
 | `accepted_checkboxes` | For a day membership: a copy of the [checkbox answers](checkboxes.md) of the purchase, see [Day memberships](#day-memberships). |
 | `created_by` | The staff member for manual entries. |
 | `invite_token`, `invited_at`, `duplicate_claimant`, `linked_via`, `linked_at` | Linking state, see [Linking](#linking-entries-to-accounts). `invite_token` is never serialized. |
@@ -48,7 +49,7 @@ Constraints: `unique_open_standard_record_per_user` (at most one open STANDARD r
 
 ### `TicketTier.grants_membership_tier`
 
-A ticket tier may name a temporary tier of the same organization to grant. `TicketTier.clean()` enforces: the granted tier is `TEMPORARY` and in the event's organization; `purchasable_by` is **not** `MEMBERS` or `INVITED_AND_MEMBERS` (a membership cannot be gated behind membership); and `max_tickets_per_user == 1` (one ticket, one day membership, per person). Tiers that grant a membership are also not synced to external listing platforms, because a sale there creates no Revel ticket (see [ADR-0017](../adr/0017-platform-listings-provider-protocol.md)).
+A ticket tier may name a temporary tier of the same organization to grant. `TicketTier.clean()` enforces: the granted tier is `TEMPORARY` and in the event's organization; `purchasable_by` is **not** `MEMBERS` or `INVITED_AND_MEMBERS` (a membership cannot be gated behind membership); and `max_tickets_per_user` is 1 to 10 (`DAY_MEMBER_MAX_PERSONS_PER_TIER`; empty is refused). A limit above 1 lets a buyer get [day memberships for other people](#day-memberships-for-other-people). Tiers that grant a membership are also not synced to external listing platforms, because a sale there creates no Revel ticket (see [ADR-0017](../adr/0017-platform-listings-provider-protocol.md)).
 
 ---
 
@@ -60,7 +61,7 @@ A ticket tier may name a temporary tier of the same organization to grant. `Tick
 | **Describing why** | Callers wrap the write in `member_register_service.record_source(source, questionnaire_submission=...)`: `application` (with the applicant's submission as evidence), `token`, `subscription`, `staff`. With no block the source defaults to `staff`. `suppress_mirror()` skips mirroring inside a block. |
 | **Tier deletion** | Deleting a tier SET_NULLs members with a bulk update that fires no signal, so `reopen_for_tier_deletion` closes and reopens the affected records without a tier, in the same transaction. |
 | **Manual entries** | Staff add account-less STANDARD entries by hand (`source=manual`), e.g. members who predate the platform. |
-| **Day memberships** | Created from tickets by `day_membership_service` (`source=ticket`). |
+| **Day memberships** | Created from tickets by `day_membership_service` (`source=ticket`). For [another person](#day-memberships-for-other-people), only the check-in creates the record. |
 | **Backfill** | `0141_backfill_membership_records` gave every existing `(organization, user)` pair a record (`source=backfill`, starting at the member's `created_at`). Bans placed on strangers (no tier, no application, no subscription) are skipped. It is idempotent. |
 
 When the register is about to open a *new* STANDARD record for an access row, it first tries `adopt_unlinked_record`: an account-less open entry with the same verified email (`iexact`, never a guest or unverified address, never future-dated) is linked instead, so migrating members do not get duplicates. Staff are notified (`STAFF_MEMBER_RECORD_AUTO_LINKED`). Adoption has no [name check](#name-check): the person is a member already.
@@ -181,13 +182,218 @@ members need no second ledger. The route is behind `FEATURE_ACCOUNTLESS_SUBSCRIP
 
 A **day membership** is a TEMPORARY record granted by a ticket whose tier has `grants_membership_tier` set (`src/events/service/day_membership_service.py`). It exists for the organization's register and for the door scan; it never creates an `OrganizationMember`, so it carries **no platform privileges** (no member-only visibility, no member prices).
 
+These rules are for the holder's own ticket. A ticket for another person has [its own rules](#day-memberships-for-other-people).
+
 - **Grant.** When a ticket becomes attending (ACTIVE or CHECKED_IN), `on_ticket_status_change` (from the `Ticket` `post_save` receiver) calls `_grant`: one TEMPORARY record per ticket, `valid_from = event.start`, `valid_until = max(event.end, event.start)`, `source=ticket`, `ticket` and `event` set. Bulk writers skip signals, so they call `on_tickets_issued` explicitly: batch ticket checkout (`batch_ticket_service/tickets.py`), series-pass issuance and offline pass confirmation (`series_pass_holder_service.py`). The call must precede ticket numbering (lock order). Enabling `grants_membership_tier` on a tier with tickets already sold grants nothing retroactively.
 - **Acceptance evidence.** The record stores the newest admission questionnaire submission the event's admission gate would accept (`_admission_evidence`: published, ready, not rejected, not pending review when evaluation is required, not older than `max_submission_age`, a `per_event` one made for this event; for pass tickets a series-linked `per_event` one made for any event of the series). `accepted_at` and `questionnaire_name` are snapshotted with it.
-- **Checkbox answers.** `accepted_checkboxes` is the record's own copy of the buyer's [checkbox answers](checkboxes.md): the boxes of the event and of the ticket's own tier, nothing from other tiers of the cart. An entry has the text, `required`, `accepted` and `answered_at`. Read `accepted`: an optional box that was refused is in the list too. The copy stays after the ticket, the event or the account is deleted. An entry can get the key `accepted_via` later; a missing key means "ticked at checkout". The single entry shows the copy. The list and the xlsx export do not.
+- **Checkbox answers.** `accepted_checkboxes` is the record's own copy of the buyer's [checkbox answers](checkboxes.md): the boxes of the event and of the ticket's own tier, nothing from other tiers of the cart. An entry has the text, `required`, `accepted` and `answered_at`. Read `accepted`: an optional box that was refused is in the list too. The copy stays after the ticket, the event or the account is deleted. An entry of another person has the key `accepted_via` (`check_in` or `check_in_staff`), and its `answered_at` is the check-in time. A missing key means "ticked at checkout". The single entry shows the copy. The list and the xlsx export do not.
 - **Bans.** A banned person is granted nothing (checked inside the write transaction), and a ban revokes upcoming day records (`revoke_upcoming_for_ban`); ongoing, past and checked-in ones stay.
 - **Revoke.** A ticket leaving the attending statuses (cancel, refund) revokes its record (`ended_reason=revoked`) if the event has not started and the person never checked in; a deleted event revokes its records. A revoked record is reopened if the ticket becomes attending again.
 - **Date changes.** Editing the event's dates before it ends re-syncs the records (`resync_event_window`); once the event ends the record is frozen.
 - **Check-in.** `check_in_ticket` and the member-card scan attach a `membership` block (`CheckInMembershipSchema`: `kind`, `tier_name`, `valid_until`) from `membership_summary`: an open STANDARD record wins, else the ticket's day record. Admin ticket schemas expose the record the ticket produced as `membership_record` (including revoked ones, with `ended_reason`).
+
+---
+
+## Day memberships for other people
+
+A buyer can get tickets for other people on a tier that grants a day membership (#2072). In this section, the **person** is the other person who will use a ticket. The person becomes a day member only at the check-in.
+
+### Which tiers allow it
+
+The buyer can enter a person when all of these are true:
+
+- The tier has `grants_membership_tier`.
+- `max_tickets_per_user` is above 1.
+- The organizer confirmed the notice for the tier.
+
+The tier list of an event shows this as `day_members_allowed`.
+
+**The organizer notice.** The organizer is the controller of the persons' data.
+
+- `GET /event-admin/{event_id}/day-member-notice` gives the text and its version (`events/service/day_member_copy.py`).
+- The tier create or update request sends `day_member_notice_version`.
+- A confirmation needs a verified contact email on the organization (400 `day_member_contact_required`).
+- A missing or old version answers 400 `day_member_notice_required`. Nothing is saved.
+- An app token cannot confirm.
+- `DayMemberNoticeConfirmation` rows are evidence. They keep the tier name, the staff email, the version and the time, also after the tier or the account is deleted.
+- Any confirmation of the tier counts. A new version does not stop sales.
+- A change that keeps a limit above 1 on a confirmed tier needs no new confirmation. A change from 1 to a higher limit does.
+- A copy of a tier (event duplicate, recurring occurrence) gets the newest confirmation of its source, in the same organization only.
+
+### Data model
+
+`TicketDayMember` (`events/models/ticket_day_member.py`) is one-to-one with `Ticket` (CASCADE).
+
+| Field | Notes |
+|---|---|
+| `full_name`, `email` | The person. These are the only stored copy before the check-in. |
+| `code` | Random UUID. The person's QR code is `guest:<code>`. A deletion clears it. |
+| `state` | `waiting`, `cancelled`, `confirmed` or `erased`. `cancelled` has no code and keeps the name and email only until the cancellation email is sent. |
+| `erased_reason` | `person`, `event_over`, `cancelled` or `admitted_without`. |
+| `shown_texts` | The ids of the required checkboxes in the email. The texts are in `CheckboxText`. |
+| `emailed_at`, `email_failed_at` | The result of the email. |
+| `declined_email_hashes` | Keyed hashes of the addresses that deleted their data. |
+
+`Ticket.guest_name` stays empty on these tickets, also when the account of the buyer is erased. Invoices, exports and the buyer's PDF and wallet passes copy `guest_name`. An empty value means that there is nothing to delete in them.
+
+The row stays after a deletion, without name and email. It marks the ticket as "for another person". So the ticket never becomes a second ticket of the buyer. A hash stays until the clean-up. It stops the same buyer from entering the address again for the event.
+
+### Lifecycle
+
+1. **Checkout.** A cart item can have `day_member: {full_name, email}`. The item cannot have `guest_name` too (422). The person's name satisfies `require_ticket_names`.
+2. **One own ticket.** The buyer can hold at most one ticket without a person on the tier. Series pass tickets do not count.
+3. **Email.** The task `events.send_day_member_email` sends it when the ticket is ACTIVE. That is after the online payment, after staff confirm an offline payment, or after a guest confirms. A PENDING ticket sends nothing.
+4. **Frozen texts.** The queueing step stores the required boxes of the event and the tier. A later edit changes nothing for this person. Optional boxes are not shown and not recorded.
+   - The email and the page name the buyer. A guest without a name is named by their email address, but not in the subject. It is read from the account each time and not stored on the row. An account without a name, or an erased account, is "the person who bought the ticket".
+   - The PDF, the passes and the cancellation email do not name the buyer.
+5. **Page.** The email links to `/day-member-pass?token=`. `GET /day-member-pass` shows the QR code, the data and the texts. It changes nothing, so a mail scanner can open it.
+6. **Check-in.** The check-in writes the `MembershipRecord` and removes the name and email from the row. The record has no account and nothing of the buyer.
+7. **Deletion.** See [the triggers](#deletion).
+
+The record has `acceptance_method`, `accepted_at` (the check-in time) and a copy of the frozen texts. The register shows **no questionnaire answers** for the other people. Only the buyer answers a questionnaire. Use a required checkbox if the persons must accept something.
+
+Two tickets for other people with the same address, event and tier give one register entry. The entry of a ticket that the person bought does not count, because a cancellation can still revoke it.
+
+**No change of person.** The person of a ticket cannot be changed or corrected. After a deletion the ticket has no person. With a wrong address, the buyer's copy and the name check at the door still work.
+
+**What others see.** The buyer sees what they typed, the state (`waiting`, `deleted`, `checked_in`, `cancelled`) and the email status (`queued`, `sent`, `not_sent`). The buyer sees nothing about an account or a ban. Staff see the name of the person on the ticket list and the ticket detail, not the email. The search of the ticket list finds a waiting person by name, and by the full email address only. OAuth app tokens see no person. The buyer's data export has only the state of each such ticket. A staff or owner rename of these tickets answers 409.
+
+### Files of the person
+
+The person gets their own PDF, Apple Wallet pass and Google Wallet link (`events/service/day_member_files.py`).
+
+- `PassIdentity` (`events/utils/pass_identity.py`) says what a file shows about its holder. The PDF, Apple and Google builders read it.
+- A person's file has the code `guest:<code>`, the person's name and ids from the row. It has no ticket id and nothing of the buyer. All other fields are the same as in the buyer's file, the fiscal ticket number and the price included.
+- The files are made when they are needed and never stored. The cached files on the ticket are the buyer's.
+- The email attaches `ticket.pdf` and, with Apple certificates, `ticket.pkpass`. If a file cannot be made, the email goes out without it.
+- `GET /day-member-pass/pdf` and `GET /day-member-pass/wallet/apple` take the token of the link. They answer 404 when the person has no usable ticket, and 410 from one week after the event.
+- `GET /day-member-pass` has the three links (`pdf_url`, `apple_wallet_url`, `google_wallet_url`).
+
+**A saved file stays.** We cannot delete a downloaded PDF, or a pass on a device or in a Google account. It keeps the name. Its code stops working. The email and the page say this. The Google link carries the name, and Google gets it when the person adds the pass.
+
+### Cancellation
+
+A cancelled ticket ends the person's code in the same transaction (`day_member_service.cancel`).
+
+- If the ticket email was sent, the row goes to `cancelled`. The task `events.send_day_member_cancelled_email` sends one email and then deletes the data.
+- If the ticket email was not sent, the data is deleted at once and there is no email.
+- The task claims the send before it starts. A crash can lose the email, but it never sends two. After 3 failed retries, and for an address on the suppression list, the data is deleted without an email.
+- The hourly clean-up deletes `cancelled` rows older than one hour. It never sends.
+- No page, list or search shows the name of a `cancelled` row. The buyer sees the state `cancelled`, also when only the event is cancelled.
+
+**A cancelled event** does the same for all its waiting people, also without `refund_tickets`, when the tickets stay ACTIVE (`events.cancel_day_members_of_event`). If that task is lost or fails, the next hourly run does its work, emails included. If the organizer opens the event again after that, these tickets stay without a person, and staff can only let the people in without a membership.
+
+### Door rules
+
+The check-in of the ticket (`day_member_check_in.admit`) applies these rules. A refusal writes nothing. `confirm_person` and `without_membership` are fields of the check-in request.
+
+| Case | Result |
+|---|---|
+| The person's own code (`guest:<uuid>`) | Check-in and record (`check_in`) |
+| The buyer's copy, or any check-in without the code | 409 `day_member_confirm_person` with the name and texts. With `confirm_person: true`: record (`check_in_staff`) |
+| Email not sent yet | 409 `day_member_not_informed` |
+| No person (deleted by the person, cancelled or admitted before) | 409 `day_member_missing` |
+| `without_membership: true` | The person comes in. No record. The data is deleted |
+| Banned or blacklisted person | The person comes in. No record. The data is deleted. The answer has `banned: true` |
+| Name similar to a blacklist entry | `name_check: true`. It blocks nothing |
+| Data deleted after the event (`expired`) | The person comes in without a membership. The check-in window still applies (`force`) |
+| The person's code after a deletion | 404 |
+
+- An app token gets no name and no texts.
+- The check-in answer and the ticket detail show nothing about the buyer's membership or private note.
+- A member card scan never checks in a ticket for another person.
+- `GET /event-admin/{event_id}/tickets/{code}` also takes the person's code. Staff see the person before the check-in.
+
+The door runs its own ban check (`is_person_banned`), because a ban can come after the purchase. Such a ban does not touch the ticket. It looks at the blacklisted email, the global ban, and accounts with this verified email that are banned or blacklisted.
+
+### Deletion
+
+The name and email go away on each of these:
+
+- The person deletes them with the link (`DELETE /day-member-pass`). After the check-in this answers 409 `day_member_confirmed`.
+- The ticket or the event is cancelled. See [Cancellation](#cancellation).
+- Staff let the person in with `without_membership`, or the person is banned.
+- The check-in confirms the person. The register then has the only copy.
+- The ticket or the event is deleted. The row cascades.
+- The clean-up after the event.
+
+**The 48 h promise.** The email and the notice say: deleted within 48 h after the event ends, or after check-in closes if that is later. The task `events.erase_unconfirmed_day_members` runs each hour. It takes rows 46 h after that time (`DAY_MEMBER_RETENTION_HOURS` minus `DAY_MEMBER_RETENTION_MARGIN_HOURS`). It computes the time from the live event and tier at each run. It also removes the data of cancelled tickets and, after the event, the hashes. It queues lost emails again. For tests and support: `python manage.py erase_day_members --event <id> [--ignore-retention]`.
+
+The deletion does not reach the email provider's log or the database backups. A bounce or a complaint puts the address on the [suppression list](email-sending.md#suppression-list), which stays.
+
+### Limits
+
+All settings are in `src/revel/settings/day_members.py`.
+
+| Limit | Default | Setting |
+|---|---|---|
+| Tickets per buyer on one tier, own included | 10 at most | `DAY_MEMBER_MAX_PERSONS_PER_TIER` |
+| Persons per buyer in 24 h | 20 | `DAY_MEMBER_MAX_PERSONS_PER_BUYER_DAILY` |
+| Emails to one address in 24 h, all organizers | 3 | `DAY_MEMBER_MAX_EMAILS_PER_ADDRESS_DAILY` |
+| Checkouts refused with `day_member_refused` in 24 h | 5 | `DAY_MEMBER_MAX_REFUSALS_DAILY` |
+
+- A reached limit answers 429 `day_member_limit`. The message does not say which limit.
+- The checkout checks the limits. The count rises when an email is queued. After a payment, nothing is refused.
+- Parallel checkouts can pass the limits of persons and emails by one cart.
+- Refused checkouts count for the buyer's address. For an unconfirmed guest they count for the client address instead (an IPv6 /64 is one client). The place is taken before the lookup, so parallel tries cannot pass this limit.
+- The cancellation email does not count for these limits.
+- A name has letters, marks, spaces, periods, apostrophes and hyphens, at most 100 characters. A period before two or more letters is refused.
+
+Other checkout refusals:
+
+| Code | When |
+|---|---|
+| `day_member_required` | A second ticket without a person |
+| `day_member_not_allowed` | The tier takes no persons, or the buyer's account email is not verified |
+| `day_member_duplicate` | An address is used twice by this buyer for the event |
+| `day_member_is_buyer` | The buyer's own address |
+| `day_member_declined` | This address deleted its data for this buyer and event. A deletion after a cancellation counts too: the link carries the hash |
+| `day_member_refused` | This person could not buy their own ticket |
+
+**Bans** (`events/service/day_member_bans.py`). The checkout refuses a person whom `BlacklistGate` would stop. A guest cart is checked again at the confirmation.
+
+- An address on the organization's blacklist, a banned member or a platform ban always stops the person.
+- A name similar to a blacklist entry stops the person too, unless the address belongs to a verified account that is an active member or is whitelisted.
+- Verified owner and staff accounts pass the organization's list. A platform ban still stops them.
+- The answer is the same for each reason. The number of queries is the same for 1 and 10 people.
+
+No other rule looks up the account of the person's address.
+
+**Waitlist offers.** The buyer can use their own offer for another person. The offer is then used up.
+
+**Invitation waivers** never cover a ticket for another person. A buyer who already holds tickets for others does not get a waiver for their own ticket.
+
+### Lock order
+
+Lock the ticket before the `TicketDayMember` row. The check-in takes: `Payment`, tier, ticket, `TicketDayMember`, `Event`, `MembershipRecord`. The delete link and the clean-up take the ticket, then the row. So none of them can cross a check-in. See the [lock order](../engineering-notes.md#lock-order).
+
+### Guest checkout
+
+A guest who does not pay online confirms the cart with an emailed link. The link carries the cart in its URL.
+
+- The names and emails are not in the link. They wait in the cache for one hour, under a random key (`day_member_guest_store.py`).
+- The token has the key and the positions of the tickets with a person.
+- If the data is gone, the confirmation answers 400. No ticket, place or payment is taken, and the token stays unused.
+- The request step checks only the cart itself. The confirmation also checks the tickets and declined addresses that the guest holds.
+
+A guest who pays online gets PENDING tickets and rows at once. A declined address then gets the neutral `day_member_limit` answer.
+
+### What is never logged
+
+- The task argument is the row id. The task keeps no result.
+- The two emails to the person have `send_email(log=False)`: no `EmailLog` row and no subject in the logs. See [Email sending](email-sending.md#emails-that-are-not-logged).
+- No log line of this feature carries the name or the address of a person. The log of an unhandled error masks `day_member` in the request body.
+- The Django admin shows the state only. It never shows the name, email, code or hashes.
+
+### Known limits
+
+- The person gets no email when the date of the event changes.
+- If the ticket is cancelled while the ticket email is being sent, the person gets no cancellation email.
+- Staff cannot replace a person at the door.
+- Names with zero-width joiners are refused. A space works.
+- The buyer's PDF or wallet ticket is a second way in. Staff must confirm the person for it.
+- A ticket tier that stops granting before a ticket is paid: the ticket email goes out with the next hourly run, not at once.
+- An image-only rollback is not safe while these tickets exist. See the CHANGELOG.
 
 ---
 
@@ -238,6 +444,10 @@ Tiers: `GET /membership-tiers` accepts `?kind=standard|temporary`, and tier sche
 | `events.send_member_register_invite` | On commit after an invite | Emails the current claim link (only the record id travels through the broker; skipped if the record is gone, linked or has no token) |
 | `events.auto_link_member_records` | On commit after email verification, and after the changes in [Name check](#name-check) | Links entries matching the verified email |
 | `events.tasks.generate_member_register_export_task` | `POST /member-register/export` | Builds the xlsx |
+| `events.send_day_member_email` | On commit, when a ticket for another person is ACTIVE | Emails the person |
+| `events.cancel_day_members_of_event` | On commit, when an event is cancelled | [Cancels](#cancellation) the people of its tickets |
+| `events.send_day_member_cancelled_email` | On commit, when a person's ticket or event is cancelled | Emails the person, then deletes their data |
+| `events.erase_unconfirmed_day_members` | Each hour | [Clean-up](#deletion). It also queues lost ticket emails and finishes cancelled events |
 
 ---
 

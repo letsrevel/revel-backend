@@ -91,6 +91,8 @@ A sale on another platform asks no checkbox (ADR-0017). Only required boxes matt
 
 The data export of the buyer has the answers. A ticket that grants a day membership also puts a copy into the member register, see [Member Register](member-register.md#day-memberships).
 
+Only the buyer answers at checkout. Another person of a [day membership ticket](member-register.md#day-memberships-for-other-people) accepts the required boxes with their check-in.
+
 ## Who reads the answers
 
 - Staff with `manage_tickets` on the single ticket, and staff with `invite_to_event` on the single RSVP. The lists have only `has_checkbox_answers`.

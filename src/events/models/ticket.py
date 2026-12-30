@@ -444,7 +444,7 @@ class TicketTier(TimeStampedModel, VisibilityMixin):
         super().clean_fields(exclude={*(exclude or ()), "grants_membership_tier"})
 
     def _validate_grants_membership_tier(self) -> None:
-        """Validate the day-membership grant: TEMPORARY tier of this org, one ticket per person, no member gating."""
+        """Validate the day-membership grant: TEMPORARY tier of this org, a ticket limit, no member gating."""
         if not self.grants_membership_tier_id:
             return
         # Queried, not dereferenced: a nonexistent id must be a ValidationError, not RelatedObjectDoesNotExist.
@@ -461,14 +461,10 @@ class TicketTier(TimeStampedModel, VisibilityMixin):
             raise DjangoValidationError(
                 {"purchasable_by": _("A ticket tier that grants a membership cannot be restricted to members.")}
             )
-        if self.max_tickets_per_user != 1:
-            raise DjangoValidationError(
-                {
-                    "max_tickets_per_user": _(
-                        "A ticket tier that grants a membership must be limited to one ticket per person."
-                    )
-                }
-            )
+        most = settings.DAY_MEMBER_MAX_PERSONS_PER_TIER
+        if not 1 <= (self.max_tickets_per_user or 0) <= most:  # more than one: for other people (#2072)
+            message = str(_("A ticket tier that grants a membership must allow 1 to {} tickets per person."))
+            raise DjangoValidationError({"max_tickets_per_user": message.format(most)})
         # No check against restricted_to_membership_tiers: those already require MEMBERS/INVITED_AND_MEMBERS,
         # which the purchasable_by rule above rejects.
 

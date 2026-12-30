@@ -57,6 +57,13 @@ class MembershipRecordLinkMethod(models.TextChoices):
     MERGE = "merge", _("Merge")
 
 
+class MembershipRecordAcceptanceMethod(models.TextChoices):
+    """How the person accepted the membership, when it was not at a checkout or an application (#2072)."""
+
+    CHECK_IN = "check_in", _("Check-in")  # with the person's own code
+    CHECK_IN_STAFF = "check_in_staff", _("Check-in confirmed by staff")  # on the buyer's copy
+
+
 class RegisterMatchReason(models.TextChoices):
     """Why an account-less register entry may be the same person as an account or a linked entry (#1319)."""
 
@@ -185,6 +192,7 @@ class MembershipRecord(TimeStampedModel):
     Source = MembershipRecordSource
     InviteStatus = MembershipRecordInviteStatus
     LinkMethod = MembershipRecordLinkMethod
+    AcceptanceMethod = MembershipRecordAcceptanceMethod
 
     organization = models.ForeignKey("events.Organization", on_delete=models.CASCADE, related_name="membership_records")
     user = models.ForeignKey(
@@ -216,6 +224,8 @@ class MembershipRecord(TimeStampedModel):
     )
     accepted_at = models.DateTimeField(null=True, blank=True)
     questionnaire_name = models.CharField(max_length=255, blank=True)
+    # Null: accepted at the checkout or in an application, or not recorded.
+    acceptance_method = models.CharField(max_length=20, choices=AcceptanceMethod.choices, null=True, blank=True)
     # Copy of the accepted or refused checkbox answers behind a day membership (#2071): a list of
     # ``CheckboxAnswer``, each with two more keys. It survives account, ticket and event deletion.
     # - ``answered_at``: ISO string of the time of the answer.

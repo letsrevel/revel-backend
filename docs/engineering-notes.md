@@ -253,6 +253,12 @@ One global order, everywhere a transaction locks more than one of these:
 → `VenueSeat` (pk order) → `Ticket` (pk order)
 → `DiscountCode` (pk order) → `MembershipRecord` → `TicketNumberSequence` (org-id order)**
 
+`TicketDayMember` (#2072) comes after its `Ticket`: lock the ticket, then the row. The check-in takes `Payment`, tier,
+`Ticket`, `TicketDayMember`, `Event`, `MembershipRecord`. Its `Event` lock after the ticket is the same as in the
+day-membership grant on a ticket save. The delete link, the cancellation of an event and the clean-up take `Ticket`, then the
+row. The clean-up skips a locked ticket (`SKIP LOCKED`). `day_member_email.queue_for_tickets` locks only rows, in pk
+order. See [member-register](architecture/member-register.md#day-memberships-for-other-people).
+
 The skipped-fiscal-document digest (`notify_skipped_documents`, #1913) locks the `Organization` row (`FOR NO KEY UPDATE`), then the organization's unnotified `SkippedFiscalDocument` rows (`FOR UPDATE SKIP LOCKED`). An organization delete takes the same order. The digest's `Notification` inserts take `FOR KEY SHARE` on the recipient `RevelUser` rows at commit; that mode does not conflict with the account lock (`FOR NO KEY UPDATE`).
 
 The register transfer lock (#1950) is a transaction-scoped advisory lock on (organization, account). It comes after the `RevelUser` row and before the subscription, member and record rows. See `member_register_subscriptions.lock_register_transfer` and [member-register](architecture/member-register.md#subscriptions-on-entries-without-an-account).
@@ -530,11 +536,27 @@ organization's `TicketNumberSequence`, and the sequence lock is held until commi
 any path that also locks tiers must lock them **before** it issues (numbers) tickets, and bulk
 issuers call `day_membership_service.on_tickets_issued` **before** `assign_ticket_numbers`
 (the `post_save` receivers run in that order too).
-Checkout already does (`create_batch` locks tiers, then writes tickets). The series-pass
-paths call `backfill_missing_tickets` (which locks tiers) before activating the pass's
-pending tickets, both in `confirm_held_pass_payment` and in the Stripe
-`checkout.session.completed` handler (`_activate_series_passes` runs before the
-payments loop). Reversing either would let two transactions wait on each other.
+Checkout already does (`create_batch` locks tiers, then writes tickets). The two series-pass
+activations (`confirm_held_pass_payment` and the Stripe `checkout.session.completed` handler) lock
+the tiers and events of the backfill and of the pending tickets together, before the backfill (below).
+
+A path that issues tickets **in several steps** first takes all its tier and event locks with
+`ticket_number_service.lock_parents_before_issue` (#2072): the `TicketTier` rows (`FOR KEY SHARE`), then the `Event`
+rows (`FOR NO KEY UPDATE`), both in pk order, before the `Ticket` locks and before the first number. The two paths are
+the `checkout.session.completed` handler and `confirm_held_pass_payment`. Both call it through
+`series_pass_holder_service.lock_before_activation`, before the backfill of a pass, because the backfill numbers
+tickets. With a pass, that function first locks the `SeriesPass` row (then no link can be added), and it includes the
+tiers and events of the links to backfill. If there are such links, all the tiers are locked `FOR UPDATE`, the mode
+of the backfill, so no tier lock is raised later. There are two reasons for the early locks:
+
+- The receivers keep the order for one ticket only. The second ticket would lock its event for the day membership
+  after the first ticket took the sequence.
+- An issued ticket is updated twice in one transaction (status, then number). At the second update Postgres queues
+  the foreign-key checks of the row again, although no key changed, because this transaction wrote the old version.
+  At the commit they take `KEY SHARE` on the tier and the event, while the sequence is still held. A checkout
+  locks tier, event and sequence in that order `FOR UPDATE`, so the two could wait on each other.
+
+For the same reason the day-membership grant locks the event `FOR NO KEY UPDATE`, which does not block `KEY SHARE`.
 
 `DiscountCode` rows are locked **after the tiers**: `apply_discount` runs after the tier lock and
 the ticket inserts in checkout, so every path that gives uses back

@@ -363,3 +363,43 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - behaviour: a required checkbox that is added to a tier with a live outside listing counts from the next push. With auto-sync off, the class stays on sale until the organizer pushes, as for the other tier-level listing rules. A required checkbox on the event stops the sale at once.
 - boundary: a self-service path that issues a ticket or saves a "yes" past a required box, a stored text that comes from the request, an answer that changes after it is stored, or an answer in a list, an app token response or an MCP tool is a valid finding.
 - reference: `docs/architecture/checkboxes.md`.
+
+## Day memberships for other people: the ban rule
+- behaviour: the checkout refuses a person who could not buy their own ticket (`day_member_refused`), with one answer for every reason. So a buyer can conclude that something blocks this person (owner decision). At most 5 refused checkouts in 24 h limit the testing of a list.
+- behaviour: a similar name stops the checkout unless the address belongs to a trusted account of the organization (active member, whitelisted, staff or owner). So the answer can depend on the account of the address (owner decision). Refusals for similar names count for the same limit, for guests too.
+- behaviour: a ban after the purchase does not touch the ticket. At the check-in a banned person is let in without a membership, and staff see `banned`. The buyer sees `checked_in` in each case.
+- boundary: an answer that tells the reasons apart, a register record for a banned person, a state after the purchase that shows a ban to the buyer, or a ban flag for an OAuth app token is still a bug.
+- reference: `docs/architecture/member-register.md` (Day memberships for other people); #2072.
+
+## Day memberships for other people: what stays on the row
+- behaviour: a `TicketDayMember` row stays after a deletion, without personal data: it marks the ticket as "for another person". Keyed hashes of declined addresses stay until the clean-up. A confirmed row keeps its random `code`, so that a second scan says "already checked in".
+- boundary: a name or email on an `erased` or `confirmed` row, a hash that survives the clean-up, or a way to turn such a ticket into the buyer's own is still a bug.
+- reference: `docs/architecture/member-register.md` (Day memberships for other people); #2072.
+
+## Day memberships for other people: who sees an address
+- behaviour: the ticket search of staff finds a waiting person by the full email address only (upper and lower case ignored), not by a part of it. The search by the buyer's email also matches parts. The answers do not show the address before the check-in (owner decision).
+- behaviour: the email and the page of the person name a guest buyer without a name by their email address, but never in the subject (owner decision). A buyer with an account and without a name is never named by an address.
+- boundary: the person's address in a staff answer, a search with an app token that finds a person, a hit on a part of the person's address, a hit after the deletion or cancellation, or the buyer's address in the subject, on the row or in a log is still a bug.
+- reference: `docs/architecture/member-register.md` (Day memberships for other people); #2072.
+
+## Day memberships for other people: cancellation email and saved files
+- behaviour: the cancellation email is sent at most once and can be lost (a crash, a broker failure, a cancellation during the send of the ticket email). The data is deleted in each case.
+- behaviour: a downloaded PDF or a saved wallet pass keeps the person's name after a deletion. Its code no longer works. There is no wallet update service.
+- behaviour: a cancelled event that opens again leaves its tickets for other people without a person. The buyer's own waitlist offer can be used for another person.
+- boundary: two cancellation emails, a name or address that stays longer than the clean-up, a file with the ticket id or data of the buyer, or a stored file of the person is still a bug.
+- reference: `docs/architecture/member-register.md` (Files of the person, Cancellation); #2072.
+
+## Day memberships for other people: suppressed and failed emails look the same
+- behaviour: `events.send_day_member_email` sets only `email_failed_at` for a suppressed address and for a send that failed all retries. The buyer sees `not_sent` for both.
+- boundary: any answer that tells the two apart, or a send to a suppressed address, is still a bug.
+- reference: `docs/architecture/email-sending.md` (Emails that are not logged); #2072.
+
+## Day memberships for other people: neutral answer for a declined address
+- behaviour: an unconfirmed guest who pays online and enters an address that declined gets `day_member_limit`, not `day_member_declined`. The caller did not prove their address.
+- boundary: the address must still be refused. An answer that tells an anonymous caller what another address holds is still a bug.
+- reference: `events/service/day_member_rules.py`; #2072.
+
+## Day memberships for other people: the organizer notice on copies and new versions
+- behaviour: a copied tier (duplicate, recurring occurrence) gets the confirmation of its source within the same organization, with the same user, time and version. A new notice version does not stop tiers that are on sale; it is asked at the next change that needs a confirmation.
+- boundary: a confirmation that moves to another organization, a tier without any confirmation that takes a person, or an app token that confirms is still a bug.
+- reference: `events/service/day_member_notice.py`; #2072.

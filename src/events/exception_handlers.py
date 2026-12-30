@@ -23,6 +23,13 @@ from common.exception_handlers import (
     make_static_handler,
     register_handlers,
 )
+from events.day_member_errors import (
+    DayMemberCheckInError,
+    DayMemberConfirmedError,
+    DayMemberConfirmPersonError,
+    DayMemberError,
+    DayMemberLimitError,
+)
 from events.exceptions import (
     SUBSCRIPTION_AUTHORITY_REQUIRED_CODE,
     AlreadyMemberError,
@@ -88,6 +95,7 @@ from events.schema import (
     SubscriptionActivationPendingSchema,
     SubscriptionPlanChangeRefusedSchema,
 )
+from events.schema.day_member import DayMemberCheckInErrorSchema, DayMemberErrorSchema
 from events.service.custom_domain_service import CUSTOM_DOMAIN_NOT_ENABLED_MESSAGE
 from events.service.event_manager import UserIsIneligibleError
 from events.service.membership_manager import MembershipApplicationIneligibleError
@@ -198,6 +206,37 @@ def handle_checkbox_error(request: HttpRequest, exc: Exception | t.Type[Exceptio
     error = t.cast(CheckboxError, exc)
     body = CheckboxErrorSchema(detail=str(error.message), code=error.code, checkbox_ids=error.checkbox_ids)
     return Response(status=error.status_code, data=body.model_dump(mode="json"))
+
+
+def make_day_member_handler(status: int) -> ExceptionHandler:
+    """Build the handler of the refusals about the person of a ticket with ``status`` (#2072)."""
+
+    def handler(request: HttpRequest, exc: Exception | t.Type[Exception]) -> Response:
+        error = t.cast(DayMemberError, exc)
+        body = DayMemberErrorSchema(detail=str(error), code=error.code, tier_id=error.tier_id, index=error.index)
+        return Response(status=status, data=body.model_dump(mode="json"))
+
+    return handler
+
+
+def handle_day_member_check_in_error(request: HttpRequest, exc: Exception | t.Type[Exception]) -> Response:
+    """Render a check-in refusal about the person of a ticket as 409 (#2072).
+
+    Args:
+        request: The current HTTP request (unused; required by the handler signature).
+        exc: The raised ``DayMemberCheckInError`` subclass.
+
+    Returns:
+        Response: A body shaped like ``DayMemberCheckInErrorSchema``.
+    """
+    error = t.cast(DayMemberCheckInError, exc)
+    body = DayMemberCheckInErrorSchema(detail=str(error), code=error.code)
+    if isinstance(error, DayMemberConfirmPersonError):
+        body.full_name = error.full_name
+        body.organization_name = error.organization_name
+        body.texts = error.texts
+        body.banned = error.banned
+    return Response(status=409, data=body.model_dump(mode="json"))
 
 
 def handle_check_in_window_error(request: HttpRequest, exc: Exception | t.Type[Exception]) -> Response:
@@ -428,6 +467,11 @@ HANDLERS: dict[type[Exception], ExceptionHandler] = {
     # Guest refusals the FE renders as CTAs → 400 with a stable ``code`` (#905).
     # MRO covers GuestAccountExistsError and GuestCartTooLargeError.
     GuestActionError: handle_guest_action_error,
+    # The person of a ticket (#2072). MRO: the specific classes win over the 400 of the base class.
+    DayMemberError: make_day_member_handler(400),
+    DayMemberLimitError: make_day_member_handler(429),
+    DayMemberConfirmedError: make_day_member_handler(409),
+    DayMemberCheckInError: handle_day_member_check_in_error,
     # Refused checkbox answers → 400, or 409 when the boxes changed, with a ``code`` and the ids (#2071).
     CheckboxError: handle_checkbox_error,
     UserIsIneligibleError: handle_user_is_ineligible_error,
