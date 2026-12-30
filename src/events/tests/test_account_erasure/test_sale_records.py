@@ -658,10 +658,14 @@ def test_a_new_org_vat_rate_does_not_change_the_tax_of_a_removed_sale(
     assert after["events"] == before["events"]
 
 
+@pytest.mark.parametrize("dangling", [False, True])
 def test_the_sales_of_a_deleted_event_stay_in_the_organization_totals_and_the_report(
-    org: Organization, holder: RevelUser, old_event: Event, ended_event_factory: Factory
+    org: Organization, holder: RevelUser, old_event: Event, ended_event_factory: Factory, dangling: bool
 ) -> None:
-    """The organizer can delete an event when all its buyers deleted their accounts."""
+    """The organizer can delete an event when all its buyers deleted their accounts.
+
+    The previous release does not know the link to the event, so its delete leaves the old id (``dangling``).
+    """
     other_event = ended_event_factory(timedelta(days=300))
     _org_rate(holder, old_event)
     _offline_part_refund(holder, old_event)
@@ -672,6 +676,8 @@ def test_the_sales_of_a_deleted_event_stay_in_the_organization_totals_and_the_re
     delete_event(Event.objects.get(pk=old_event.pk))
 
     assert not Event.objects.filter(pk=old_event.pk).exists()
+    if dangling:
+        PlatformFeeRecord.objects.filter(event=None).update(event_id=old_event.pk)
     after = _output(org, [other_event])
     assert after["report"] == before["report"]
     assert after["events"] == before["events"]
@@ -679,6 +685,21 @@ def test_the_sales_of_a_deleted_event_stay_in_the_organization_totals_and_the_re
     assert after["organization"].combined_totals == before["organization"].combined_totals
     assert {event.event_id for event in before["organization"].events} == {old_event.pk, other_event.pk}
     assert [event.event_id for event in after["organization"].events] == [other_event.pk]
+
+
+def test_a_record_follows_an_event_that_moves_to_another_organization(
+    org: Organization, holder: RevelUser, old_event: Event, revel_user_factory: RevelUserFactory
+) -> None:
+    other = Organization.objects.create(
+        name="Other", slug="other-org", owner=revel_user_factory.create_user(username="o@example.com")
+    )
+    sale = _org_rate(holder, old_event)
+    _delete(holder)
+
+    Event.objects.filter(pk=old_event.pk).update(organization=other)
+
+    assert _rows(_output(org)) == []
+    assert [row.payment_id for row in _rows(_output(other))] == [str(sale.record_id)]
 
 
 def test_a_deleted_tier_keeps_its_name_in_the_report(org: Organization, holder: RevelUser, old_event: Event) -> None:

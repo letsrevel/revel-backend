@@ -20,7 +20,7 @@ from django.utils.translation import gettext_lazy as _
 if t.TYPE_CHECKING:
     from events.models import Event
 
-from django.db.models import QuerySet
+from django.db.models import Q, QuerySet
 from django.utils import timezone
 
 from common.service.vat_utils import calculate_vat_inclusive
@@ -336,7 +336,9 @@ def _ticket_records(scope: ReportScope) -> QuerySet[PlatformFeeRecord]:
         PlatformFeeRecord.objects.select_related("event", "tier")
         .prefetch_related("refunds")
         .filter(
-            organization=scope.org,
+            # Like a live sale, a record follows its event. The stored organization counts when the event is gone. The
+            # join finds that, not ``event_id``: the previous release deletes an event without clearing the link.
+            Q(event__organization=scope.org) | Q(event__organization__isnull=True, organization=scope.org),
             sold_at__isnull=False,
             source__in=[PlatformFeeRecord.Source.TICKET, PlatformFeeRecord.Source.OFFLINE_TICKET],
         )
