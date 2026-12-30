@@ -9,6 +9,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+## [3.39.1] - 2026-12-30
+
 ### Fixed
 
 - The two wallet badges in ticket and membership emails no longer stick out of a phone screen (#2072).
