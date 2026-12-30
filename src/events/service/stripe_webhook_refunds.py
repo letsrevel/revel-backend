@@ -472,21 +472,13 @@ class TicketRefundHandlersMixin:
         new_refunds: list[tuple[dict[str, t.Any], Refund.RefundStatus]] = []
         for refund in refunds:
             outcome = _stripe_refund_outcome(refund)
-            on_record = removed.move_known(refund, outcome)
-            if not on_record and _names_removed_ticket(refund) and not removed.names_record(refund):
-                logger.info(
-                    "stripe_refund_removed_ticket_skipped",
-                    payment_intent_id=payment_intent_id,
-                    refund_id=str(refund.get("id") or ""),
-                    ticket_id=refund["metadata"]["ticket_id"],
-                    status=refund.get("status"),
-                )
-                continue
             rows = self._existing_refund_rows(refund, candidates)
             if rows:
                 self._transition_existing_rows(batch, rows, refund, outcome)
-            elif not on_record:
-                new_refunds.append((refund, outcome))
+            # One refund of several tickets can have rows on live payments and on records.
+            if removed.move_known(refund, outcome) or rows or self._skips(refund, removed, payment_intent_id):
+                continue
+            new_refunds.append((refund, outcome))
         self._sync_batch_totals(batch, raw_response)
 
         # Pass 2: the refunds with no row yet.
@@ -536,6 +528,20 @@ class TicketRefundHandlersMixin:
             for row in succeeded:
                 org_events.emit_ticket_refunded(row)
         return result
+
+    @staticmethod
+    def _skips(refund: dict[str, t.Any], removed: sale_record_refunds.RemovedSales, payment_intent_id: str) -> bool:
+        """Whether ``refund`` is for a removed ticket that has no record here. Log it."""
+        if not _names_removed_ticket(refund) or removed.names_record(refund):
+            return False
+        logger.info(
+            "stripe_refund_removed_ticket_skipped",
+            payment_intent_id=payment_intent_id,
+            refund_id=str(refund.get("id") or ""),
+            ticket_id=refund["metadata"]["ticket_id"],
+            status=refund.get("status"),
+        )
+        return True
 
     def _sync_batch_totals(self, batch: _RefundBatch, raw_response: dict[str, t.Any]) -> None:
         """Recompute the totals of the Payments touched since the last call, then reset the batch marks."""

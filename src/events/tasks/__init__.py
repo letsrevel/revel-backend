@@ -70,6 +70,7 @@ from events.tasks.reservations import (
     release_unpaid_reservations,
 )
 from events.tasks.revenue import generate_revenue_report_task, send_scheduled_revenue_reports_task
+from events.tasks.sale_records import delete_expired_sale_records
 from events.tasks.seating import cleanup_expired_seat_holds
 from events.tasks.series_pass import materialize_series_pass_holders, reconcile_series_pass_tickets
 from events.tasks.stripe_webhooks import prune_stripe_webhook_events
@@ -90,6 +91,7 @@ from events.tasks.waitlist import (
 __all__ = [
     "end_yes_rsvps_of_banned_task",
     "erase_unconfirmed_day_members",
+    "delete_expired_sale_records",
     "send_day_member_email",
     "cancel_day_members_of_event",
     "send_day_member_cancelled_email",
