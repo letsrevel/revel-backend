@@ -249,15 +249,22 @@ def test_template_without_note_has_no_note_line(template: str) -> None:
 
 
 @pytest.mark.parametrize("channel", ["get_in_app_body", "get_telegram_body"])
-def test_note_is_literal_text_in_markdown_channels(member_user: RevelUser, channel: str) -> None:
-    kind = NotificationType.STAFF_TICKET_CREATED
+@pytest.mark.parametrize(
+    ("kind", "key"),
+    [
+        (NotificationType.STAFF_TICKET_CREATED, "ticket_note"),
+        (NotificationType.RSVP_CONFIRMATION, "rsvp_note"),
+        (NotificationType.RSVP_UPDATED, "rsvp_note"),
+    ],
+)
+def test_note_is_shown_as_typed(member_user: RevelUser, kind: NotificationType, key: str, channel: str) -> None:
     context = {
         **_sample_context(kind),
         "event_id": str(uuid.uuid4()),
         "organization_id": str(uuid.uuid4()),
         "ticket_id": str(uuid.uuid4()),
         "event_start": "2030-01-01T10:00:00+00:00",
-        "ticket_note": "**Row 1** [x](https://example.com)",
+        key: "**Row 1** [x](https://example.com)",
     }
     notification = Notification.objects.create(user=member_user, notification_type=kind, context=context)
 

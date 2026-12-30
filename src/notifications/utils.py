@@ -41,8 +41,8 @@ _NAME_MARKUP_CHARS_GFM = re.compile(r"([\\`*_\[\]~])")  # in-app markdown is GFM
 
 _NAME_KEY_SUFFIXES = ("_name", "_names")
 # Other user text that must stay literal: ``update_message`` is built from old/new names by the event-updated
-# signal, ``ticket_note`` is the buyer's note.
-_NAME_KEYS = frozenset({"update_message", "ticket_note"})
+# signal, ``ticket_note`` and ``rsvp_note`` are the notes of attendees.
+_NAME_KEYS = frozenset({"update_message", "ticket_note", "rsvp_note"})
 
 
 def escape_name_markup(text: str, *, gfm: bool = False) -> str:
