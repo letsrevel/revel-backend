@@ -19,7 +19,7 @@ from .invitation import (
     EventToken,
     PendingEventInvitation,
 )
-from .invoice import PlatformFeeCreditNote, PlatformFeeInvoice, PlatformFeeRecord
+from .invoice import PlatformFeeCreditNote, PlatformFeeInvoice, PlatformFeeRecord, SaleRecordRefund
 from .membership import (
     MembershipRequestStatus,
     MembershipTier,
@@ -207,6 +207,7 @@ __all__ = [
     "ReservedSlugToken",
     # Mixins / Enums
     "ResourceVisibility",
+    "SaleRecordRefund",
     "SeatHold",
     "SeriesPass",
     "SeriesPassTierLink",

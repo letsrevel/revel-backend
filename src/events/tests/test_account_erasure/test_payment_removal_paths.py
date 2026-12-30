@@ -43,7 +43,7 @@ def test_every_cascade_path_to_a_payment_is_decided() -> None:
         "events.TicketTier.event",
     }, (
         "The CASCADE paths to Payment and MembershipPayment changed. Decide if "
-        "record_fees_of_removed_payments must run before a delete along the new path, then update this set."
+        "record_removed_sales must run before a delete along the new path, then update this set."
     )
 
 

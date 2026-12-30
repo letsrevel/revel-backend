@@ -45,7 +45,7 @@ from events.models import (
 )
 from events.service.invoice_service import generate_invoices_for_period, render_invoice_pdf
 from events.service.member_register_linking import link_record
-from events.service.platform_fee_record_service import record_fees_of_removed_payments
+from events.service.platform_fee_record_service import record_removed_sales
 from events.tests.test_account_erasure.conftest import delete_through_api, make_payment, make_ticket
 from events.tests.test_cancel_race_1431_1450 import _assert_waits_on_lock, _Runner
 
@@ -616,14 +616,14 @@ def test_a_kept_ticket_keeps_its_payment_and_gets_no_record(holder: RevelUser, e
     assert _totals(_invoice()) == _expected("5.08", "4.17", "0.91", tickets=2, ticket_revenue="28.32")
 
 
-def test_only_succeeded_and_refunded_payments_with_a_fee_get_a_record(
+def test_only_succeeded_and_refunded_payments_get_a_record(
     holder: RevelUser, organization: Organization, ended_event_factory: Factory
 ) -> None:
     event = ended_event_factory(_UPCOMING)
     status = Payment.PaymentStatus
     refund = {"refund_amount": Decimal("6.37")}
     zero = _fees("10.01", "0.00", "0.00", "0.00")
-    _ticket_payment(holder, event, zero)
+    free_ticket = _ticket_payment(holder, event, zero)
     _ticket_payment(holder, event, _fees("12.03", "2.21", "1.81", "0.40"), status=status.PENDING)
     _ticket_payment(holder, event, _fees("14.05", "3.31", "2.71", "0.60"), status=status.FAILED)
     refunded_ticket = _ticket_payment(
@@ -635,7 +635,7 @@ def test_only_succeeded_and_refunded_payments_with_a_fee_get_a_record(
 
     subscription = _subscription(holder, organization)
     membership_status = MembershipPayment.PaymentStatus
-    _membership_payment(subscription, zero)
+    free_membership = _membership_payment(subscription, zero)
     _membership_payment(subscription, _fees("22.13", "6.61", "5.42", "1.19"), status=membership_status.PENDING)
     _membership_payment(subscription, _fees("24.15", "7.71", "6.32", "1.39"), status=membership_status.FAILED)
     refunded_membership = _membership_payment(
@@ -653,15 +653,19 @@ def test_only_succeeded_and_refunded_payments_with_a_fee_get_a_record(
         refunded_membership.pk: PlatformFeeRecord.Status.REFUNDED,
         ticket.pk: PlatformFeeRecord.Status.SUCCEEDED,
         membership.pk: PlatformFeeRecord.Status.SUCCEEDED,
+        # A sale without a platform fee is a sale of the organizer.
+        free_ticket.pk: PlatformFeeRecord.Status.SUCCEEDED,
+        free_membership.pk: PlatformFeeRecord.Status.SUCCEEDED,
     }
     assert PlatformFeeRecord.objects.get(pk=refunded_ticket.pk).refund_amount == Decimal("6.37")
-    # The refunded ones count too, except the ticket payment that Stripe never confirmed.
+    # The refunded ones count too, except the ticket payment that Stripe never confirmed. As for live rows, a ticket
+    # without a fee counts in the tickets and a membership payment without a fee does not count.
     assert _totals(_invoice()) == _expected(
         "28.64",
         "23.47",
         "5.17",
-        tickets=2,
-        ticket_revenue="34.16",
+        tickets=3,
+        ticket_revenue="44.17",
         subscriptions=2,
         subscription_revenue="54.36",
     )
@@ -674,10 +678,10 @@ def test_a_second_run_of_the_writer_adds_nothing(
     _membership_payment(_subscription(holder, organization), _fees("19.23", "8.11", "6.65", "1.46"))
 
     with transaction.atomic():
-        assert record_fees_of_removed_payments(holder, None) == 2
+        assert record_removed_sales(holder, None) == 2
     first = list(PlatformFeeRecord.objects.order_by("pk").values())
     with transaction.atomic():
-        record_fees_of_removed_payments(holder, None)
+        record_removed_sales(holder, None)
 
     assert len(first) == 2
     assert list(PlatformFeeRecord.objects.order_by("pk").values()) == first
@@ -743,7 +747,9 @@ def test_a_record_holds_no_name_email_or_user_id(
             value = str(getattr(record, field.attname)).lower()
             assert not [marker for marker in markers if marker in value], f"{field.name} holds {value!r}"
     names = [field.name for field in PlatformFeeRecord._meta.get_fields()]
-    assert not [name for name in names if any(word in name for word in ("session", "user", "name", "email"))]
+    allowed = {"item_name", "tier_name", "stripe_session_id"}  # what was sold, and the reference to the payment
+    words = ("session", "user", "name", "email")
+    assert not [name for name in names if name not in allowed and any(word in name for word in words)]
 
 
 def test_another_persons_data_export_holds_nothing_of_a_record(

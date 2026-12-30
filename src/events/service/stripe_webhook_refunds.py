@@ -21,9 +21,9 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from events.models import MembershipPayment, Organization, Payment, Refund, Ticket
+from events.models import MembershipPayment, Organization, Payment, PlatformFeeRecord, Refund, Ticket
 from events.models.attendee_invoice import AttendeeInvoiceCreditNote
-from events.service import refund_service
+from events.service import refund_service, sale_record_refunds
 from events.utils.currency import from_stripe_amount, to_stripe_amount
 from events.utils.erased_holder import holder_email, stripe_payload_to_store
 from notifications.enums import NotificationType
@@ -227,7 +227,9 @@ class TicketRefundHandlersMixin:
         if not payment_intent_id:
             return
         # Stripe payment intents are per purchase: a MembershipPayment on it means a subscription invoice.
-        if MembershipPayment.objects.filter(stripe_payment_intent_id=payment_intent_id).exists():
+        if MembershipPayment.objects.filter(
+            stripe_payment_intent_id=payment_intent_id
+        ).exists() or sale_record_refunds.has_membership_record(payment_intent_id):
             self._handle_subscription_refund_object(event, payment_intent_id)
             return
         self._handle_refund_object(event, payment_intent_id)
@@ -237,11 +239,11 @@ class TicketRefundHandlersMixin:
 
         The event carries the refund itself, so no Stripe call is needed. The unmatched-refund
         notification stays with ``charge.refunded``: an ambiguous refund here is only logged.
-        A refund of a removed ticket changes no row; when it failed, the organizer is told.
+        A refund of a removed ticket changes only its sale record; when it failed, the organizer is told.
         """
         refund = event.data.object
-        # Cheap unlocked probe: an automatic refund of an orphaned session has no Payment row.
-        if Payment.objects.filter(stripe_payment_intent_id=payment_intent_id).exists():
+        # Cheap unlocked probe: an automatic refund of an orphaned session has no Payment row and no record.
+        if self._has_sales(payment_intent_id):
             self._lock_and_process_refunds(
                 refunds=[refund],
                 payment_intent_id=payment_intent_id,
@@ -252,8 +254,15 @@ class TicketRefundHandlersMixin:
         else:
             logger.debug("stripe_refund_event_unknown_intent", payment_intent_id=payment_intent_id)
         # Asked after the Payment lock, so a ticket removed while this delivery waited counts too.
-        if _names_removed_ticket(refund):
+        if _names_removed_ticket(refund) or sale_record_refunds.is_refund_of_record(refund, payment_intent_id):
             self._report_removed_ticket_failure(event, payment_intent_id)
+
+    @staticmethod
+    def _has_sales(payment_intent_id: str) -> bool:
+        """Whether a live Payment or the record of a removed one is on this intent. Rows only move to a record."""
+        return Payment.objects.filter(
+            stripe_payment_intent_id=payment_intent_id
+        ).exists() or sale_record_refunds.has_ticket_records(payment_intent_id)
 
     def _report_removed_ticket_failure(self, event: stripe.Event, payment_intent_id: str) -> None:
         """Tell the organizer that the refund of a removed ticket failed.
@@ -276,7 +285,7 @@ class TicketRefundHandlersMixin:
             "removed_ticket_refund_failed",
             payment_intent_id=payment_intent_id,
             organization_id=str(organization.pk) if organization else None,
-            ticket_id=refund["metadata"]["ticket_id"],
+            ticket_id=(refund.get("metadata") or {}).get("ticket_id"),
             refund_id=refund_id,
             status=refund.get("status"),
             failure_reason=failure_reason,
@@ -319,7 +328,7 @@ class TicketRefundHandlersMixin:
         charge_data = event.data.object
 
         # Cheap unlocked probe so unknown intents bail before any outbound call.
-        if not Payment.objects.filter(stripe_payment_intent_id=payment_intent_id).exists():
+        if not self._has_sales(payment_intent_id):
             logger.warning("stripe_refund_unknown_intent", payment_intent_id=payment_intent_id)
             return
 
@@ -372,19 +381,22 @@ class TicketRefundHandlersMixin:
             .filter(stripe_payment_intent_id=payment_intent_id)
             .order_by("pk")
         )
-        if not candidates:
+        # After the Payment locks: a deletion that this delivery waited for has written its records by now.
+        removed = sale_record_refunds.RemovedSales(payment_intent_id)
+        if not candidates and not removed.records:
             logger.warning("stripe_refund_unknown_intent", payment_intent_id=payment_intent_id)
             return
 
         processed = self._process_refunds(
             refunds=refunds,
             candidates=candidates,
+            removed=removed,
             raw_response=raw_response,
             payment_intent_id=payment_intent_id,
             notify_unmatched=notify_unmatched,
         )
 
-        if processed.newly_refunded_ids or retry_duplicates:
+        if candidates and (processed.newly_refunded_ids or retry_duplicates):
             self._schedule_credit_note(
                 payment_intent_id=payment_intent_id,
                 candidates=candidates,
@@ -419,6 +431,7 @@ class TicketRefundHandlersMixin:
         *,
         refunds: list[dict[str, t.Any]],
         candidates: list[Payment],
+        removed: sale_record_refunds.RemovedSales,
         raw_response: dict[str, t.Any],
         payment_intent_id: str,
         notify_unmatched: bool = True,
@@ -427,8 +440,8 @@ class TicketRefundHandlersMixin:
 
         Record-only: a refund never cancels a ticket or releases tier capacity.
 
-        A refund of a removed ticket (:func:`_names_removed_ticket`) is skipped: it is never matched
-        to another Payment. For each other refund, in this order:
+        A refund of a removed ticket (:func:`_names_removed_ticket`) goes to its sale record. Without a
+        record it is skipped: it is never matched to another Payment. For each other refund, in this order:
 
         1. A refund that already has Refund rows (by Stripe id or metadata pointer, fan-out
            safe) moves those rows along :func:`_transition_refund_row`.
@@ -444,6 +457,7 @@ class TicketRefundHandlersMixin:
         Args:
             refunds: The refund object dicts (from ``_resolve_refunds`` or the refund event).
             candidates: All locked Payment rows for this intent.
+            removed: The locked records of the removed sales of this intent. They match with the candidates.
             raw_response: The full serialised webhook event (for audit).
             payment_intent_id: Stripe payment intent id (logging only).
             notify_unmatched: Whether an ambiguous refund raises the unmatched-refund notification.
@@ -457,7 +471,9 @@ class TicketRefundHandlersMixin:
         # a refund that failed in this batch has already reopened its Payment when the next one matches.
         new_refunds: list[tuple[dict[str, t.Any], Refund.RefundStatus]] = []
         for refund in refunds:
-            if _names_removed_ticket(refund):
+            outcome = _stripe_refund_outcome(refund)
+            on_record = removed.move_known(refund, outcome)
+            if not on_record and _names_removed_ticket(refund) and not removed.names_record(refund):
                 logger.info(
                     "stripe_refund_removed_ticket_skipped",
                     payment_intent_id=payment_intent_id,
@@ -466,11 +482,10 @@ class TicketRefundHandlersMixin:
                     status=refund.get("status"),
                 )
                 continue
-            outcome = _stripe_refund_outcome(refund)
             rows = self._existing_refund_rows(refund, candidates)
             if rows:
                 self._transition_existing_rows(batch, rows, refund, outcome)
-            else:
+            elif not on_record:
                 new_refunds.append((refund, outcome))
         self._sync_batch_totals(batch, raw_response)
 
@@ -489,8 +504,8 @@ class TicketRefundHandlersMixin:
                 )
                 continue
 
-            matched = self._match_refund_to_payments(refund, candidates)
-            if not matched:
+            sales = self._match_refund_to_sales(refund, candidates, removed)
+            if not sales:
                 logger.warning(
                     "stripe_refund_ambiguous_match",
                     payment_intent_id=payment_intent_id,
@@ -502,9 +517,10 @@ class TicketRefundHandlersMixin:
                     ],
                 )
                 if notify_unmatched:
-                    self._notify_unmatched_refund(refund, candidates, payment_intent_id)
+                    self._notify_unmatched_refund(refund, candidates, payment_intent_id, removed.records)
                 continue
-            self._create_refund_rows(batch, matched, refund, outcome)
+            self._create_refund_rows(batch, sales, refund, outcome)
+            removed.add(sales, refund, outcome)
         self._sync_batch_totals(batch, raw_response)
 
         result = batch.result
@@ -565,15 +581,20 @@ class TicketRefundHandlersMixin:
 
     @staticmethod
     def _create_refund_rows(
-        batch: _RefundBatch, matched: list[Payment], refund: dict[str, t.Any], outcome: Refund.RefundStatus
+        batch: _RefundBatch,
+        matched: list[sale_record_refunds.Sale],
+        refund: dict[str, t.Any],
+        outcome: Refund.RefundStatus,
     ) -> None:
-        """Create a Refund row with the Stripe status for each Payment the refund matched."""
+        """Create a Refund row with the Stripe status for each Payment the refund matched (not for a record)."""
         refund_id = str(refund.get("id") or "")
         # Branch 4 fans out a single refund across N Payments — each gets its
         # own remaining refundable amount, not the aggregate and not its gross
         # amount. Branches 1-3 always return one row.
         is_full_batch = len(matched) > 1
         for payment in matched:
+            if not isinstance(payment, Payment):
+                continue
             allocated_amount = (
                 refund_service.remaining_refundable(payment)
                 if is_full_batch
@@ -673,7 +694,11 @@ class TicketRefundHandlersMixin:
             )
 
     def _notify_unmatched_refund(
-        self, refund: dict[str, t.Any], candidates: list[Payment], payment_intent_id: str
+        self,
+        refund: dict[str, t.Any],
+        candidates: list[Payment],
+        payment_intent_id: str,
+        removed: list[PlatformFeeRecord],
     ) -> None:
         """Raise a durable staff notification for a refund the matcher declined.
 
@@ -693,11 +718,13 @@ class TicketRefundHandlersMixin:
             refund: The Stripe refund object dict that could not be matched.
             candidates: All Payment rows on the intent.
             payment_intent_id: The Stripe payment intent id.
+            removed: The records of the removed sales on the intent.
         """
         unrefunded = [p for p in candidates if p.status != Payment.PaymentStatus.REFUNDED]
-        if not unrefunded:
-            return  # every Payment on the intent is already (fully) refunded — nothing to reconcile
-        currency = unrefunded[0].currency
+        open_records = [r for r in removed if r.status != PlatformFeeRecord.Status.REFUNDED]
+        if not unrefunded and not open_records:
+            return  # every sale on the intent is already (fully) refunded — nothing to reconcile
+        currency = (unrefunded or open_records)[0].currency
         send_refund_unmatched(
             payment_intent_id=payment_intent_id,
             refund_id=refund.get("id") or "",
@@ -705,6 +732,7 @@ class TicketRefundHandlersMixin:
             currency=currency,
             reason="non_uniform" if len(_distinct_amounts(candidates)) > 1 else "ambiguous",
             candidates=unrefunded,
+            removed=open_records,
         )
 
     def _schedule_credit_note(
@@ -811,6 +839,14 @@ class TicketRefundHandlersMixin:
                 if p.id in pointed_ids:
                     return [p]
         return []
+
+    def _match_refund_to_sales(
+        self, refund: dict[str, t.Any], candidates: list[Payment], removed: sale_record_refunds.RemovedSales
+    ) -> list[sale_record_refunds.Sale]:
+        """The sales of a refund with no row. With a removed sale on the intent, the stricter rule applies."""
+        if removed.records:
+            return removed.match_new(refund, candidates)
+        return [*self._match_refund_to_payments(refund, candidates)]
 
     def _match_refund_to_payments(self, refund: dict[str, t.Any], candidates: list[Payment]) -> list[Payment]:
         """Return the Payment(s) this refund should apply to. Empty list = no match.

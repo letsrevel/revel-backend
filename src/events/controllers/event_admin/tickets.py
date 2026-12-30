@@ -77,7 +77,7 @@ TicketOrdering = t.Literal[
 # pricing (checkout, box office and unconfirm/confirm all stamp `price_paid` now), so it is a
 # bounded legacy tail, not an ongoing drift. The money-bearing paths — refund ceilings
 # (`ticket_service._resolve_offline_refund_amount`) and the revenue/VAT report
-# (`revenue_aggregation._process_ticket`) — resolve per row and are unaffected.
+# (`revenue_sales.sale_of_offline_ticket`) — resolve per row and are unaffected.
 EFFECTIVE_PRICE_PAID = Coalesce("payment__amount", "price_paid", "tier__price")
 
 # Check-in codes are a bare canonical ticket UUID (36 chars), a series pass QR payload

@@ -20,7 +20,7 @@ from django.utils.translation import gettext_lazy as _
 if t.TYPE_CHECKING:
     from events.models import Event
 
-from django.db.models import Q, QuerySet
+from django.db.models import QuerySet
 from django.utils import timezone
 
 from common.service.vat_utils import calculate_vat_inclusive
@@ -28,16 +28,22 @@ from events.models import (
     MembershipPayment,
     Organization,
     Payment,
-    Refund,
+    PlatformFeeRecord,
     SkippedFiscalDocument,
     Ticket,
     TicketTier,
 )
-from events.service.seating.pricing import recorded_or_resolved_price
+from events.service.revenue_sales import (
+    ZERO,
+    TicketSale,
+    counted_offline_tickets_q,
+    sale_of_offline_ticket,
+    sale_of_payment,
+    sale_of_record,
+)
 from events.service.ticket_number_service import format_ticket_number
 from events.utils import get_organization_timezone
 
-ZERO = Decimal("0.00")
 # Bump whenever the report workbook layout changes, so cached reports regenerate even when no row
 # changed (e.g. the ticket_number column, #1090; the skipped-documents sheet, #1091, renamed in v4;
 # the 0% bucket split from "0% (reverse charge)" in v5, #1244).
@@ -271,22 +277,6 @@ class _CurrencyAcc:
         return self.buckets.setdefault(key, _BucketAcc(vat_rate, f"{vat_rate.normalize():f}%"))
 
 
-def _resolve_payment_vat(payment: Payment, org_rate: Decimal) -> tuple[Decimal, Decimal, Decimal, bool]:
-    """Return (net, vat, rate, reverse_charge) for a payment's gross amount.
-
-    Reverse charge is the checkout's own decision (the billing snapshot), never inferred from a 0%
-    rate: exempt and small-business sales are 0% without being reverse-charged.
-    """
-    snapshot: dict[str, t.Any] = payment.buyer_billing_snapshot or {}
-    reverse_charge = bool(snapshot.get("reverse_charge"))
-    if payment.net_amount is not None and payment.vat_amount is not None and payment.vat_rate is not None:
-        return payment.net_amount, payment.vat_amount, payment.vat_rate, reverse_charge
-    if reverse_charge:
-        return payment.amount, ZERO, ZERO, True
-    breakdown = calculate_vat_inclusive(payment.amount, org_rate)
-    return breakdown.net_amount, breakdown.vat_amount, breakdown.vat_rate, False
-
-
 def _add_sale(
     acc: _CurrencyAcc,
     net: Decimal,
@@ -313,7 +303,7 @@ def _add_refund(acc: _CurrencyAcc, refund_gross: Decimal, rate: Decimal, rc: boo
 
 
 def _online_payments(scope: ReportScope) -> QuerySet[Payment]:
-    # ``refunds`` feeds the per-row refund attribution in _process_payment —
+    # ``refunds`` feeds the per-row refund attribution in sale_of_payment —
     # prefetched here so the pass stays N+1-free.
     qs = (
         Payment.objects.select_related("ticket__event", "ticket__tier")
@@ -330,130 +320,83 @@ def _online_payments(scope: ReportScope) -> QuerySet[Payment]:
 
 
 def _offline_tickets(scope: ReportScope) -> QuerySet[Ticket]:
-    from events.service.offline_payment_state import offline_paid_q
-
-    offline_paid = offline_paid_q()
-    # ``seat`` feeds the per-seat price resolution in _process_ticket when ``price_paid``
+    # ``seat`` feeds the per-seat price resolution in sale_of_offline_ticket when ``price_paid``
     # is NULL on a category-priced tier — joined here so the pass stays N+1-free.
     qs = Ticket.objects.select_related("event", "tier", "seat").filter(
-        Q(offline_paid) | Q(status=Ticket.TicketStatus.CANCELLED, offline_refund_amount__isnull=False),
-        event__organization=scope.org,
-        tier__payment_method__in=[
-            TicketTier.PaymentMethod.OFFLINE,
-            TicketTier.PaymentMethod.AT_THE_DOOR,
-        ],
+        counted_offline_tickets_q(), event__organization=scope.org
     )
     if scope.event_id is not None:
         qs = qs.filter(event_id=scope.event_id)
     return qs
 
 
-def _process_payment(
-    payment: Payment,
+def _ticket_records(scope: ReportScope) -> QuerySet[PlatformFeeRecord]:
+    """The ticket sales that account deletions removed. A deleted event takes its sales out, as for live rows."""
+    qs = (
+        PlatformFeeRecord.objects.select_related("event", "tier")
+        .prefetch_related("refunds")
+        .filter(
+            event__organization=scope.org,
+            sold_at__isnull=False,
+            source__in=[PlatformFeeRecord.Source.TICKET, PlatformFeeRecord.Source.OFFLINE_TICKET],
+        )
+    )
+    if scope.event_id is not None:
+        qs = qs.filter(event_id=scope.event_id)
+    return qs
+
+
+def _ticket_sales(scope: ReportScope) -> t.Iterator[TicketSale]:
+    """Every ticket sale of the scope, once.
+
+    A deletion moves a sale from the live rows to a record. So the live rows are read first: a sale that moves
+    between the reads is then in both, and the record wins.
+    """
+    payments, tickets = list(_online_payments(scope)), list(_offline_tickets(scope))
+    records = {record.pk: record for record in _ticket_records(scope)}
+    yield from (sale_of_payment(payment, scope.org.vat_rate) for payment in payments if payment.pk not in records)
+    yield from (sale_of_offline_ticket(ticket, scope.org) for ticket in tickets if ticket.pk not in records)
+    yield from (sale_of_record(record) for record in records.values())
+
+
+def _process_sale(
+    sale: TicketSale,
     scope: ReportScope,
-    org_rate: Decimal,
     tz: ZoneInfo,
     currencies: dict[str, _CurrencyAcc],
     include_transactions: bool = True,
 ) -> None:
-    currency = payment.currency
-    acc = currencies.setdefault(currency, _CurrencyAcc())
-    net, vat, rate, rc = _resolve_payment_vat(payment, org_rate)
-
-    sale_in = _in_period(_local_date(payment.created_at, tz), scope)
-    # Refunds are attributed per Refund row, not via Payment's denormalized
-    # running total (#865): ``payment.refund_amount`` accumulates across partials
-    # and ``payment.refunded_at`` is overwritten by each one, which would migrate
-    # an earlier period's refund into the latest refund's period on regeneration.
-    # ``succeeded_at`` is the webhook's confirmation stamp; rows predating the
-    # field fall back to ``updated_at`` (last webhook touch).
-    in_period_refunds = [
-        r
-        for r in payment.refunds.all()
-        if r.status == Refund.RefundStatus.SUCCEEDED
-        and _in_period(_local_date(r.succeeded_at or r.updated_at, tz), scope)
-    ]
-    refund_total = sum((r.amount for r in in_period_refunds), ZERO)
+    acc = currencies.setdefault(sale.currency, _CurrencyAcc())
+    sale_in = _in_period(_local_date(sale.sold_at, tz), scope)
+    in_period_refunds = [amount for at, amount in sale.refunds if _in_period(_local_date(at, tz), scope)]
+    refund_total = sum(in_period_refunds, ZERO)
     refund_in = bool(in_period_refunds)
 
     if sale_in:
-        _add_sale(acc, net, vat, payment.amount, rate, rc)
+        _add_sale(acc, sale.net, sale.vat_amount, sale.gross, sale.vat_rate, sale.reverse_charge)
     if refund_in:
-        _add_refund(acc, refund_total, rate, rc)
+        _add_refund(acc, refund_total, sale.vat_rate, sale.reverse_charge)
 
     if (sale_in or refund_in) and include_transactions:
         acc.transactions.append(
             TxnRow(
-                date=_local_date(payment.created_at, tz),
-                payment_id=str(payment.id),
-                event=payment.ticket.event.name,
-                tier=payment.ticket.tier.name if payment.ticket.tier else "",
-                buyer_country=str((payment.buyer_billing_snapshot or {}).get("vat_country_code", "")),
-                reverse_charge=rc,
-                gross=payment.amount,
-                net=net,
-                vat_rate=rate,
-                vat_amount=vat,
-                discount=payment.ticket.discount_amount or ZERO,
-                refund_amount=refund_total if refund_in else ZERO,
-                currency=currency,
-                stripe_session_id=payment.stripe_session_id,
+                date=_local_date(sale.sold_at, tz),
+                payment_id=sale.payment_id,
+                event=sale.event.name,
+                tier=sale.tier,
+                buyer_country=sale.buyer_country,
+                reverse_charge=sale.reverse_charge,
+                gross=sale.gross,
+                net=sale.net,
+                vat_rate=sale.vat_rate,
+                vat_amount=sale.vat_amount,
+                discount=sale.discount,
+                refund_amount=refund_total,
+                currency=sale.currency,
+                stripe_session_id=sale.stripe_session_id,
                 stripe_payout_id="",
-                ticket_number=format_ticket_number(payment.ticket),
-                stripe_payment_intent_id=payment.stripe_payment_intent_id or "",
-            )
-        )
-
-
-def _process_ticket(
-    ticket: Ticket,
-    scope: ReportScope,
-    org_rate: Decimal,
-    tz: ZoneInfo,
-    currencies: dict[str, _CurrencyAcc],
-    include_transactions: bool = True,
-) -> None:
-    currency = ticket.tier.currency if ticket.tier else scope.org.vat_country_code
-    acc = currencies.setdefault(currency, _CurrencyAcc())
-    # ``tier``/``seat`` are joined by _offline_tickets, so this stays one query for the batch.
-    gross = recorded_or_resolved_price(ticket.tier, ticket.seat, ticket.price_paid)
-    breakdown = calculate_vat_inclusive(gross, org_rate)
-
-    sale_in = _in_period(_local_date(ticket.created_at, tz), scope)
-    # A zero ``offline_refund_amount`` marks a paid ticket cancelled with the money kept
-    # (#1010): it keeps the sale in the report but is not a refund.
-    refund_in = (
-        ticket.status == Ticket.TicketStatus.CANCELLED
-        and bool(ticket.offline_refund_amount)
-        and ticket.cancelled_at is not None
-        and _in_period(_local_date(ticket.cancelled_at, tz), scope)
-    )
-
-    if sale_in:
-        _add_sale(acc, breakdown.net_amount, breakdown.vat_amount, gross, org_rate, False)
-    if refund_in and ticket.offline_refund_amount is not None:
-        _add_refund(acc, ticket.offline_refund_amount, org_rate, False)
-
-    if (sale_in or refund_in) and include_transactions:
-        acc.transactions.append(
-            TxnRow(
-                date=_local_date(ticket.created_at, tz),
-                payment_id=f"offline:{ticket.id}",
-                event=ticket.event.name,
-                tier=ticket.tier.name if ticket.tier else "",
-                buyer_country=scope.org.vat_country_code,
-                reverse_charge=False,
-                gross=gross,
-                net=breakdown.net_amount,
-                vat_rate=org_rate,
-                vat_amount=breakdown.vat_amount,
-                discount=ticket.discount_amount or ZERO,
-                refund_amount=(ticket.offline_refund_amount or ZERO) if refund_in else ZERO,
-                currency=currency,
-                stripe_session_id="",
-                stripe_payout_id="",
-                ticket_number=format_ticket_number(ticket),
-                stripe_payment_intent_id="",
+                ticket_number=sale.ticket_number,
+                stripe_payment_intent_id=sale.stripe_payment_intent_id,
             )
         )
 
@@ -485,14 +428,46 @@ def _membership_payments(scope: ReportScope) -> QuerySet[MembershipPayment]:
     )
 
 
+def _membership_records(scope: ReportScope) -> QuerySet[PlatformFeeRecord]:
+    """The membership payments that account deletions removed — empty for an event-scoped report."""
+    if scope.event_id is not None:
+        return PlatformFeeRecord.objects.none()
+    return PlatformFeeRecord.objects.filter(
+        organization=scope.org, source=PlatformFeeRecord.Source.MEMBERSHIP, sold_at__isnull=False
+    )
+
+
+def _member_and_plan(payment: MembershipPayment | PlatformFeeRecord) -> tuple[str, str, str]:
+    """The member email, the member name and the plan. A record has no person."""
+    if isinstance(payment, PlatformFeeRecord):
+        return "", "", payment.item_name
+    subscription = payment.subscription
+    # Account-less subscription (#1874): the member is the register entry.
+    if subscription.user is not None:
+        return subscription.user.email, subscription.user.get_display_name(), subscription.plan.name
+    if subscription.record is not None:
+        return subscription.record.email, subscription.record.full_name, subscription.plan.name
+    return "", "", subscription.plan.name
+
+
 def _aggregate_memberships(scope: ReportScope, *, include_transactions: bool = True) -> dict[str, _MembershipAcc]:
     """Single pass over membership payments; returns accumulators keyed by currency."""
     tz = organization_timezone(scope.org)
     currencies: dict[str, _MembershipAcc] = {}
-    for payment in _membership_payments(scope):
+    # Live rows first, then the records, as in _ticket_sales.
+    live = list(_membership_payments(scope))
+    records = {record.pk: record for record in _membership_records(scope)}
+    payments: list[MembershipPayment | PlatformFeeRecord] = [p for p in live if p.pk not in records]
+    payments.extend(records.values())
+    for payment in payments:
         # ``occurred_at`` is the real hand-over date for backfilled rows (see the
         # model's help_text); ``created_at`` is the fallback, as on the ticket side.
-        sale_date = _local_date(payment.occurred_at or payment.created_at, tz)
+        sold_at = (
+            payment.sold_at or payment.paid_at
+            if isinstance(payment, PlatformFeeRecord)
+            else payment.occurred_at or payment.created_at
+        )
+        sale_date = _local_date(sold_at, tz)
         refund_date = _local_date(payment.refunded_at, tz) if payment.refunded_at is not None else None
         sale_in = _in_period(sale_date, scope)
         refund_in = bool(payment.refund_amount and refund_date is not None and _in_period(refund_date, scope))
@@ -506,13 +481,7 @@ def _aggregate_memberships(scope: ReportScope, *, include_transactions: bool = T
         if refund_in and payment.refund_amount:
             acc.refunded += payment.refund_amount
         if include_transactions:
-            subscription = payment.subscription
-            # Account-less subscription (#1874): the member is the register entry.
-            if subscription.user is not None:
-                member_email, member_name = subscription.user.email, subscription.user.get_display_name()
-            else:
-                member_email = subscription.record.email if subscription.record else ""
-                member_name = subscription.record.full_name if subscription.record else ""
+            member_email, member_name, plan = _member_and_plan(payment)
             acc.transactions.append(
                 MembershipTxnRow(
                     # A recurring subscription routinely straddles a period boundary. When the
@@ -524,7 +493,7 @@ def _aggregate_memberships(scope: ReportScope, *, include_transactions: bool = T
                     payment_id=str(payment.id),
                     member_email=member_email,
                     member_name=member_name,
-                    plan=subscription.plan.name,
+                    plan=plan,
                     gross=payment.amount,
                     currency=payment.currency,
                     status=payment.status,
@@ -605,16 +574,11 @@ def _currency_section(currency: str, acc: _CurrencyAcc) -> CurrencySection | Non
 def _aggregate(scope: ReportScope, *, include_transactions: bool = True) -> dict[UUID, _EventAgg]:
     """Single per-row pass; returns per-event accumulators keyed by event id."""
     tz = organization_timezone(scope.org)
-    org_rate = scope.org.vat_rate
     events: dict[UUID, _EventAgg] = {}
-    for payment in _online_payments(scope):
-        ev = payment.ticket.event
+    for sale in _ticket_sales(scope):
+        ev = sale.event
         agg = events.setdefault(ev.id, _EventAgg(ev.id, ev.name, ev.start))
-        _process_payment(payment, scope, org_rate, tz, agg.currencies, include_transactions)
-    for ticket in _offline_tickets(scope):
-        ev = ticket.event
-        agg = events.setdefault(ev.id, _EventAgg(ev.id, ev.name, ev.start))
-        _process_ticket(ticket, scope, org_rate, tz, agg.currencies, include_transactions)
+        _process_sale(sale, scope, tz, agg.currencies, include_transactions)
     return events
 
 
@@ -644,7 +608,7 @@ def build_revenue_report_data(scope: ReportScope) -> RevenueReportData:
 
 
 def compute_revenue_data_hash(scope: ReportScope) -> str:
-    """SHA-256 over in-scope payment, offline-ticket and membership rows for cache invalidation."""
+    """SHA-256 over in-scope payment, offline-ticket, membership and sale-record rows for cache invalidation."""
     parts: list[str] = []
     for payment in _online_payments(scope).order_by("id"):
         parts.append(
@@ -682,6 +646,9 @@ def compute_revenue_data_hash(scope: ReportScope) -> str:
                 ]
             )
         )
+    for records in (_ticket_records(scope), _membership_records(scope)):
+        # A late refund also writes the record, so ``updated_at`` moves with it.
+        parts.extend(f"record:{record.id}|{record.updated_at.isoformat()}" for record in records.order_by("id"))
     # ``updated_at`` moves when the organizer resolves a document.
     parts.extend(f"skipped:{doc.id}|{doc.updated_at.isoformat()}" for doc in _skipped_documents(scope))
     scope_key = (

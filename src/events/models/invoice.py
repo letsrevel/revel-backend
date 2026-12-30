@@ -4,6 +4,8 @@ from django.db import models
 from common.fields import ProtectedFileField
 from common.models import EmailDeliverableMixin, TimeStampedModel
 
+from .refund import Refund
+
 
 class PlatformFeeInvoice(EmailDeliverableMixin, TimeStampedModel):
     """Monthly platform fee invoice for an organization.
@@ -134,17 +136,20 @@ class PlatformFeeCreditNote(TimeStampedModel):
 
 
 class PlatformFeeRecord(TimeStampedModel):
-    """The platform fee of a ticket or membership payment that an account deletion removed.
+    """A sale that an account deletion removed: its platform fee, and what the organizer's revenue needs.
 
     The platform fee invoice, the referral payout and the operator fee totals count these rows with the
-    payments. The ``id`` is the pk of the removed payment. A record has no name, email address or user id. It
-    keeps the reference to the payment, so Stripe or a kept attendee invoice can still link it to a person:
-    treat it as personal data.
+    payments. The revenue pages and the report count the rows that have ``sold_at``. The ``id`` is the pk of the
+    removed payment, or of the removed ticket for an offline sale. A record has no name, email address or user
+    id. It keeps the reference to the payment and to the ticket, so Stripe or a kept attendee invoice can still
+    link it to a person: treat it as personal data.
     """
 
     class Source(models.TextChoices):
         TICKET = "ticket"
         MEMBERSHIP = "membership"
+        # Offline and at the door. It has no fee, so the fee readers must ignore it.
+        OFFLINE_TICKET = "offline_ticket"
 
     class Status(models.TextChoices):
         SUCCEEDED = "succeeded"
@@ -174,11 +179,74 @@ class PlatformFeeRecord(TimeStampedModel):
     stripe_payment_intent_id = models.CharField(max_length=255, blank=True, default="", db_index=True)
     stripe_invoice_id = models.CharField(max_length=255, blank=True, default="")
 
+    # The sale. Rows written before these columns existed hold the fee only.
+    sold_at = models.DateTimeField(
+        null=True, blank=True, help_text="The sale date of the revenue report. Empty: the row holds only a fee."
+    )
+    # No database constraint on these two links: the previous release does not know them, so its delete of an
+    # event or a tier would fail on them. The insert also takes no lock on the event and the tier.
+    event = models.ForeignKey(
+        "events.Event",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="sale_records",
+        db_constraint=False,
+    )
+    tier = models.ForeignKey(
+        "events.TicketTier",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="sale_records",
+        db_constraint=False,
+    )
+    event_end = models.DateTimeField(
+        null=True, blank=True, help_text="End of the event at the deletion. Used when the event is gone."
+    )
+    item_name = models.CharField(
+        max_length=255, blank=True, default="", db_default="", help_text="The event, or the membership plan."
+    )
+    tier_name = models.CharField(max_length=255, blank=True, default="", db_default="")
+    ticket_id = models.UUIDField(null=True, blank=True, help_text="The id of the ticket. Not a link.")
+    ticket_number = models.CharField(max_length=64, blank=True, default="", db_default="")
+    stripe_session_id = models.CharField(max_length=255, blank=True, default="", db_default="")
+
+    net_amount = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    vat_amount = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    vat_rate = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    reverse_charge = models.BooleanField(default=False, db_default=False)
+    buyer_country = models.CharField(max_length=10, blank=True, default="", db_default="")
+    discount_amount = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    refunded_at = models.DateTimeField(null=True, blank=True)
+
     class Meta:
+        verbose_name = "sale record"
         ordering = ["-paid_at"]
         indexes = [
             models.Index(fields=["organization", "paid_at"], name="idx_fee_record_org_paid"),
         ]
 
     def __str__(self) -> str:
-        return f"Platform fee record {self.id} ({self.platform_fee} {self.currency})"
+        return f"Sale record {self.id} ({self.amount} {self.currency})"
+
+
+class SaleRecordRefund(TimeStampedModel):
+    """One refund of an online ticket sale in :class:`PlatformFeeRecord`.
+
+    The ``id`` is the pk of the removed ``Refund``. A sale can have several refunds in different periods, so
+    the revenue report needs each one with its date.
+    """
+
+    record = models.ForeignKey(PlatformFeeRecord, on_delete=models.CASCADE, related_name="refunds")
+    amount = models.DecimalField(max_digits=10, decimal_places=2)
+    currency = models.CharField(max_length=3)
+    status = models.CharField(max_length=20, choices=Refund.RefundStatus.choices)
+    succeeded_at = models.DateTimeField(null=True, blank=True, help_text="The refund counts in this period.")
+    stripe_refund_id = models.CharField(max_length=255, blank=True, default="", db_index=True)
+
+    class Meta:
+        ordering = ["created_at"]
+
+    def __str__(self) -> str:
+        return f"Refund {self.id} ({self.status}) of sale record {self.record_id}"

@@ -828,6 +828,8 @@ class StripeEventHandler(SubscriptionWebhookHandlersMixin, TicketRefundHandlersM
         if membership_payment is not None:
             self._handle_subscription_refund(event, membership_payment)
             return
+        if self._handle_removed_membership_refund(event, payment_intent_id):
+            return
 
         self._handle_ticket_refunds(event, payment_intent_id)
 

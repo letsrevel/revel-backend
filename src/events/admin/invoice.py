@@ -8,7 +8,7 @@ from django.http import HttpRequest
 from django.urls import reverse
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
-from unfold.admin import ModelAdmin
+from unfold.admin import ModelAdmin, TabularInline
 
 from common.signing import get_file_url
 from events import models
@@ -166,15 +166,30 @@ class PlatformFeeCreditNoteAdmin(ModelAdmin):  # type: ignore[misc]
         return str(obj.fee_gross)
 
 
+class SaleRecordRefundInline(TabularInline):  # type: ignore[misc]
+    """The refunds of a sale record, read-only."""
+
+    model = models.SaleRecordRefund
+    extra = 0
+    can_delete = False
+    fields = ["id", "amount", "currency", "status", "succeeded_at", "stripe_refund_id"]
+    readonly_fields = fields
+
+    def has_add_permission(self, request: HttpRequest, obj: models.PlatformFeeRecord | None = None) -> bool:
+        """Only the account deletion and the refund webhook write these rows."""
+        return False
+
+
 @admin.register(models.PlatformFeeRecord)
 class PlatformFeeRecordAdmin(NoOwnDeleteMixin, ModelAdmin, OrganizationLinkMixin):  # type: ignore[misc]
-    """Read-only admin for the platform fees of removed payments.
+    """Read-only admin for the sales (and their platform fees) that an account deletion removed.
 
     A record has no name, but it keeps the reference to the payment: treat it as personal data.
     """
 
-    list_display = ["id", "organization_link", "source", "status", "platform_fee", "currency", "paid_at"]
+    list_display = ["id", "organization_link", "source", "status", "amount", "platform_fee", "currency", "paid_at"]
     list_select_related = ["organization"]
+    inlines = [SaleRecordRefundInline]
     list_filter = ["source", "status", "currency"]
     search_fields = ["id", "organization__name", "stripe_payment_intent_id"]
     date_hierarchy = "paid_at"
