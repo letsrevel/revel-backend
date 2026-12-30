@@ -223,6 +223,7 @@ class DashboardController(UserAwareController):
         # full() select costs ~600ms of Postgres *planning* time per request (#880).
         qs = (
             models.Ticket.objects.full()
+            .without_checkboxes()
             .user_facing()
             .with_group_members()
             .filter(user=self.user())

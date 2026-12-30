@@ -49,6 +49,7 @@ SECTIONS = (
     "tickets",
     "payments",
     "rsvps",
+    "checkbox_acceptances",
     "invitations",
     "event_questionnaire_submissions",
     "event_bookmarks",

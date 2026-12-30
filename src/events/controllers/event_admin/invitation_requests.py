@@ -48,7 +48,11 @@ class EventAdminInvitationRequestsController(EventAdminBaseController):
         By default shows all requests. Use ?status=pending to filter by status.
         """
         self.get_one(event_id)
-        qs = models.EventInvitationRequest.objects.select_related("user", "event").filter(event_id=event_id)
+        qs = (
+            models.EventInvitationRequest.objects.select_related("user", "event")
+            .defer("event__checkboxes")
+            .filter(event_id=event_id)
+        )
         return params.filter(qs).distinct()
 
     @route.post(

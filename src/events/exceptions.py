@@ -1,6 +1,7 @@
 import enum
 import typing as t
 from datetime import datetime
+from uuid import UUID
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils.translation import gettext_lazy as _
@@ -10,6 +11,7 @@ if t.TYPE_CHECKING:
     from django_stubs_ext import StrPromise
 
     from events.models import Organization
+    from events.models.checkbox import CheckboxAnswer
 
 
 class InvalidResourceStateError(DjangoValidationError):
@@ -22,6 +24,11 @@ class GuestEmailConfirmationRequired(Exception):
     Raised inside the checkout's atomic block, so every write the attempt made rolls back. Internal: the guest
     checkout turns it into the ordinary "check your email" response; it never reaches a client.
     """
+
+    def __init__(self, checkbox_answers: list["CheckboxAnswer"]) -> None:
+        """Carry the checkbox entries (#2071), checked under the row locks, for the confirmation token."""
+        self.checkbox_answers = checkbox_answers
+        super().__init__()
 
 
 class AlreadyMemberError(Exception):
@@ -258,6 +265,52 @@ class GuestCartTooLargeError(GuestActionError):
 
     code = GuestActionErrorCode.CART_TOO_LARGE
     message = _("Your cart is too large for guest checkout. Please log in or split your purchase.")
+
+
+class CheckboxErrorCode(str, enum.Enum):
+    """Stable discriminators for refused checkbox answers (#2071). Renaming a value is a breaking change."""
+
+    REQUIRED = "checkbox_required"
+    DUPLICATE = "checkbox_duplicate"
+    CHANGED = "checkbox_changed"
+
+
+class CheckboxError(Exception):
+    """Base for a purchase or RSVP refused because of its checkbox answers.
+
+    The handler renders ``message`` (lazy, so it is in the request's language), ``code`` and the ids.
+    """
+
+    code: t.ClassVar[CheckboxErrorCode]
+    message: t.ClassVar["StrPromise"]
+    status_code: t.ClassVar[int] = 400
+
+    def __init__(self, checkbox_ids: t.Iterable[UUID]) -> None:
+        """Store the ids of the boxes concerned."""
+        self.checkbox_ids = list(checkbox_ids)
+        super().__init__(self.code.value)
+
+
+class CheckboxRequiredError(CheckboxError):
+    """A required box is missing or not accepted."""
+
+    code = CheckboxErrorCode.REQUIRED
+    message = _("Please accept all required checkboxes.")
+
+
+class CheckboxDuplicateError(CheckboxError):
+    """The same id was sent twice in one list."""
+
+    code = CheckboxErrorCode.DUPLICATE
+    message = _("A checkbox was sent more than once.")
+
+
+class CheckboxChangedError(CheckboxError):
+    """An id is not current: the box was edited or removed."""
+
+    code = CheckboxErrorCode.CHANGED
+    message = _("The checkboxes have changed. Please load the page again and check them.")
+    status_code = 409
 
 
 class MembershipApprovalRefusalCode(str, enum.Enum):

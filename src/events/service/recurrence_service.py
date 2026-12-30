@@ -62,6 +62,7 @@ PROPAGATABLE_FIELDS = frozenset(
         "address",
         "location",
         "visibility_settings",
+        "checkboxes",
     }
 )
 

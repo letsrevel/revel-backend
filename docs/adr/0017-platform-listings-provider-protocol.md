@@ -96,6 +96,9 @@ Policy decisions baked into the protocol and the sync/reconcile services:
 
 ## Amendments
 
+!!! note "Amended 2026-12-29"
+    **A required checkbox keeps a sale inside Revel** (#2071). A sale on the platform asks no checkbox. An event with a required checkbox does not fit an outside platform (`EVENT_REQUIRED_CHECKBOX`), with the same effects as an admission questionnaire. A tier with one is not synced. For a tier that is already listed, this counts from the next push. The reason `TIER_REQUIRED_CHECKBOX` comes after `TIER_GRANTS_MEMBERSHIP` and before `TIER_PURCHASE_RESTRICTED` in the order below.
+
 !!! note "Amended 2026-11"
     - **Only public tiers are listed externally** (#1332). A tier whose `purchasable_by` is not `public` (members, invitees, invited-and-members, non-members) is no longer synced, because the external platform cannot enforce those rules. The mapper reports such a tier as not listed (`TIER_PURCHASE_RESTRICTED`).
     - **Tiers that grant a day membership are not synced.** A sale on the platform creates no Revel ticket, so it could never grant the membership (`TIER_GRANTS_MEMBERSHIP`).

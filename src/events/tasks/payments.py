@@ -13,7 +13,7 @@ from django.db.models.functions import Greatest
 from django.utils import timezone
 
 from events.models import HeldSeriesPass, Payment, Refund, Ticket, TicketTier
-from events.service import discount_code_service
+from events.service import checkbox_cleanup, discount_code_service
 
 logger = structlog.get_logger(__name__)
 
@@ -200,7 +200,9 @@ def cleanup_expired_payments() -> int:
         Payment.objects.filter(pk__in=payment_ids_to_delete).delete()
 
         # Now delete the associated pending tickets
-        Ticket.objects.filter(pk__in=ticket_ids_to_delete, status=Ticket.TicketStatus.PENDING).delete()
+        checkbox_cleanup.delete_abandoned_tickets(
+            Ticket.objects.filter(pk__in=ticket_ids_to_delete, status=Ticket.TicketStatus.PENDING)
+        )
 
     logger.info(f"Successfully cleaned up {len(payment_ids_to_delete)} expired payments.")
     return len(payment_ids_to_delete)

@@ -332,10 +332,10 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - reference: `docs/architecture/eligibility-pipeline.md` ("One ticket over the limit").
 
 ## A Revel draft neither stops nor starts an outside sale
-- behaviour: a live platform listing of a draft event keeps selling, because an imported event starts as a draft while its sale runs on the platform. The import sets public or unlisted visibility from the platform, so to publish the event keeps the sale. When the organizer chose private visibility, to publish it stops the sale. A push of the draft leaves hidden ticket classes hidden, also when the tier is no longer paused in Revel, until the organizer resumes the listing or opens the event.
+- behaviour: a live platform listing of a draft event keeps selling, because an imported event starts as a draft while its sale runs on the platform. The import sets public or unlisted visibility from the platform, so to publish the event keeps the sale. When the organizer chose private visibility or added a required event checkbox, to publish it stops the sale. A push of the draft leaves hidden ticket classes hidden, also when the tier is no longer paused in Revel, until the organizer resumes the listing or opens the event.
 - behaviour: a tier that the import paused (`TierLink.paused_by_import`) stays on sale outside until the organizer pauses the listing, or resumes the tier and pauses it again. A tier that is skipped only for `tier_no_capacity` keeps its class on the platform. A push does not change or delete that class, but it can hide or show it.
 - behaviour: a class that is not free and has no price is not imported. Like every class that Revel does not manage, it stays on sale on the platform after a stop, and the report names it.
-- boundary: a live listing of a non-draft event that is private, members-only, hidden, closed, cancelled or screened by a questionnaire and is never stopped is a valid finding (a cancelled event with auto-sync on is cancelled by the push).
+- boundary: a live listing of a non-draft event that is private, members-only, hidden, closed, cancelled screened by a questionnaire or with a required event checkbox, and is never stopped is a valid finding (a cancelled event with auto-sync on is cancelled by the push).
 - reference: ADR-0017 (amendment 2026-12-28).
 
 ## `name_check_pending` does not read the account
@@ -353,3 +353,13 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - behaviour: a "yes" that staff record in the seconds before the task runs becomes "no". A second new entry that matches the same person ends the "yes" again. If the task is lost, the "yes" stays until staff change it. A phone number change of an account does not start the task, and neither does a verified email or Telegram connect that matches only an entry linked to another account.
 - boundary: a new ban by one of the two ways (blacklist entry, BANNED on the member page) that does not start the task, a place that is not given to the waitlist, or a person who can say "yes" themselves after the ban is a valid finding.
 - reference: `docs/architecture/waitlist.md` ("After a ban").
+
+## Checkbox answers: who is asked, and when
+- behaviour: a guest confirmation by email stores the answers of the request and does not check the current checkboxes. A box that was added, edited or made required in the hour of the link does not block it. A token from before #2071 has no answers, so a required box refuses it.
+- behaviour: box office sales and comps, staff RSVPs and pass tickets issued after the purchase have no answers and are never refused for a required box. An optional box that the client does not send passes and is not stored.
+- behaviour: a repeated "yes" with an account needs no answers when the newest stored ones accept every box required now. A guest "yes" is always asked.
+- behaviour: OAuth apps with the scope of the route see `has_checkbox_answers` on tickets and RSVPs. The answers are `null` for them.
+- behaviour: register copies of the answers stay after the ticket, the event or the account is deleted, like the other acceptance evidence.
+- behaviour: a required checkbox that is added to a tier with a live outside listing counts from the next push. With auto-sync off, the class stays on sale until the organizer pushes, as for the other tier-level listing rules. A required checkbox on the event stops the sale at once.
+- boundary: a self-service path that issues a ticket or saves a "yes" past a required box, a stored text that comes from the request, an answer that changes after it is stored, or an answer in a list, an app token response or an MCP tool is a valid finding.
+- reference: `docs/architecture/checkboxes.md`.

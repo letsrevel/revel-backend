@@ -9992,3 +9992,21 @@ msgstr "Der Verkauf konnte nicht gestoppt werden. Auf der Plattform sind weiterh
 
 msgid "Ticket sales on the platform are stopped."
 msgstr "Der Ticketverkauf auf der Plattform ist gestoppt."
+
+msgid "A checkbox was sent more than once."
+msgstr "Ein Kontrollkästchen wurde mehr als einmal gesendet."
+
+msgid "Checkbox Answers"
+msgstr "Antworten zu Kontrollkästchen"
+
+msgid "Please accept all required checkboxes."
+msgstr "Bitte akzeptiere alle erforderlichen Kontrollkästchen."
+
+msgid "The checkboxes have changed. Please load the page again and check them."
+msgstr "Die Kontrollkästchen haben sich geändert. Bitte lade die Seite neu und prüfe sie."
+
+msgid "Not listed: this ticket has a required checkbox, which can only be answered on Revel."
+msgstr "Nicht gelistet: Dieses Ticket hat ein erforderliches Kontrollkästchen, das nur auf Revel beantwortet werden kann."
+
+msgid "Events with a required checkbox cannot be listed externally."
+msgstr "Events mit einem erforderlichen Kontrollkästchen können nicht extern gelistet werden."

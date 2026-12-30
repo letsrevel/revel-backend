@@ -216,11 +216,13 @@ def delete_series_pass(series_pass: SeriesPass) -> None:
         raise SeriesPassHasHoldersError(str(_("Cannot delete a series pass with historical holder records."))) from exc
 
 
+@transaction.atomic
 def remove_tier_link(series_pass: SeriesPass, tier_link: SeriesPassTierLink) -> None:
     """Remove a covered event from a SeriesPass, provided no non-cancelled holder exists.
 
     Removing coverage from a pass already sold to someone would orphan their
-    materialized ticket for that event, so it's blocked in v1.
+    materialized ticket for that event, so it's blocked in v1. The pass row is locked before the holder
+    check: a purchase in flight commits first, and then its holder refuses the removal (#2071).
 
     Args:
         series_pass: The SeriesPass the link belongs to.
@@ -229,6 +231,7 @@ def remove_tier_link(series_pass: SeriesPass, tier_link: SeriesPassTierLink) -> 
     Raises:
         SeriesPassHasHoldersError: If any held pass (other than CANCELLED) exists.
     """
+    lock_for_tier_links([series_pass.pk], (), ())
     if series_pass.held_passes.exclude(status=HeldSeriesPass.HeldSeriesPassStatus.CANCELLED).exists():
         raise SeriesPassHasHoldersError(
             str(_("Cannot remove coverage from a series pass with active or pending holders."))

@@ -67,7 +67,12 @@ class OrganizationAdminMemberRegisterController(OrganizationAdminBaseController)
             raise HttpError(400, str(_("Use either active_on or active_at, not both.")))
         organization = self.get_one(slug)
         qs = models.MembershipRecord.objects.filter(organization=organization).select_related("tier")
-        qs = qs.with_note_flag().with_access_state().prefetch_related(name_check.entries_prefetch())
+        qs = (
+            qs.defer("accepted_checkboxes")
+            .with_note_flag()
+            .with_access_state()
+            .prefetch_related(name_check.entries_prefetch())
+        )
         qs = params.filter_scope(params.filter(qs))
         if params.active_on is not None:
             qs = qs.active_during(*get_organization_day_bounds(organization, params.active_on))
@@ -93,11 +98,11 @@ class OrganizationAdminMemberRegisterController(OrganizationAdminBaseController)
     @route.get(
         "/member-register/{record_id}",
         url_name="get_member_register_record",
-        response={200: schema.MembershipRecordSchema, 404: ErrorDetail},
+        response={200: schema.MembershipRecordDetailSchema, 404: ErrorDetail},
         throttle=UserDefaultThrottle(),
     )
     def get_member_register_record(self, slug: str, record_id: UUID) -> models.MembershipRecord:
-        """Get one register entry."""
+        """Get one register entry, with its copy of the checkbox answers."""
         return self._get_record(slug, record_id)
 
     @route.post(

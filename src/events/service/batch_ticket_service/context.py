@@ -9,12 +9,14 @@ from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
 
 from accounts.models import RevelUser
-from events.models import Event, TicketAttribution, TicketTier
+from events.models import CheckboxAcceptance, Event, TicketAttribution, TicketTier
 from events.models.discount_code import DiscountCode
 from events.schema import TicketPurchaseItem
+from events.schema.checkbox import CheckboxAnswerInput
 
 if t.TYPE_CHECKING:
     from events.service.attendee_vat_service import BuyerVATContext
+    from events.service.checkbox_service import ConfirmedAnswers
 
 
 @dataclasses.dataclass
@@ -26,6 +28,7 @@ class CartGroup:
     pwyc_amount: Decimal | None = None
     price_category_id: UUID | None = None
     accessible_required: bool = False
+    checkboxes: list[CheckboxAnswerInput] = dataclasses.field(default_factory=list)  # the boxes of this tier
 
 
 def assert_pwyc_amount(group: CartGroup) -> None:
@@ -203,6 +206,8 @@ class BatchTicketContext:
         discount_valid_tier_ids: set[UUID] | None = None,
         attribution: TicketAttribution | None = None,
         unconfirmed_guest: bool = False,
+        checkbox_answers: list[CheckboxAnswerInput] | None = None,
+        confirmed_answers: "ConfirmedAnswers | None" = None,
     ) -> None:
         """Initialize the batch ticket service.
 
@@ -231,6 +236,10 @@ class BatchTicketContext:
                 checkout, #1430). Stamped on every ticket as provenance; ``create_batch`` then
                 raises ``GuestEmailConfirmationRequired`` instead of issuing a cart that is not
                 an ONLINE paid one.
+            checkbox_answers: The buyer's answers to the boxes of the event (#2071). The answers to the boxes
+                of a tier are on its ``CartGroup``.
+            confirmed_answers: Answers of all boxes, checked at an earlier request (guest confirmation). They
+                are stored as they are: the current boxes are not checked, and the answers above are not read.
 
         Raises:
             TypeError: If ``user`` is missing, or if ``tier``/``groups`` aren't
@@ -262,6 +271,10 @@ class BatchTicketContext:
         self.price_category_id = price_category_id
         self.attribution = attribution
         self.unconfirmed_guest = unconfirmed_guest
+        self.checkbox_answers = checkbox_answers or []
+        self.confirmed_answers = confirmed_answers
+        # Set by create_batch before it writes the tickets; stays None for a box office sale.
+        self.checkbox_acceptance: CheckboxAcceptance | None = None
         self._reserve_buyer_vat: "BuyerVATContext | None" = None
 
     def _dc_for(self, tier: TicketTier) -> DiscountCode | None:

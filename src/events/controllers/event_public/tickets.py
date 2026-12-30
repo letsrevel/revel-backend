@@ -53,7 +53,7 @@ class EventPublicTicketsController(EventPublicBaseController):
     @route.get(
         "/{uuid:event_id}/tickets/tiers",
         url_name="tier_list",
-        response={200: list[schema.TicketTierSchema]},
+        response={200: list[schema.EventTicketTierSchema]},
     )
     def list_tiers(self, event_id: UUID) -> list[models.TicketTier]:
         """Get all visible ticket tiers for this event.
@@ -70,6 +70,7 @@ class EventPublicTicketsController(EventPublicBaseController):
         visible_tiers = list(
             models.TicketTier.objects.for_visible_event(event, user, event_token=event_token)
             .select_related("event__organization", "event__city")
+            .defer("event__checkboxes")  # ``tier.event`` is replaced below
             .with_venue_and_sector()
             .distinct()
             .order_by("display_order", "name")
@@ -140,10 +141,10 @@ class EventPublicTicketsController(EventPublicBaseController):
         url_name="multi_tier_checkout",
         response={
             200: schema.BatchCheckoutResponse,
-            400: EventUserEligibility | ErrorDetail,
+            400: EventUserEligibility | ErrorDetail | schema.CheckboxErrorSchema,
             404: ErrorDetail,
-            # A cart sector deleted during the checkout (#1810).
-            409: ErrorDetail,
+            # A cart sector deleted during the checkout (#1810), or a changed checkbox.
+            409: schema.CheckboxErrorSchema | ErrorDetail,
             # Paid cart for an organizer whose country blocks paid ticketing (EU layer 1).
             422: ErrorDetail,
         },
@@ -197,6 +198,7 @@ class EventPublicTicketsController(EventPublicBaseController):
                 pwyc_amount=g.pwyc_amount,
                 price_category_id=g.price_category_id,
                 accessible_required=g.accessible_required,
+                checkboxes=g.checkboxes,
             )
             for g in payload.items
         ]
@@ -216,6 +218,7 @@ class EventPublicTicketsController(EventPublicBaseController):
             discount_code=dc,
             discount_valid_tier_ids=valid_tier_ids,
             attribution=payload.attribution,
+            checkbox_answers=payload.checkboxes,
         )
         result = service.create_batch(billing_info=payload.billing_info)
 

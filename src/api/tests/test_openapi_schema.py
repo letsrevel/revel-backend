@@ -136,6 +136,7 @@ RESPONSE_MESSAGE_ERROR_ALLOWLIST = {(path, "400") for path in RESPONSE_MESSAGE_4
 KNOWN_400_COMPONENTS = {
     "AlreadyMemberErrorSchema",
     "AuthorizationErrorResponse",
+    "CheckboxErrorSchema",
     "CheckInWindowErrorSchema",
     "EmailChangeErrorSchema",
     "InvitationRequiredErrorSchema",
@@ -236,7 +237,7 @@ def test_eligibility_endpoints_also_declare_the_detail_shape() -> None:
         "/api/events/{event_id}/rsvp/{answer}",
         "/api/events/{event_id}/checkout",
     ):
-        assert declared[(path, "post")] == {"EventUserEligibility", "ErrorDetail"}, path
+        assert declared[(path, "post")] == {"EventUserEligibility", "ErrorDetail", "CheckboxErrorSchema"}, path
 
 
 def test_update_event_status_declares_field_errors_and_detail_at_400() -> None:
@@ -263,8 +264,9 @@ def test_checkout_series_pass_declares_every_answerable_status() -> None:
     """
     declared = _declared_error_schemas(lambda s: s in {"403", "404", "409", "429"})
     path = "/api/series-passes/{pass_id}/checkout"
-    for status in ("403", "404", "409", "429"):
+    for status in ("403", "404", "429"):
         assert declared[(path, "post", status)] == {"ErrorDetail"}, status
+    assert declared[(path, "post", "409")] == {"ErrorDetail", "CheckboxErrorSchema"}
 
 
 def test_guest_endpoints_declare_the_coded_error_shape() -> None:
@@ -279,7 +281,12 @@ def test_guest_endpoints_declare_the_coded_error_shape() -> None:
         "/api/events/{event_id}/rsvp/{answer}/public",
         "/api/events/{event_id}/checkout/public",
     ):
-        assert declared[(path, "post")] == {"EventUserEligibility", "ErrorDetail", "GuestActionErrorSchema"}, path
+        assert declared[(path, "post")] == {
+            "EventUserEligibility",
+            "ErrorDetail",
+            "GuestActionErrorSchema",
+            "CheckboxErrorSchema",
+        }, path
 
 
 def test_wallet_endpoints_declare_both_503_shapes() -> None:

@@ -97,6 +97,10 @@ Tickets issued here (and on offline confirmation) go through `day_membership_ser
 !!! danger "Lock ordering invariant: pass row, then tiers pk-ordered, then events pk-ordered"
     Batch checkout locks tier before event, so the pass flows lock covered `Event` rows last. Every writer that touches pass + tier counters — purchase, whole-pass cancel, offline confirm, backfill, the extension task, all four expiry routes — takes the pass/held-pass row lock **before** the pk-ordered tier locks, and (purchase, backfill, extension) takes event locks after the tiers. Keep this order in any new code path or you introduce a deadlock.
 
+### Checkboxes
+
+The buyer answers the [checkboxes](checkboxes.md) of all covered events and tiers that get a ticket now (#2071). The quote has one list, `checkboxes`, with each different text once; a text is required when any of them requires it. The list is empty when the pass is not purchasable. The purchase reads the boxes again under the tier and event locks and checks the answers before it creates the held pass. `remove_tier_link` locks the pass row before its holder check, so it cannot remove a covered event during a purchase. `CheckboxAcceptance.held_pass` keeps one entry for each event and tier. A ticket that is issued later has no answers.
+
 ### Offline confirmation
 
 `confirm_held_pass_payment` (admin endpoint) flips pass + tickets PENDING→ACTIVE under a re-lock with a status re-check (double-confirm safe). Per-ticket `price_paid` is set by splitting `held_pass.price_paid` across tickets with `distribute_amount_across_items` in deterministic `(event.start, pk)` order.

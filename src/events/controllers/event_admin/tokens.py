@@ -193,8 +193,14 @@ class EventAdminTokensController(EventAdminBaseController):
         qs = (
             models.EventToken.objects.filter(event_id=event_id)
             .select_related("event", "event__organization")
+            .defer("event__checkboxes")
             .prefetch_related(
-                Prefetch("ticket_tiers", queryset=models.TicketTier.objects.get_queryset().with_event_compliance())
+                Prefetch(
+                    "ticket_tiers",
+                    queryset=models.TicketTier.objects.get_queryset()
+                    .with_event_compliance()
+                    .defer("checkboxes", "event__checkboxes"),
+                )
             )
         )
         return params.filter(qs).distinct()

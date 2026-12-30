@@ -75,6 +75,7 @@ class PollController(UserAwareController):
             Poll.objects.for_user(user)
             .with_user_annotations(user)
             .select_related("organization", "event", "questionnaire")
+            .defer("event__checkboxes")
             .prefetch_related("vote_membership_tiers", "result_membership_tiers")
             .order_by("-created_at", "id")
         )

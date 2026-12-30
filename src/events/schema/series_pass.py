@@ -15,6 +15,7 @@ from events.compliance import PaymentChannelCapability
 from events.models import Event, HeldSeriesPass, SeriesPass
 from events.models.ticket import TicketTier
 from events.schema.attribution import AttributionPayloadMixin
+from events.schema.checkbox import CheckboxSchema, PassCheckboxAnswers
 from events.schema.checkout import BuyerBillingInfoSchema
 from events.schema.staff_view_user import member_view_user
 from events.schema.ticket import Currencies
@@ -72,6 +73,9 @@ class SeriesPassQuoteSchema(Schema):
     payload). Both are empty/null for anonymous callers, owners, staff, exempt members, when the
     requirement is satisfied, and when the pass is not purchasable (`purchasable` false). They do
     not reflect other checkout blockers, such as already holding the pass.
+
+    `checkboxes` lists the checkboxes of all covered upcoming events and tiers, each text once (empty when
+    `purchasable` is false). Send one answer per `id` in `checkboxes` of the checkout.
     """
 
     price: Decimal
@@ -84,6 +88,7 @@ class SeriesPassQuoteSchema(Schema):
     questionnaires_missing: list[UUID]
     questionnaire_event_id: UUID | None
     questionnaire_events: list[SeriesPassQuestionnaireEventSchema]
+    checkboxes: list[CheckboxSchema]
 
 
 class SeriesPassSeriesInfoSchema(Schema):
@@ -217,6 +222,7 @@ class SeriesPassCheckoutPayload(AttributionPayloadMixin):
     model_config = ConfigDict(extra="forbid")
 
     billing_info: BuyerBillingInfoSchema | None = Field(default=None, description="Optional billing info for invoicing")
+    checkboxes: PassCheckboxAnswers = []  # one list for all covered events and tiers
 
 
 class SeriesPassCheckoutResponseSchema(Schema):

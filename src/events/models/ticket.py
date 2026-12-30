@@ -13,6 +13,7 @@ from common.fields import MarkdownField, ProtectedFileField
 from common.models import TimeStampedModel
 from events.utils import apple_wallet_configured, get_event_timezone, google_wallet_configured
 from events.utils.check_in_window import assert_tier_has_time_to_check_in
+from events.utils.checkboxes import clean_checkboxes
 from events.utils.coverage_lock import lock_row, lock_rows
 from events.utils.purchase_rules import tier_rule_stricter_than_pass
 from events.utils.ticket_tier_groups import validate_group_tier
@@ -321,6 +322,13 @@ class TicketTier(TimeStampedModel, VisibilityMixin):
         ),
     )
 
+    checkboxes = models.JSONField(
+        default=list,
+        blank=True,
+        db_default=models.Value([], output_field=models.JSONField()),
+        help_text="Up to 3 checkboxes ({text, required}) that a buyer of this tier answers. Public, markdown text.",
+    )
+
     objects = TicketTierManager()
 
     def _validate_sales_window(self) -> None:
@@ -585,6 +593,7 @@ class TicketTier(TimeStampedModel, VisibilityMixin):
         self._validate_series_pass_rules()
         self._validate_free_price()
         validate_group_tier(self)
+        self.checkboxes = clean_checkboxes(self.checkboxes)
 
     def _validate_free_price(self) -> None:
         """Refuse a FREE tier with a price; only for a new row or a changed price or payment method."""
@@ -829,6 +838,16 @@ class Ticket(PreserveTicketNumberMixin, TimeStampedModel):
         "Set when a paid ticket is cancelled — 0.00 means the organizer kept the money (#1010); "
         "null means nothing was collected (or the ticket is not cancelled). "
         "Online (Stripe) refunds are tracked on Payment.refund_amount instead.",
+    )
+
+    checkbox_acceptance = models.ForeignKey(
+        "events.CheckboxAcceptance",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="tickets",
+        editable=False,
+        help_text="The checkbox answers of the purchase (#2071); shared by all its tickets.",
     )
 
     # Fiscal ticket number (EU layer 1): per organization, assigned without gaps when the ticket is

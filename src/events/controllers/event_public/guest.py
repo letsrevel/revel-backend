@@ -38,7 +38,8 @@ class EventPublicGuestController(EventPublicBaseController):
         url_name="guest_rsvp",
         response={
             200: schema.GuestActionResponseSchema,
-            400: EventUserEligibility | ErrorDetail | schema.GuestActionErrorSchema,
+            400: EventUserEligibility | ErrorDetail | schema.GuestActionErrorSchema | schema.CheckboxErrorSchema,
+            409: schema.CheckboxErrorSchema,
         },
         throttle=WriteThrottle(),
     )
@@ -84,6 +85,7 @@ class EventPublicGuestController(EventPublicBaseController):
             payload.last_name,
             note=payload.note,
             event_token=self.get_event_token(),
+            checkbox_answers=payload.checkboxes,
         )
 
     @route.post(
@@ -91,9 +93,10 @@ class EventPublicGuestController(EventPublicBaseController):
         url_name="guest_multi_tier_checkout",
         response={
             200: schema.GuestCheckoutResponseSchema,
-            400: EventUserEligibility | ErrorDetail | schema.GuestActionErrorSchema,
+            400: EventUserEligibility | ErrorDetail | schema.GuestActionErrorSchema | schema.CheckboxErrorSchema,
             404: ErrorDetail,
-            409: ErrorDetail,  # a cart sector deleted during the checkout (#1810)
+            # A cart sector deleted during the checkout (#1810), or a changed checkbox.
+            409: schema.CheckboxErrorSchema | ErrorDetail,
             422: ErrorDetail,
         },
         throttle=WriteThrottle(),
@@ -155,6 +158,7 @@ class EventPublicGuestController(EventPublicBaseController):
                 pwyc_amount=g.pwyc_amount,
                 price_category_id=g.price_category_id,
                 accessible_required=g.accessible_required,
+                checkboxes=g.checkboxes,
             )
             for g in payload.items
         ]
@@ -172,6 +176,7 @@ class EventPublicGuestController(EventPublicBaseController):
             guest_session=self._resolve_guest_session(),
             event_token=self.get_event_token(),
             attribution=payload.attribution,
+            checkbox_answers=payload.checkboxes,
         )
 
     @route.post(

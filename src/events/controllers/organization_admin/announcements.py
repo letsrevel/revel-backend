@@ -76,6 +76,7 @@ class OrganizationAdminAnnouncementsController(OrganizationAdminBaseController):
         return params.filter(
             models.Announcement.objects.filter(organization=organization)
             .select_related("event")
+            .defer("event__checkboxes")
             .order_by("-created_at")
         ).distinct()
 

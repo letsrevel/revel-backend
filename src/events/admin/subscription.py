@@ -4,6 +4,7 @@ import typing as t
 
 from django.contrib import admin
 from django.core.exceptions import PermissionDenied
+from django.db.models import QuerySet
 from django.http import HttpRequest, HttpResponse
 from unfold.admin import ModelAdmin
 
@@ -128,6 +129,10 @@ class MembershipSubscriptionAdmin(
         "updated_at",
     ]
     date_hierarchy = "current_period_end"
+
+    def get_queryset(self, request: HttpRequest) -> QuerySet[models.MembershipSubscription]:
+        """Do not load the copied checkbox texts of the joined register entries."""
+        return super().get_queryset(request).defer("record__accepted_checkboxes")  # type: ignore[no-any-return]
 
     def user_link(self, obj: models.MembershipSubscription) -> str:
         """Link to the account; an account-less subscription (#1874) shows its register entry's name instead."""

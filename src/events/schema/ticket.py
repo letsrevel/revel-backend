@@ -68,6 +68,7 @@ from .ticket_detail import (
 from .ticket_tier import (
     CategoryPriceMap,
     Currencies,
+    EventTicketTierSchema,
     ExternalSalesSchema,
     RefundPolicySchema,
     RefundPolicyTierSchema,
@@ -107,6 +108,7 @@ __all__ = [
     "ConfirmedTicketSchema",
     "Currencies",
     "EventRefundPreviewSchema",
+    "EventTicketTierSchema",
     "ExternalSalesSchema",
     "GroupMemberSchema",
     "GuestActionConfirmSchema",

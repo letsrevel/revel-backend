@@ -4,7 +4,8 @@ Deleting an account normally deletes the row, and the cascade takes its tickets 
 with kept holdings (see ``events.service.account_deletion_service.kept_holdings``) keeps its row
 instead, so that its tickets, passes, payments and refunds stay valid. Every other row that points
 at the account gets the outcome that ``user.delete()`` would give it, and the account itself loses
-every personal field. Only the holder name and email stay, on the kept tickets and passes, and the
+every personal field. The checkbox answers behind a kept ticket or pass stay (#2071).
+Only the holder name and email stay, on the kept tickets and passes, and the
 billing snapshot on their payments (``buyer_billing_snapshot``; the raw Stripe payload is cleared).
 
 The retention job (a later change) deletes the row when the last covered event ended 120 days ago.
@@ -55,7 +56,7 @@ def _kept_rows(model: type[Model], field_name: str, kept: "KeptHoldings") -> dic
     ``NotificationPreference`` stays, not silenced: the event-cancel audience skips silenced accounts, and the
     dispatcher already allows an erased account only the cancellation and refund emails.
     """
-    from events.models import HeldSeriesPass, Payment, Ticket
+    from events.models import CheckboxAcceptance, HeldSeriesPass, Payment, Ticket
     from notifications.models import NotificationPreference
 
     if field_name != "user":
@@ -66,6 +67,11 @@ def _kept_rows(model: type[Model], field_name: str, kept: "KeptHoldings") -> dic
         return {"pk__in": kept.pass_ids}
     if model is Payment:
         return {"ticket_id__in": kept.ticket_ids}
+    if model is CheckboxAcceptance:
+        # A subquery, because one ``exclude`` cannot express the OR. ``pk`` is never NULL, so a row with no
+        # ticket and no pass is excluded from the keep set (and deleted).
+        behind_holdings = Q(tickets__in=kept.ticket_ids) | Q(held_pass_id__in=kept.pass_ids)
+        return {"pk__in": CheckboxAcceptance.objects.filter(behind_holdings).values("pk")}
     if model is NotificationPreference:
         return {}
     return None

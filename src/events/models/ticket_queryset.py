@@ -68,6 +68,10 @@ class TicketQuerySet(models.QuerySet["Ticket"]):
             "held_pass__series_pass",
         ).prefetch_related("tier__restricted_to_membership_tiers", "tier__excluded_membership_tiers")
 
+    def without_checkboxes(self) -> t.Self:
+        """Do not load the checkbox texts of the joined events and tiers, for lists (see ``full()``)."""
+        return self.defer("event__checkboxes", "tier__checkboxes", "tier__event__checkboxes")
+
     def attending(self) -> t.Self:
         """Tickets that count as attendance.
 

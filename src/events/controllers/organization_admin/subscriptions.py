@@ -260,6 +260,7 @@ class OrganizationAdminSubscriptionsController(OrganizationAdminBaseController):
         qs = (
             annotate_payment_progress(models.MembershipSubscription.objects.filter(organization=organization))
             .select_related("user", "record", "organization")
+            .defer("record__accepted_checkboxes")
             .prefetch_related(Prefetch("plan", queryset=plan_qs))
             # ``SubscriptionSchema.member_status`` reads this annotation so the
             # list stays one query; without it the resolver falls back to a
