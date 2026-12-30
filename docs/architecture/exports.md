@@ -54,8 +54,10 @@ The lifecycle helpers live in `common/service/export_service.py`:
 Generates a workbook with two sheets, and a third one when there are checkbox answers:
 
 - **Summary** — event metadata, attendee counts (tickets vs. RSVPs, checked-in), pronoun distribution
-- **Attendees** — one row per ticket/RSVP: name, email, pronouns, type, tier, status, seat, payment info, and one column for each checkbox
+- **Attendees** — one row per ticket/RSVP: name, email, pronouns, type, tier, status, seat, payment info, note, and one column for each checkbox
 - **Checkboxes** — the full text of each checkbox column, where it was shown, and notes on the values
+
+The "Note" cell has the note of the ticket purchase or of the RSVP. Each ticket of a purchase has the same note. The "Pronouns" cell of a ticket has the pronouns that the guest typed for it, and else the pronouns of the profile, when staff can see the profile. The pronoun counts on **Summary** use only the profiles.
 
 The checkbox columns ("Checkbox 1", "Checkbox 2", ...) are the last columns of **Attendees**. The code is in `events/service/export/checkbox_columns.py`.
 

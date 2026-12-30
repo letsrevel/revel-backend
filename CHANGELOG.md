@@ -21,13 +21,13 @@ Release authors: a release that the previous release's code cannot run against n
   - The organizer turns it on for each event with the existing setting for RSVP notes, `accept_rsvp_notes`.
   - The note has 200 characters at most.
   - The limit of an RSVP note stays at 500.
-  - The organizer sees it in the ticket list and in the notification about the new ticket.
+  - The organizer sees it in the ticket list, in the notification about the new ticket and in the attendee export.
   - The buyer's privacy export contains it.
   - A deleted account leaves no note on a ticket that stays.
 - **Guests can give their pronouns** with an RSVP or a ticket (#2117).
   - They are always optional.
   - A new guest account gets them, and an existing one does not change.
-  - The organizer sees them in the ticket list, on the guest's own ticket.
+  - The organizer sees them in the ticket list and in the attendee export, on the guest's own ticket.
   - A new name on the ticket removes them from the ticket.
 
 ### Changed
@@ -38,6 +38,7 @@ Release authors: a release that the previous release's code cannot run against n
   - The other languages do not change, except in the notification digest email.
   - The digest now uses the date format of each language, not one US format for all.
 - A guest can put more tickets in one cart when the names have non-Latin letters or emoji.
+- The attendee export has a "Note" column, also for the notes of RSVPs (#2116).
 - Ticket and RSVP notes are shown as plain text on one line in Telegram and in-app messages.
 
 ### Fixed

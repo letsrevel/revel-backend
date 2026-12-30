@@ -608,8 +608,8 @@ See [Checkboxes](architecture/checkboxes.md).
   companion in a group ticket, and has no name or the name that the guest typed. If all tickets
   name other people, no ticket gets the pronouns.
 - A rename to a different name clears the pronouns on the ticket.
-- Staff read both in the ticket list. They are null on the single-ticket GET, which the door scanner reads, and for
-  OAuth app tokens.
+- Staff read both in the ticket list and in the attendee export. They are null on the single-ticket GET, which the
+  door scanner reads, and for OAuth app tokens.
 - The emailed link of a guest cart carries the note, and the token has a limit of 4096 characters. So
   `service/guest_tokens.py` writes non-ASCII text as UTF-8. The default JSON encoder escapes it, and then a note of
   200 emoji is too long for the link even with one ticket.

@@ -165,6 +165,7 @@ def _write_attendees_sheet(
         "UTM Medium",
         "UTM Campaign",
         "UTM Content",
+        "Note",
         *checkboxes.headings,
     ]
     ws.append(headers)
@@ -186,7 +187,8 @@ def _write_attendees_sheet(
                 if ticket.user
                 else "",
                 sanitize_cell(holder_email(ticket)) if ticket.user else "",
-                sanitize_cell(ticket.user.pronouns) if known else "",
+                # What the guest typed for this ticket (#2117) wins over the profile.
+                sanitize_cell(ticket.guest_pronouns or (ticket.user.pronouns if known else "")),
                 "Ticket",
                 "",
                 sanitize_cell(ticket.tier.name) if ticket.tier else "",
@@ -199,6 +201,7 @@ def _write_attendees_sheet(
                 # Group tickets (#1770): members share the lead's id; the first 8 characters tell groups apart.
                 str(ticket.group_id)[:8] if ticket.group_id else "",
                 *(sanitize_cell(attribution.get(key, "")) for key in _ATTRIBUTION_KEYS),
+                sanitize_cell(ticket.note),
                 *checkboxes.cells(answers),
             ]
         )
@@ -221,6 +224,7 @@ def _write_attendees_sheet(
                 "",
                 "",
                 *([""] * len(_ATTRIBUTION_KEYS)),
+                sanitize_cell(rsvp.note),
                 *checkboxes.cells(answers),
             ]
         )
