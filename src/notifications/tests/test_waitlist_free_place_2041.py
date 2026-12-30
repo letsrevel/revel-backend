@@ -453,6 +453,36 @@ def test_the_text_tells_a_free_place_from_an_offer(
             assert unexpected not in text, (channel, unexpected)
 
 
+@KINDS
+@pytest.mark.parametrize(("capacity", "told"), [(2, True), (3, False)], ids=["full", "not-full"])
+def test_a_user_deleted_with_their_place_and_their_offer(
+    public_event: Event,
+    member_user: RevelUser,
+    regular_user: RevelUser,
+    tickets: bool,
+    capacity: int,
+    told: bool,
+    send: MagicMock,
+    django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
+) -> None:
+    """The offer that the cascade removes was a taken place too. A first try that rolls back does not count twice."""
+    _limit(public_event, capacity, None, tickets=tickets)
+    _take_places(public_event, [member_user])
+    EventWaitList.objects.create(event=public_event, user=regular_user)
+    WaitlistOffer.objects.create(
+        event=public_event, user=member_user, expires_at=timezone.now() + timedelta(hours=1), batch_id=uuid.uuid4()
+    )
+    user = RevelUser.objects.filter(pk=member_user.pk)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        with pytest.raises(RuntimeError, match="rolled back"), transaction.atomic():
+            user.delete()
+            raise RuntimeError("rolled back")
+        user.delete()
+
+    assert _notices(send) == ([(regular_user, str(public_event.id), 2)] if told else [])
+
+
 @pytest.mark.django_db(transaction=True)
 @KINDS
 def test_two_deletes_at_the_same_time_do_not_hide_the_full_event(

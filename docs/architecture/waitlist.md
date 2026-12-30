@@ -368,7 +368,7 @@ The advanced waitlist reuses the existing `WAITLIST_SPOT_AVAILABLE` notification
 
 When the event has no time window, or after the cutoff date, `notifications/signals/waitlist.py` sends `WAITLIST_SPOT_AVAILABLE` to everybody on the waitlist who can attend. The seat is not reserved. After the cutoff date, Revel also makes one last batch of offers, and these have their own notice.
 
-- The notice goes out only when a full event gets a free seat, by a change of a status or by a delete. "Full" means `effective_capacity`, the lower of the event maximum and the venue capacity. An event without any maximum sends no such notice. A running offer that is not from the cutoff batch counts as a taken seat, as in the checkout.
+- The notice goes out only when a full event gets a free seat, by a change of a status or by a delete. "Full" means `effective_capacity`, the lower of the event maximum and the venue capacity. An event without any maximum sends no such notice. A running offer that is not from the cutoff batch counts as a taken seat, as in the checkout, also when the delete removes the offer together with the seat.
 - A delete counts only the rows that took a seat: tickets that are not cancelled on a ticketed event, "yes" answers on another event. One query for tickets and one for RSVPs count the seats of all events of the delete, in its transaction. After commit there is one check for each event, so a delete of many rows sends one notice.
 - A cancelled or deleted event sends no notice.
 - The context has no `offer_id`. The templates then say that the seat is not reserved.
