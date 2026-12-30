@@ -179,6 +179,25 @@ def test_update_event_gates_every_attendee_visible_field(field: str, world: Worl
     assert "waitlist" in out["will_happen"]
 
 
+@pytest.mark.parametrize(
+    ("field", "value", "notifies"),
+    [
+        ("name", "Renamed", True),
+        ("address", "Main Street 1", True),
+        ("is_open_ended", True, True),
+        ("visibility_settings", {"show_capacity": True}, False),
+        ("max_attendees", 500, False),
+        ("waitlist_open", True, False),
+    ],
+)
+def test_update_event_mentions_notifications_only_when_some_go_out(
+    field: str, value: t.Any, notifies: bool, world: World
+) -> None:
+    """Only the fields that send "Event Updated" may announce it (#2016)."""
+    out = ok(world.mcp, "update_event", {"event_id": world.event, field: value})
+    assert ("notified" in out["will_happen"]) is notifies
+
+
 _SEAT_LABELS = ("Box 1", "Reihe \u00c4", "\u0420\u044f\u0434 1", "\u20ac1")
 
 

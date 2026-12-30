@@ -12,11 +12,12 @@ import structlog
 from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Q
-from django.db.models.signals import m2m_changed, post_delete, post_save, pre_delete
+from django.db.models.signals import m2m_changed, post_delete, post_save, pre_delete, pre_save
 from django.dispatch import receiver
+from django.utils import timezone
 
 from common.exception_logging import error_summary
-from events.models import Event, EventSeries, OrganizationQuestionnaire, TicketTier
+from events.models import Event, EventSeries, OrganizationQuestionnaire, TicketTier, Venue
 from integrations import registry
 from integrations.models import EventLink, PlatformConnection, TierLink
 from integrations.service import mapper, outside_sale
@@ -109,6 +110,42 @@ def _on_tier_saved(
 @receiver(post_delete, sender=TicketTier, dispatch_uid="integrations_tier_deleted")
 def _on_tier_deleted(sender: type[TicketTier], instance: TicketTier, **kwargs: t.Any) -> None:
     schedule_auto_push(instance.event_id)
+
+
+def _schedule_venue_pushes(venue: Venue) -> None:
+    """The venue capacity is part of the quantity that a push sends (#2042). An ended event sells nothing."""
+    links = EventLink.objects.filter(event__venue=venue, event__end__gt=timezone.now())
+    for event_id in set(links.values_list("event_id", flat=True)):
+        schedule_auto_push(event_id)
+
+
+@receiver(pre_save, sender=Venue, dispatch_uid="integrations_venue_saving")
+def _on_venue_saving(
+    sender: type[Venue],
+    instance: Venue,
+    raw: bool = False,
+    update_fields: frozenset[str] | None = None,
+    **kwargs: t.Any,
+) -> None:
+    # ``update_venue`` and the admin save every field, so compare with the stored value.
+    instance._capacity_changed = (  # type: ignore[attr-defined]
+        not raw
+        and not instance._state.adding
+        and (update_fields is None or "capacity" in update_fields)
+        and not Venue.objects.filter(pk=instance.pk, capacity=instance.capacity).exists()
+    )
+
+
+@receiver(post_save, sender=Venue, dispatch_uid="integrations_venue_saved")
+def _on_venue_saved(sender: type[Venue], instance: Venue, **kwargs: t.Any) -> None:
+    if instance._capacity_changed:  # type: ignore[attr-defined]
+        _schedule_venue_pushes(instance)  # after the write: without a transaction the task is queued at once
+
+
+@receiver(pre_delete, sender=Venue, dispatch_uid="integrations_venue_deleting")
+def _on_venue_deleting(sender: type[Venue], instance: Venue, **kwargs: t.Any) -> None:
+    # Before the delete: it clears ``Event.venue`` without a ``post_save``. The push runs after commit.
+    _schedule_venue_pushes(instance)
 
 
 def _listing_rules_changed(links: Q) -> None:

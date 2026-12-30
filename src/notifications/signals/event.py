@@ -223,6 +223,19 @@ def _notify_event_updated(
     )
 
 
+#: Instance attribute -> display name of the changes that send "Event Updated".
+_WATCHED_FIELDS = {
+    "name": "name",
+    "start": "start",
+    "end": "end",
+    "address": "address",
+    "city_id": "city",
+}
+
+#: Event fields whose edit can send "Event Updated". ``is_open_ended`` changes the ``end`` that attendees see.
+EVENT_UPDATE_FIELDS = (*_WATCHED_FIELDS, "is_open_ended")
+
+
 def _detect_field_changes(
     instance: Event, previous_state: dict[str, t.Any]
 ) -> tuple[list[str], dict[str, _DiffValue], dict[str, _DiffValue]]:
@@ -236,20 +249,11 @@ def _detect_field_changes(
         Tuple of (changed_fields list, old_values dict, new_values dict); values are
         language-neutral (see :data:`_DiffValue`) and rendered per recipient
     """
-    # Map of instance attribute -> display name in notifications
-    watched_fields = {
-        "name": "name",
-        "start": "start",
-        "end": "end",
-        "address": "address",
-        "city_id": "city",
-    }
-
     changed_fields: list[str] = []
     old_values: dict[str, _DiffValue] = {}
     new_values: dict[str, _DiffValue] = {}
 
-    for attr_name, display_name in watched_fields.items():
+    for attr_name, display_name in _WATCHED_FIELDS.items():
         old_val = previous_state.get(attr_name)
         new_val = getattr(instance, attr_name)
 
