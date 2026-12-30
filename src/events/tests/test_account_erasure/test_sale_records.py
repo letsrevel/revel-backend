@@ -555,23 +555,29 @@ def test_a_kept_offline_ticket_gets_no_record_and_its_later_refund_counts(
     assert _ticket_totals(_output(org)) == (Decimal("230.38"), Decimal("5.05"), 2)
 
 
-@pytest.mark.parametrize("reader", ["_ticket_records", "_membership_records"])
+@pytest.mark.parametrize(
+    "readers", [("_offline_tickets", "_ticket_records"), ("_membership_payments", "_membership_records")]
+)
 def test_a_deletion_between_the_two_reads_loses_no_sale(
-    org: Organization, holder: RevelUser, old_event: Event, reader: str
+    org: Organization, holder: RevelUser, old_event: Event, readers: tuple[str, str]
 ) -> None:
-    """The deletion commits after the live rows were read and before the records are read."""
+    """The deletion commits right after the first of the two reads, whichever that is."""
     _org_rate(holder, old_event)
     _offline_active(holder, old_event)
     _membership(holder, org, "127.19")
     before = _output(org)
-    read = getattr(revenue_aggregation, reader)
 
-    def delete_then_read(scope: ReportScope) -> t.Any:
-        if RevelUser.objects.filter(pk=holder.pk).exists():
-            _delete(holder)
-        return read(scope)
+    def then_delete(read: t.Callable[[ReportScope], t.Iterable[t.Any]]) -> t.Callable[[ReportScope], list[t.Any]]:
+        def wrapped(scope: ReportScope) -> list[t.Any]:
+            rows = list(read(scope))
+            if RevelUser.objects.filter(pk=holder.pk).exists():
+                _delete(holder)
+            return rows
 
-    with patch.object(revenue_aggregation, reader, delete_then_read):
+        return wrapped
+
+    patched = {name: then_delete(getattr(revenue_aggregation, name)) for name in readers}
+    with patch.multiple(revenue_aggregation, **patched):
         during = organization_financials(ReportScope(org, None, *_YEAR), currency=None, sort="revenue", order="desc")
 
     _assert_rows_gone()
