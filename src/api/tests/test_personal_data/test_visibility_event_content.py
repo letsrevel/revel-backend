@@ -26,7 +26,8 @@ from django.urls import reverse
 from pypdf import PdfReader
 
 from accounts.models import RevelUser
-from api.tests.helpers.http import export_file_text
+from api.tests.helpers.access import act, confirm_from_email, guest_details
+from api.tests.helpers.http import export_file_text, send_mail_to_real_addresses
 from api.tests.helpers.markers import Group, Markers, contains
 from api.tests.helpers.viewers import person, staff_with, viewers
 from api.tests.test_personal_data.test_visibility_event import (
@@ -41,6 +42,7 @@ from common.signing import generate_signature
 from events.models import Event, Organization, OrganizationMember, PotluckItem, Ticket
 from events.models.mixins import ResourceVisibility
 from events.tests.access_helpers import call, client_for, make_event, make_free_tier
+from events.tests.cart_helpers import to_cart
 from events.tests.payment_step_helpers import make_stripe_ready, make_tier, pay, session_step
 from polls.models import Poll
 from questionnaires.models import (
@@ -84,17 +86,46 @@ def test_v07_the_spreadsheet_has_legal_name_email_pronouns_ticket_and_payment(or
     absent.assert_absent(text, Group.HIDDEN, where="the spreadsheet")
 
 
-def test_v07_the_spreadsheet_has_no_rsvp_note(organization: Organization) -> None:
+def test_v07_the_spreadsheet_shows_the_rsvp_note(organization: Organization) -> None:
+    """Owner decision 2026-12-30: everyone who can export sees the notes (#2116)."""
     event = make_event(organization, accept_rsvp_notes=True)
     guest = make_guest()
     answer_yes(event, guest, note="Rsvpnoteqz")
     absent = stored(guest, "preferred_name", "phone_number")
-    absent.add("note", Group.HIDDEN, "Rsvpnoteqz")
-    absent.confirm_stored("note", "events.EventRSVP", "note")
 
     text = export_file_text(owner_of(organization), "export_attendees", event_id=event.pk)
 
     assert f"('Firstqz Lastqz', '{guest.email}', 'xe/qzm', 'RSVP', 'Yes', " in text
+    assert "'Rsvpnoteqz'" in text
+    absent.assert_absent(text, Group.HIDDEN, where="the spreadsheet")
+
+
+def test_v07_the_spreadsheet_shows_the_ticket_note(organization: Organization) -> None:
+    event = make_event(organization, requires_ticket=True, accept_rsvp_notes=True)
+    guest = make_guest()
+    take_ticket(event, make_free_tier(event), guest, note="Ticketnoteqz")
+    absent = stored(guest, "preferred_name", "phone_number")
+
+    text = export_file_text(owner_of(organization), "export_attendees", event_id=event.pk)
+
+    assert "'Ticketnoteqz'" in text
+    absent.assert_absent(text, Group.HIDDEN, where="the spreadsheet")
+
+
+def test_v07_the_spreadsheet_shows_the_pronouns_that_a_guest_typed(organization: Organization) -> None:
+    """The typed pronouns (#2117) stand in the row of the ticket, also when the account has other ones."""
+    send_mail_to_real_addresses()
+    event = make_event(organization, requires_ticket=True)
+    guest = make_guest(guest=True)
+    details = guest_details(guest.email, pronouns="typed/qz", tickets=[{"guest_name": "Gwen Guestwright"}])
+    cart = to_cart(make_free_tier(event), details)
+    assert act(None, "POST", "guest_multi_tier_checkout", cart, event_id=event.pk).status_code == 200
+    assert confirm_from_email(guest.email).status_code == 200
+    absent = stored(guest, "preferred_name", "phone_number")
+
+    text = export_file_text(owner_of(organization), "export_attendees", event_id=event.pk)
+
+    assert f"('Firstqz Lastqz', '{guest.email}', 'typed/qz', 'Ticket', " in text
     absent.assert_absent(text, Group.HIDDEN, where="the spreadsheet")
 
 
