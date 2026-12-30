@@ -236,6 +236,20 @@ def test_without_an_offer_the_counts_are_the_free_places(organizer: Organizer, m
     assert answer["can_purchase_more"] is bool(free)
 
 
+def test_an_offer_does_not_limit_the_counts_while_others_can_buy(organizer: Organizer) -> None:
+    """Five places, two sold, one kept by the offer: the person can take all three, the group too."""
+    event = _event(organizer, max_attendees=5)
+    plain, group = _make_tier(organizer, event, "plain")[0], _make_tier(organizer, event, "group")[0]
+    holder = person("holder")
+    _ticket(event, plain, holder)
+    _ticket(event, plain, person("first"))
+    _offer(event, holder)
+
+    rows = _rows(status_of(holder, event))
+
+    assert rows == {str(plain.pk): (3, False), str(group.pk): (3, False)}
+
+
 @pytest.mark.parametrize("max_attendees", [1, 20], ids=["full", "room"])
 def test_query_count_without_an_offer(organizer: Organizer, max_attendees: int) -> None:
     counts = {

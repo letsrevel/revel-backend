@@ -1,16 +1,18 @@
 """Signal handlers for waitlist notifications."""
 
+import functools
 import typing as t
 from collections import Counter
 
 import structlog
 from django.db import transaction
-from django.db.models.signals import post_delete, post_save, pre_save
+from django.db.models import Count, Q
+from django.db.models.signals import post_delete, post_save, pre_delete, pre_save
 from django.dispatch import receiver
 from django.utils import timezone
 
 from common.utils import on_commit_independent
-from events.models import Event, EventRSVP, EventWaitList, Ticket
+from events.models import Event, EventRSVP, EventWaitList, Ticket, WaitlistOffer
 from events.utils.frontend_urls import frontend_base_url_for
 from events.utils.waitlist import able_to_attend
 from notifications.enums import NotificationType
@@ -96,16 +98,12 @@ def _notify_waitlist(event: Event, spots_available: int) -> None:
     )
 
 
-def _check_and_notify_waitlist(
-    event_id: t.Any, old_count: int | None = None, *, freed: int = 0, freed_tickets: bool = False
-) -> None:
+def _check_and_notify_waitlist(event_id: t.Any, old_count: int) -> None:
     """Check if event went from full to non-full and notify waitlist.
 
     Args:
         event_id: ID of the event to check
-        old_count: Previous attendee count (before the change). None after a delete: the current count plus ``freed``.
-        freed: Number of tickets or "yes" answers that a delete removed
-        freed_tickets: Whether these were tickets
+        old_count: Previous attendee count (before the change)
     """
     event = Event.objects.select_related("organization", "venue").filter(pk=event_id).first()
 
@@ -134,40 +132,69 @@ def _check_and_notify_waitlist(
     # Calculate current attendee count
     current_count = _calculate_attendee_count(event)
 
-    if old_count is None:
-        # A ticket event counts tickets, another event counts "yes" answers: the other kind of row took no place.
-        old_count = current_count + (freed if freed_tickets == event.requires_ticket else 0)
+    # A running offer keeps its place, as in the checkout. Offers of the cutoff batch keep none.
+    capacity -= WaitlistOffer.objects.filter(
+        event=event,
+        status=WaitlistOffer.WaitlistOfferStatus.PENDING,
+        expires_at__gt=timezone.now(),
+        is_cutoff_batch=False,
+    ).count()
 
     # Only notify if we went from full to non-full
     if old_count >= capacity > current_count:
         _notify_waitlist(event, capacity - current_count)
 
 
-def _notify_after_delete(instance: Ticket | EventRSVP, origin: t.Any, failure_event: str, **log_ids: str) -> None:
-    """After commit, notify the waitlist of the event if a delete gave back a place of a full event.
+def _takes_place(instance: Ticket | EventRSVP) -> bool:
+    """Whether the row takes a place on an event of its kind (see ``_calculate_attendee_count``)."""
+    if isinstance(instance, Ticket):
+        return instance.status != Ticket.TicketStatus.CANCELLED
+    return instance.status == EventRSVP.RsvpStatus.YES
 
-    Django passes the same ``origin`` for each row of one delete (a queryset, or an object whose rows cascade), so
-    the places are counted there: one check and at most one notice for each event, and no query in the delete itself.
 
-    Args:
-        instance: The deleted ticket or RSVP. It took a place.
-        origin: The object or queryset that the delete started from.
-        failure_event: The log event name for a failure.
-        **log_ids: The ids to log with a failure.
+@receiver(pre_delete, sender=Ticket)
+@receiver(pre_delete, sender=EventRSVP)
+def collect_places_before_delete(
+    sender: type[Ticket] | type[EventRSVP], instance: Ticket | EventRSVP, origin: t.Any = None, **kwargs: t.Any
+) -> None:
+    """Note the places that a delete gives back, by event, without a query.
+
+    Django passes the same ``origin`` (a queryset, or an object whose rows cascade) for each row of one delete, and
+    sends ``pre_delete`` for all rows before it deletes the first one. So the notes are kept on the origin.
     """
-    # ponytail: separate delete() calls in one transaction are separate checks, each against the final count, so
-    # together they can miss the notice. No code path does that; count per transaction if one is added.
-    holder = instance if origin is None else origin  # no truth test: it would run the query of a queryset
-    freed: Counter[tuple[type, t.Any]] = holder.__dict__.setdefault("_waitlist_places_freed", Counter())
-    key = (type(instance), instance.event_id)
-    freed[key] += 1
+    if _takes_place(instance):
+        holder = instance if origin is None else origin  # no truth test: it would run the query of a queryset
+        freed = holder.__dict__.setdefault("_waitlist_places_freed", {})
+        freed.setdefault(sender, Counter())[instance.event_id] += 1
 
-    def process_waitlist() -> None:
-        # The first callback takes the total. Each row has one, so a retry after a rollback has one too.
-        if count := freed.pop(key, 0):
-            _check_and_notify_waitlist(instance.event_id, freed=count, freed_tickets=isinstance(instance, Ticket))
 
-    on_commit_independent(process_waitlist, failure_event, **log_ids)
+@receiver(post_delete, sender=Ticket)
+@receiver(post_delete, sender=EventRSVP)
+def handle_deletion_waitlist(
+    sender: type[Ticket] | type[EventRSVP], instance: Ticket | EventRSVP, origin: t.Any = None, **kwargs: t.Any
+) -> None:
+    """After commit, notify the waitlist of each full event to which a delete gave back a place.
+
+    The first deleted row handles all events of the delete: all rows of its model are gone by now. One query, for any
+    number of rows and events, counts the places still taken. It runs in the transaction of the delete, as the count
+    before a status change does, so a delete that commits at the same time does not hide that the event was full.
+    """
+    holder = instance if origin is None else origin
+    freed: Counter[t.Any] | None = holder.__dict__.get("_waitlist_places_freed", {}).pop(sender, None)
+    if not freed:
+        return
+    # A ticket event counts tickets, another event counts "yes" answers: the other kind of row took no place.
+    if sender is Ticket:
+        taken = Count("tickets", filter=~Q(tickets__status=Ticket.TicketStatus.CANCELLED))
+    else:
+        taken = Count("rsvps", filter=Q(rsvps__status=EventRSVP.RsvpStatus.YES))
+    events = Event.objects.filter(pk__in=freed, waitlist_open=True, requires_ticket=sender is Ticket).order_by()
+    for event_id, still_taken in events.annotate(taken=taken).values_list("pk", "taken"):
+        on_commit_independent(
+            functools.partial(_check_and_notify_waitlist, event_id, still_taken + freed[event_id]),
+            "waitlist_check_after_delete_failed",
+            event_id=str(event_id),
+        )
 
 
 def remove_user_from_waitlist(event_id: t.Any, user_id: t.Any) -> None:
@@ -245,19 +272,6 @@ def handle_ticket_waitlist_logic(sender: type[Ticket], instance: Ticket, created
     )
 
 
-@receiver(post_delete, sender=Ticket)
-def handle_ticket_deletion_waitlist(sender: type[Ticket], instance: Ticket, **kwargs: t.Any) -> None:
-    """Notify the waitlist when a deleted ticket gave back a place of a full event."""
-    if instance.status != Ticket.TicketStatus.CANCELLED:
-        _notify_after_delete(
-            instance,
-            kwargs.get("origin"),
-            "ticket_waitlist_logic_failed",
-            ticket_id=str(instance.pk),
-            event_id=str(instance.event_id),
-        )
-
-
 # ===== RSVP Signal Handlers =====
 
 
@@ -296,16 +310,3 @@ def handle_rsvp_waitlist_logic(sender: type[EventRSVP], instance: EventRSVP, cre
                 _check_and_notify_waitlist(instance.event_id, instance._old_attendee_count)
 
     transaction.on_commit(process_waitlist)
-
-
-@receiver(post_delete, sender=EventRSVP)
-def handle_rsvp_deletion_waitlist(sender: type[EventRSVP], instance: EventRSVP, **kwargs: t.Any) -> None:
-    """Notify the waitlist when a deleted "yes" gave back a place of a full event."""
-    if instance.status == EventRSVP.RsvpStatus.YES:
-        _notify_after_delete(
-            instance,
-            kwargs.get("origin"),
-            "rsvp_waitlist_logic_failed",
-            rsvp_id=str(instance.pk),
-            event_id=str(instance.event_id),
-        )

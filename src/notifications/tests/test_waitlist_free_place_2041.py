@@ -1,20 +1,29 @@
 """The "free place" waitlist notice after a delete, and its text (#2041)."""
 
+import concurrent.futures
+import threading
 import typing as t
+import uuid
+from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
 from django.db import connection, transaction
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 from pytest_django import DjangoCaptureOnCommitCallbacks
 
 from accounts.models import RevelUser
-from events.models import Event, EventRSVP, EventWaitList, Ticket, TicketTier
+from events.models import Event, EventRSVP, EventWaitList, Ticket, TicketTier, WaitlistOffer
 from notifications.enums import NotificationType
 from notifications.models import Notification
 from notifications.service.templates.registry import get_template
-from notifications.signals.waitlist import handle_rsvp_deletion_waitlist, handle_ticket_deletion_waitlist
-from notifications.tests.test_waitlist_rsvp_signals import _limit, _take_places
+from notifications.signals.waitlist import (
+    _check_and_notify_waitlist,
+    collect_places_before_delete,
+    handle_deletion_waitlist,
+)
+from notifications.tests.test_waitlist_rsvp_signals import _free, _limit, _take_places
 
 pytestmark = pytest.mark.django_db
 
@@ -226,35 +235,120 @@ def test_user_delete_sends_one_notice_for_each_full_event(
 
 
 @KINDS
-def test_the_delete_receiver_adds_no_query_and_does_not_evaluate_the_origin(
+@pytest.mark.parametrize("cascade", [False, True], ids=["queryset", "user"])
+def test_one_query_for_any_number_of_rows_and_events(
+    public_event: Event, member_user: RevelUser, regular_user: RevelUser, tickets: bool, cascade: bool
+) -> None:
+    """The delete counts once, also when each row is on another event, and does not run the origin queryset."""
+
+    def measure(number: int) -> int:
+        events = [
+            Event.objects.create(
+                organization=public_event.organization,
+                name=f"Event {number}-{index}",
+                slug=f"event-{number}-{index}",
+                status=public_event.status,
+                start=public_event.start,
+                end=public_event.end,
+            )
+            for index in range(number)
+        ]
+        for event in events:
+            _limit(event, 1, None, tickets=tickets)
+            _take_places(event, [member_user])
+        queryset = _model(tickets).objects.filter(event__in=events)
+        origin = member_user if cascade else queryset.all()
+        rows = t.cast(list[Ticket | EventRSVP], list(queryset))
+        with CaptureQueriesContext(connection) as queries:
+            for row in rows:
+                collect_places_before_delete(_model(tickets), row, origin=origin)
+            for row in rows:
+                handle_deletion_waitlist(_model(tickets), row, origin=origin)
+        assert getattr(origin, "_result_cache", None) is None
+        return len(queries)
+
+    assert (measure(1), measure(4)) == (1, 1)
+
+
+@KINDS
+def test_separate_deletes_in_one_transaction_send_one_notice(
     public_event: Event,
     member_user: RevelUser,
     nonmember_user: RevelUser,
     regular_user: RevelUser,
     tickets: bool,
+    send: MagicMock,
     django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
 ) -> None:
-    _limit(public_event, 3, None, tickets=tickets)
-    _take_places(public_event, [member_user, nonmember_user, regular_user])
-    model = _model(tickets)
-    tier_rows = list(Ticket.objects.filter(event=public_event))
-    rsvp_rows = list(EventRSVP.objects.filter(event=public_event))
-    origin = model.objects.filter(event=public_event)
+    """The event page of the admin deletes the selected RSVPs one by one."""
+    _limit(public_event, 2, None, tickets=tickets)
+    places = _take_places(public_event, [member_user, nonmember_user])
+    EventWaitList.objects.create(event=public_event, user=regular_user)
 
-    with (
-        patch("notifications.signals.waitlist._check_and_notify_waitlist") as check,
-        django_capture_on_commit_callbacks(execute=True),
-    ):
-        with CaptureQueriesContext(connection) as queries:
-            for ticket in tier_rows:
-                handle_ticket_deletion_waitlist(Ticket, ticket, origin=origin)
-            for rsvp in rsvp_rows:
-                handle_rsvp_deletion_waitlist(EventRSVP, rsvp, origin=origin)
+    with django_capture_on_commit_callbacks(execute=True):
+        for place in places:
+            place.delete()
 
-    assert len(tier_rows) + len(rsvp_rows) == 3
-    assert len(queries) == 0
-    assert origin._result_cache is None
-    check.assert_called_once_with(public_event.pk, freed=3, freed_tickets=tickets)
+    assert _notices(send) == [(regular_user, str(public_event.id), 2)]
+
+
+@pytest.mark.parametrize("status", [Ticket.TicketStatus.PENDING, Ticket.TicketStatus.CHECKED_IN])
+def test_a_pending_or_checked_in_ticket_takes_a_place(
+    public_event: Event,
+    member_user: RevelUser,
+    regular_user: RevelUser,
+    status: str,
+    send: MagicMock,
+    django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
+) -> None:
+    _limit(public_event, 1, None, tickets=True)
+    _take_places(public_event, [member_user])
+    Ticket.objects.filter(event=public_event).update(status=status)
+    EventWaitList.objects.create(event=public_event, user=regular_user)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        Ticket.objects.filter(event=public_event).delete()
+
+    assert _notices(send) == [(regular_user, str(public_event.id), 1)]
+
+
+@KINDS
+@pytest.mark.parametrize("path", ["status", "delete"])
+@pytest.mark.parametrize(
+    ("taken", "cutoff_batch", "told"),
+    [(1, False, True), (2, False, False), (1, True, False)],
+    ids=["offer-fills-the-event", "offer-takes-the-freed-place", "cutoff-offer-keeps-no-place"],
+)
+def test_a_running_offer_keeps_its_place(
+    public_event: Event,
+    member_user: RevelUser,
+    nonmember_user: RevelUser,
+    regular_user: RevelUser,
+    django_user_model: type[RevelUser],
+    tickets: bool,
+    path: str,
+    taken: int,
+    cutoff_batch: bool,
+    told: bool,
+    send: MagicMock,
+    django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
+) -> None:
+    """The event has two places. Full means the same as in the checkout: an offer counts as a taken place."""
+    _limit(public_event, 2, None, tickets=tickets)
+    first = _take_places(public_event, [member_user, nonmember_user][:taken])[0]
+    EventWaitList.objects.create(event=public_event, user=regular_user)
+    WaitlistOffer.objects.create(
+        event=public_event,
+        user=django_user_model.objects.create_user(username="offered", email="offered@example.com", password="pass"),
+        expires_at=timezone.now() + timedelta(hours=1),
+        batch_id=uuid.uuid4(),
+        is_cutoff_batch=cutoff_batch,
+    )
+
+    with django_capture_on_commit_callbacks(execute=True):
+        _free(first, path)
+
+    assert _notices(send) == ([(regular_user, str(public_event.id), 1)] if told else [])
 
 
 @KINDS
@@ -320,3 +414,41 @@ def test_the_text_tells_a_free_place_from_an_offer(
             assert expected in text, (channel, expected)
         for unexpected in absent:
             assert unexpected not in text, (channel, unexpected)
+
+
+@pytest.mark.django_db(transaction=True)
+@KINDS
+def test_two_deletes_at_the_same_time_do_not_hide_the_full_event(
+    public_event: Event,
+    member_user: RevelUser,
+    nonmember_user: RevelUser,
+    regular_user: RevelUser,
+    tickets: bool,
+    send: MagicMock,
+) -> None:
+    """Real transactions: each thread deletes one place, and both commit before either one checks."""
+    _limit(public_event, 2, None, tickets=tickets)
+    places = _take_places(public_event, [member_user, nonmember_user])
+    EventWaitList.objects.create(event=public_event, user=regular_user)
+    deleted, committed = threading.Barrier(2), threading.Barrier(2)
+
+    def check(event_id: t.Any, old_count: int) -> None:
+        committed.wait(timeout=20)
+        _check_and_notify_waitlist(event_id, old_count)
+
+    def run(place: Ticket | EventRSVP) -> None:
+        try:
+            with transaction.atomic():
+                place.delete()
+                deleted.wait(timeout=20)
+        finally:
+            connection.close()
+
+    with (
+        patch("notifications.signals.waitlist._check_and_notify_waitlist", check),
+        patch("events.tasks.attendees.build_attendee_visibility_flags"),
+        concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool,
+    ):
+        list(pool.map(run, places))
+
+    assert (regular_user, str(public_event.id), 2) in _notices(send)

@@ -14,9 +14,10 @@ Release authors: a release that the previous release's code cannot run against n
 - Waitlist: the notice about a free place goes out only when a full event gets a free place (#2041).
   - Before, it also went out when a ticket or an RSVP was deleted on an event that was not full.
   - A delete of many tickets or RSVPs sends one notice for each event, not one for each row.
+  - A place that a running waitlist offer keeps counts as taken, as in the checkout.
 - Waitlist: the notice about a free place that is not reserved now says so (#2041).
   - Before, it said that the person was selected from the waitlist.
-- Waitlist: a person whose offer notice got lost gets it at the next hourly run, and never twice (#2045).
+- Waitlist: a person whose offer notice could not be created gets it at the next hourly run, and never twice (#2045).
 - `GET /my-status` shows a remaining ticket to a person with a waitlist offer only on the tiers that the checkout sells them (#2048).
 - The ticket tier list no longer marks a best-available tier of a standing sector as open to a person with a waitlist offer (#2048).
 

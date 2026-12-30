@@ -606,7 +606,8 @@ class WaitlistSpotAvailableContext(BaseNotificationContext):
 
     - A user gets a waitlist offer. One notification per offer; the user has until
       ``expires_at`` to claim their spot via the normal registration flow.
-    - A full event gets a free place and Revel makes no offers (``notifications.signals.waitlist``).
+    - A full event without a time window, or after its cutoff date, gets a free place
+      (``notifications.signals.waitlist``).
       Everybody on the waitlist who can attend gets it, and the place is not reserved.
 
     The templates tell the two cases apart by ``offer_id``: only the first one has it.
