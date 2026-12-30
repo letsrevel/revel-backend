@@ -227,7 +227,7 @@ def _without_members(output: Output) -> Output:
     return {**output, "report": replace(report, membership_payments=rows)}
 
 
-def _ticket_totals(output: Output) -> tuple[Decimal, Decimal, int]:
+def _ticket_totals(output: Output) -> tuple[t.Any, ...]:
     """Gross, refunds and number of tickets sold, in EUR."""
     totals = output["organization"].totals
     if not totals:
