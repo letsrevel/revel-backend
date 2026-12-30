@@ -31,6 +31,7 @@ from events.models import (
     Ticket,
     TicketTier,
 )
+from events.service import revenue_aggregation
 from events.service.invoice_service import generate_invoices_for_period
 from events.service.platform_fee_record_service import record_removed_sales
 from events.service.platform_fee_sources import fee_sources, period_bounds, read_together
@@ -536,6 +537,82 @@ def test_a_sale_in_live_rows_and_records_is_counted_once(
     assert _without_members(_output(org, [old_event])) == _without_members(before)
 
 
+def test_a_kept_offline_ticket_gets_no_record_and_its_later_refund_counts(
+    org: Organization, holder: RevelUser, ended_event_factory: Factory
+) -> None:
+    event = ended_event_factory(_UPCOMING)
+    kept = _ticket(holder, event, method=Method.OFFLINE, price="117.21")
+    removed = _payment(_ticket(holder, event, status=Status.CANCELLED), "113.17")
+    before = _output(org, [event])
+
+    _delete(holder)
+
+    assert _record_ids() == {removed.pk}
+    assert _output(org, [event]) == before
+    Ticket.objects.filter(pk=kept.pk).update(
+        status=Status.CANCELLED, offline_refund_amount=Decimal("5.05"), cancelled_at=_at(5)
+    )
+    assert _ticket_totals(_output(org)) == (Decimal("230.38"), Decimal("5.05"), 2)
+
+
+@pytest.mark.parametrize("reader", ["_ticket_records", "_membership_records"])
+def test_a_deletion_between_the_two_reads_loses_no_sale(
+    org: Organization, holder: RevelUser, old_event: Event, reader: str
+) -> None:
+    """The deletion commits after the live rows were read and before the records are read."""
+    _org_rate(holder, old_event)
+    _offline_active(holder, old_event)
+    _membership(holder, org, "127.19")
+    before = _output(org)
+    read = getattr(revenue_aggregation, reader)
+
+    def delete_then_read(scope: ReportScope) -> t.Any:
+        if RevelUser.objects.filter(pk=holder.pk).exists():
+            _delete(holder)
+        return read(scope)
+
+    with patch.object(revenue_aggregation, reader, delete_then_read):
+        during = organization_financials(ReportScope(org, None, *_YEAR), currency=None, sort="revenue", order="desc")
+
+    _assert_rows_gone()
+    assert during == before["organization"]
+
+
+def test_another_organization_sees_no_record(
+    org: Organization, holder: RevelUser, old_event: Event, revel_user_factory: RevelUserFactory
+) -> None:
+    other = Organization.objects.create(
+        name="Other", slug="other-org", owner=revel_user_factory.create_user(username="o@example.com")
+    )
+    _org_rate(holder, old_event)
+    _offline_active(holder, old_event)
+    _membership(holder, org, "127.19")
+    scope = ReportScope(other, None, *_YEAR)
+    empty_hash = compute_revenue_data_hash(scope)
+
+    _delete(holder)
+
+    assert PlatformFeeRecord.objects.filter(organization=org).count() == 3
+    output = _output(other)
+    assert (output["report"].sections, output["report"].membership_payments) == ([], [])
+    assert (output["organization"].totals, output["organization"].memberships) == ([], [])
+    assert compute_revenue_data_hash(scope) == empty_hash
+
+
+def test_the_report_of_one_event_holds_only_its_own_records(
+    org: Organization, holder: RevelUser, old_event: Event, ended_event_factory: Factory
+) -> None:
+    own = _org_rate(holder, old_event)
+    _offline_active(holder, ended_event_factory(timedelta(days=300)))
+    _membership(holder, org, "127.19")
+
+    _delete(holder)
+
+    report = build_revenue_report_data(ReportScope(org, old_event.pk, *_YEAR))
+    assert [row.payment_id for section in report.sections for row in section.transactions] == [str(own.record_id)]
+    assert (report.memberships, report.membership_payments) == ([], [])
+
+
 def test_an_old_record_with_only_fee_fields_is_in_no_revenue_view(org: Organization, old_event: Event) -> None:
     for source in (PlatformFeeRecord.Source.TICKET, PlatformFeeRecord.Source.MEMBERSHIP):
         PlatformFeeRecord.objects.create(
@@ -619,6 +696,17 @@ def test_the_data_hash_changes_at_the_deletion_and_is_then_stable(
     # The record is part of the hash: a later change to it (a late refund) makes a new report.
     PlatformFeeRecord.objects.update(updated_at=timezone.now() + timedelta(seconds=5))
     assert compute_revenue_data_hash(scope) != after
+
+
+def test_a_change_of_a_membership_record_changes_the_data_hash(org: Organization, holder: RevelUser) -> None:
+    _membership(holder, org, "127.19")
+    _delete(holder)
+    scope = ReportScope(org, None, *_YEAR)
+    before = compute_revenue_data_hash(scope)
+
+    PlatformFeeRecord.objects.update(updated_at=timezone.now() + timedelta(seconds=5))
+
+    assert compute_revenue_data_hash(scope) != before
 
 
 def test_an_offline_record_changes_no_platform_fee_total(

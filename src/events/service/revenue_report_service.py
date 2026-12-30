@@ -196,8 +196,8 @@ def build_xlsx(data: RevenueReportData) -> bytes:
             # local date), even for refund-only rows where the original sale fell outside the
             # report period. The refund-only scenario is uncommon; a correct fix would add a
             # separate `refund_date` field to TxnRow and emit that here when the sale is
-            # out-of-period. Tracked as a known limitation — do not change _process_payment
-            # or _process_ticket here; that belongs in a follow-up to avoid breaking Task 3's
+            # out-of-period. Tracked as a known limitation — do not change _process_sale
+            # here; that belongs in a follow-up to avoid breaking Task 3's
             # passing tests.
             txns.append(
                 [

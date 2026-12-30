@@ -143,7 +143,7 @@ def sale_of_record(record: PlatformFeeRecord) -> TicketSale:
         ]
     return TicketSale(
         payment_id=payment_id,
-        event=t.cast(Event, record.event),  # ticket_sale_records() reads only records with an event
+        event=t.cast(Event, record.event),  # revenue_aggregation._ticket_records reads only these
         tier=record.tier.name if record.tier else record.tier_name,
         sold_at=t.cast(datetime, record.sold_at),
         currency=record.currency,

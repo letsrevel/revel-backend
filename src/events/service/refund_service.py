@@ -24,7 +24,7 @@ from events.exceptions import (
     StripeRefundFailed,
     TicketAlreadyCancelledError,
 )
-from events.models import Event, Payment, Refund, Ticket, TicketTier
+from events.models import Event, Payment, Refund, SaleRecordRefund, Ticket, TicketTier
 from events.service import ticket_group
 from events.service.seating.pricing import recorded_or_resolved_price
 from events.utils.currency import to_stripe_amount
@@ -52,12 +52,26 @@ def remaining_refundable(payment: Payment) -> Decimal:
     over many payments) hits the prefetch cache instead of issuing one query
     per payment.
     """
-    taken = sum(
-        (r.amount for r in payment.refunds.all() if r.status != Refund.RefundStatus.FAILED),
-        _ZERO,
-    )
-    remaining = Decimal(payment.amount) - taken
-    return remaining if remaining > _ZERO else _ZERO
+    return amount_left(Decimal(payment.amount), payment.refunds.all())
+
+
+def amount_left(amount: Decimal, refunds: t.Iterable[Refund | SaleRecordRefund]) -> Decimal:
+    """``amount`` minus the refunds that did not fail (floor 0): for a payment and for a sale record."""
+    taken = sum((r.amount for r in refunds if r.status != Refund.RefundStatus.FAILED), _ZERO)
+    return max(amount - taken, _ZERO)
+
+
+def next_refund_status(current: str, outcome: str) -> str:
+    """The status of a refund row after Stripe reports ``outcome``: for a live row and for a sale record row.
+
+    PENDING moves to SUCCEEDED or FAILED, and SUCCEEDED moves to FAILED. Nothing goes back to PENDING, and
+    FAILED is final.
+    """
+    if outcome == Refund.RefundStatus.FAILED:
+        return outcome
+    if outcome == Refund.RefundStatus.SUCCEEDED and current == Refund.RefundStatus.PENDING:
+        return outcome
+    return current
 
 
 def issue_refund(

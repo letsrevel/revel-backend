@@ -507,10 +507,7 @@ class SubscriptionWebhookHandlersMixin:
         # waits for the lock, so the list is current when it is applied. The cost is one Stripe call
         # while one MembershipPayment row is locked (the accepted single-row trade, as in the refund paths).
         charge_id = refund.get("charge")
-        by_id: dict[str, dict[str, t.Any]] = {}
-        if charge_id:
-            for listed in self._resolve_refunds({"id": charge_id}):
-                by_id[str(listed.get("id"))] = listed
+        by_id = self._refunds_by_id({"id": charge_id}) if charge_id else {}
         # The list is current, the payload may be a late retry: the payload only fills a gap.
         effective = by_id.setdefault(str(refund.get("id")), dict(refund))
         refunds = list(by_id.values())
@@ -528,6 +525,10 @@ class SubscriptionWebhookHandlersMixin:
         if (event.type, effective.get("status")) in (("refund.failed", "failed"), ("refund.updated", "canceled")):
             self._report_failed_subscription_refund(membership_payment, effective, previous_status, payment_intent_id)
 
+    def _refunds_by_id(self, charge: dict[str, t.Any]) -> dict[str, dict[str, t.Any]]:
+        """The refunds of ``charge`` by their Stripe id, newest first."""
+        return {str(listed.get("id")): listed for listed in self._resolve_refunds(charge)}
+
     def _handle_removed_membership_refund(self, event: stripe.Event, payment_intent_id: str) -> bool:
         """Apply a refund event to the record of a membership payment that an account deletion removed.
 
@@ -542,11 +543,9 @@ class SubscriptionWebhookHandlersMixin:
             return False
         obj = event.data.object
         is_charge = event.type == "charge.refunded"
-        by_id: dict[str, dict[str, t.Any]] = {}
+        charge = obj if is_charge else {"id": obj.get("charge")}
         # Under the lock of one record, as for a live payment: see _handle_subscription_refund_object.
-        if is_charge or obj.get("charge"):
-            for listed in self._resolve_refunds(obj if is_charge else {"id": obj["charge"]}):
-                by_id[str(listed.get("id"))] = listed
+        by_id = self._refunds_by_id(charge) if charge.get("id") else {}
         failed = False
         if not is_charge:
             effective = by_id.setdefault(str(obj.get("id")), dict(obj))

@@ -278,6 +278,46 @@ def test_a_part_refund_of_a_mixed_intent_goes_to_nobody(mixed_purchase: MixedPur
     assert candidates[str(record.ticket_id)]["amount"] == "7.00"
 
 
+def test_the_notice_of_a_failed_shared_refund_names_the_whole_amount(mixed_purchase: MixedPurchase) -> None:
+    kept, record, intent = _mixed_amounts(mixed_purchase)
+    _post_webhook("charge.refunded", _charge(_dashboard_refund(intent, 1700)), "evt_all")
+
+    _post_webhook("refund.failed", _dashboard_refund(intent, 1700, status="failed"), "evt_failed")
+
+    assert _kept_rows(kept) == [(Decimal("10.00"), Refund.RefundStatus.FAILED)]
+    assert _record_rows(record) == [(Decimal("7.00"), Refund.RefundStatus.FAILED)]
+    (notification,) = _failures()
+    assert notification.context["refund_amount"] == "17.00"
+
+
+def test_a_new_refund_after_a_failed_one_reaches_the_record(
+    holder: RevelUser, ended_event_factory: Factory, connected_organization: Organization
+) -> None:
+    intent, _tickets, (first, second) = _removed_sales(holder, ended_event_factory, count=2)
+    _post_webhook("charge.refunded", _charge(_dashboard_refund(intent, 2000)), "evt_all")
+    _post_webhook("refund.failed", _dashboard_refund(intent, 2000, status="failed"), "evt_failed")
+
+    _post_webhook("charge.refunded", _charge(_dashboard_refund(intent, 2000, "re_again")), "evt_again")
+
+    for record in (first, second):
+        assert _record_state(record)[:3] == (PlatformFeeRecord.Status.REFUNDED, Decimal("10.00"), True)
+    assert _unmatched() == 0
+
+
+def test_a_part_refund_goes_to_the_only_sale_with_a_price(
+    holder: RevelUser, ended_event_factory: Factory, connected_organization: Organization
+) -> None:
+    """A group (#1770) has one priced payment and 0.00 payments for the companions."""
+    intent, _tickets, (lead, companion) = _removed_sales(holder, ended_event_factory, count=2)
+    PlatformFeeRecord.objects.filter(pk=companion.pk).update(amount=Decimal("0.00"))
+
+    _post_webhook("charge.refunded", _charge(_dashboard_refund(intent, 300)), "evt_part")
+
+    assert _record_rows(lead) == [(Decimal("3.00"), Refund.RefundStatus.SUCCEEDED)]
+    assert _record_rows(companion) == []
+    assert _unmatched() == 0
+
+
 def test_a_part_refund_of_two_removed_tickets_raises_a_readable_notice(
     holder: RevelUser, ended_event_factory: Factory, connected_organization: Organization
 ) -> None:
@@ -436,6 +476,12 @@ def test_charge_refunded_updates_a_membership_record(member_record: PlatformFeeR
 
     _post_member("charge.refunded", _member_charge(1000), "evt_full", [second, first])
     assert _member_state(member_record) == (PlatformFeeRecord.Status.REFUNDED, Decimal("10.00"), True)
+
+
+def test_a_charge_without_a_refund_list_uses_its_total(member_record: PlatformFeeRecord) -> None:
+    _post_member("charge.refunded", _member_charge(400), "evt_total", [])
+
+    assert _member_state(member_record) == (PlatformFeeRecord.Status.SUCCEEDED, Decimal("4.00"), True)
 
 
 @pytest.mark.parametrize("listed_is_empty", [False, True])

@@ -331,7 +331,7 @@ The revenue of a period is the same before and after an account deletion ([ADR-0
 - **Read order:** live rows first, then records. If a sale is in both, the record counts.
 - **Report:** in the membership sheet, the member name and email address are empty for a record. The report hash includes the records, so a deletion makes the next request build a new file.
 - **Late refunds:** the refund webhooks update the record and its `SaleRecordRefund` rows (`sale_record_refunds`). They send no email to the buyer and no `ticket.refunded` event, and they make no credit note. The organizer still gets the notice of a failed refund.
-- **One Stripe payment with removed tickets:** a refund with a known id goes to its own sale. A refund of all that remains goes to every open sale. Any other refund is unclear, and the organizer gets the unmatched-refund notice.
+- **One Stripe payment with removed tickets:** a refund with a known id goes to its own sale. The only sale with a price takes any refund. A refund of all that remains goes to every open sale. Any other refund is unclear, and the organizer gets the unmatched-refund notice.
 - **Passes:** a series pass counts through its tickets. When a pass that was paid online gave a ticket on an offline tier, the record of the payment has no `sold_at`, and the ticket gets its own record.
 - **End date:** `events.delete_expired_sale_records` runs each day. It deletes a record 10 years after the end of the year of the latest of: the sale, the end of the event, the last refund. While the event exists, its live end counts, then `event_end`.
 - **Older records:** a record from before these columns has no `sold_at`. It counts only for the fee, and its 10 years start with `paid_at`.
@@ -783,8 +783,9 @@ moves its `Refund` row along a one-way state machine:
 `refund.updated` and `refund.failed` run the same code path as `charge.refunded` (`handle_refund_event`),
 so a pending refund is applied when it succeeds. A FAILED row is final: a stale `succeeded` event does
 not undo it. A failed refund with no `Refund` row changes nothing (`stripe_refund_failed_unknown`).
-A refund that Revel created for a ticket that no longer exists changes no row and matches no other payment; when it
-failed, the log has the ERROR `removed_ticket_refund_failed`, and the organizer gets `REFUND_FAILED` when an
+A refund that Revel created for a ticket that no longer exists changes only its sale record (see
+[Sales of Deleted Accounts](#sales-of-deleted-accounts)) and matches no other payment. Without a record, it changes no
+row. When it failed, the log has the ERROR `removed_ticket_refund_failed`, and the organizer gets `REFUND_FAILED` when an
 organization has the Stripe account of the event. A failure that was reported before the ticket went is not reported
 again.
 

@@ -21,28 +21,14 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from events.models import MembershipPayment, Organization, Payment, PlatformFeeRecord, Refund, Ticket
-from events.models.attendee_invoice import AttendeeInvoiceCreditNote
-from events.service import refund_service, sale_record_refunds
+from events.models import MembershipPayment, Organization, Payment, Refund, Ticket
+from events.service import refund_service, sale_record_refunds, stripe_refund_notices
+from events.service.stripe_refund_notices import FailedRefundRow
 from events.utils.currency import from_stripe_amount, to_stripe_amount
-from events.utils.erased_holder import holder_email, stripe_payload_to_store
-from notifications.enums import NotificationType
-from notifications.models import Notification
-from notifications.signals.payment import send_refund_failed, send_refund_unmatched, send_ticket_refund_failed
-from notifications.signals.ticket import staff_holder_name
+from events.utils.erased_holder import stripe_payload_to_store
 from webhooks.service import org_events
 
 logger = structlog.get_logger(__name__)
-
-
-def _distinct_amounts(payments: list[Payment]) -> set[tuple[int, str]]:
-    """Return the distinct (smallest-unit gross amount, currency) pairs across payments.
-
-    Used only for the unmatched-refund notification's ``reason`` field (informational).
-    Matching itself compares remaining-refundable balances — see
-    :func:`_distinct_remaining_amounts`.
-    """
-    return {(to_stripe_amount(p.amount, p.currency), p.currency) for p in payments}
 
 
 def _distinct_remaining_amounts(payments: list[Payment]) -> set[tuple[int, str]]:
@@ -94,36 +80,18 @@ def _transition_refund_row(row: Refund, outcome: Refund.RefundStatus, failure_re
 
     A blank ``stripe_refund_id`` is filled in even when the status does not change.
     """
-    changed = True
-    if outcome == Refund.RefundStatus.SUCCEEDED and row.status == Refund.RefundStatus.PENDING:
-        row.status = Refund.RefundStatus.SUCCEEDED
-        row.failure_reason = ""
-        if row.succeeded_at is None:  # period attribution for revenue reports, never re-stamped on replay
-            row.succeeded_at = timezone.now()
-    elif outcome == Refund.RefundStatus.FAILED and row.status in (
-        Refund.RefundStatus.PENDING,
-        Refund.RefundStatus.SUCCEEDED,
-    ):
-        row.status = Refund.RefundStatus.FAILED
-        row.failure_reason = failure_reason
-        row.succeeded_at = None
-    else:
-        changed = False
+    status = refund_service.next_refund_status(row.status, outcome)
+    changed = status != row.status
+    if changed:
+        row.status = status
+        succeeded = status == Refund.RefundStatus.SUCCEEDED
+        row.failure_reason = "" if succeeded else failure_reason
+        # Period attribution for revenue reports. A stamp that is already there stays.
+        row.succeeded_at = (row.succeeded_at or timezone.now()) if succeeded else None
     if changed or not row.stripe_refund_id:
         row.stripe_refund_id = row.stripe_refund_id or refund_id
         row.save(update_fields=["status", "failure_reason", "succeeded_at", "stripe_refund_id", "updated_at"])
     return changed
-
-
-@dataclass
-class FailedRefundRow:
-    """A Refund row that this delivery moved to FAILED (input for the alerts)."""
-
-    row: Refund
-    payment: Payment
-    refund: dict[str, t.Any]
-    previous_row_status: str
-    previous_payment_status: str
 
 
 @dataclass
@@ -255,7 +223,10 @@ class TicketRefundHandlersMixin:
             logger.debug("stripe_refund_event_unknown_intent", payment_intent_id=payment_intent_id)
         # Asked after the Payment lock, so a ticket removed while this delivery waited counts too.
         if _names_removed_ticket(refund) or sale_record_refunds.is_refund_of_record(refund, payment_intent_id):
-            self._report_removed_ticket_failure(event, payment_intent_id)
+            if is_refund_failure_delivery(event):
+                stripe_refund_notices.report_removed_ticket_failure(
+                    refund, payment_intent_id, self._event_organization()
+                )
 
     @staticmethod
     def _has_sales(payment_intent_id: str) -> bool:
@@ -263,46 +234,6 @@ class TicketRefundHandlersMixin:
         return Payment.objects.filter(
             stripe_payment_intent_id=payment_intent_id
         ).exists() or sale_record_refunds.has_ticket_records(payment_intent_id)
-
-    def _report_removed_ticket_failure(self, event: stripe.Event, payment_intent_id: str) -> None:
-        """Tell the organizer that the refund of a removed ticket failed.
-
-        One failure raises one alert (:func:`is_refund_failure_delivery`). The Stripe account of the
-        event identifies the organization. There is no ticket, so the alert names no event and no buyer.
-        """
-        refund = event.data.object
-        if not is_refund_failure_delivery(event):
-            return
-        organization = self._event_organization()
-        refund_id = str(refund.get("id") or "")
-        # An earlier delivery can have reported this failure while the ticket still existed.
-        if Notification.objects.filter(
-            notification_type=NotificationType.REFUND_FAILED, context__contains={"refund_id": refund_id}
-        ).exists():
-            return
-        failure_reason = str(refund.get("failure_reason") or "")
-        logger.error(
-            "removed_ticket_refund_failed",
-            payment_intent_id=payment_intent_id,
-            organization_id=str(organization.pk) if organization else None,
-            ticket_id=(refund.get("metadata") or {}).get("ticket_id"),
-            refund_id=refund_id,
-            status=refund.get("status"),
-            failure_reason=failure_reason,
-        )
-        if organization is None:
-            return
-        currency = str(refund.get("currency") or "").upper()
-        send_refund_failed(
-            organization=organization,
-            refund_id=refund_id,
-            payment_intent_id=payment_intent_id,
-            refund_amount=from_stripe_amount(int(refund.get("amount") or 0), currency),
-            currency=currency,
-            failure_reason=failure_reason,
-            holder_name="",
-            holder_email="",
-        )
 
     def _handle_ticket_refunds(self, event: stripe.Event, payment_intent_id: str) -> None:
         """Match each refund object in the charge to its specific ticket Payment row.
@@ -509,14 +440,16 @@ class TicketRefundHandlersMixin:
                     ],
                 )
                 if notify_unmatched:
-                    self._notify_unmatched_refund(refund, candidates, payment_intent_id, removed.records)
+                    stripe_refund_notices.notify_unmatched_refund(
+                        refund, candidates, payment_intent_id, removed.records
+                    )
                 continue
             self._create_refund_rows(batch, sales, refund, outcome)
             removed.add(sales, refund, outcome)
         self._sync_batch_totals(batch, raw_response)
 
         result = batch.result
-        self._report_failed_refunds(result.failures, payment_intent_id)
+        stripe_refund_notices.report_failed_refunds(result.failures, payment_intent_id)
         # The totals are synced, so ``partial`` is right. A replay moves no row, so it emits nothing new.
         if settings.WEBHOOKS_ORG_ENABLED and result.newly_refund_row_ids:
             # The event-cancellation sweep sends no ticket.refunded: the summary counts these tickets.
@@ -623,123 +556,6 @@ class TicketRefundHandlersMixin:
                 batch.row_became_succeeded(payment, row, refund_id)
             else:
                 batch.touched[payment.pk] = refund_id
-
-    @staticmethod
-    def _report_failed_refunds(failures: list[FailedRefundRow], payment_intent_id: str) -> None:
-        """Alert for each Refund row that this delivery moved to FAILED (#1507).
-
-        - An ERROR log ``ticket_refund_failed`` per row (ids only), for the Loki ruler alert.
-        - One staff notification per Stripe refund: the owners and the staff with ``manage_tickets``
-          learn that the buyer did not get the money back.
-        - A buyer notification per Payment that was REFUNDED before this delivery and is not REFUNDED
-          at the end of it: the buyer got a "ticket refunded" email, so the buyer now hears that it
-          failed, once per Payment, for the sum of its failed refunds. A new refund in the same batch can
-          refund the Payment again; then the buyer hears nothing.
-
-        Revel does not reverse an issued credit note. The staff notification says so.
-        Runs inside the webhook's atomic block, like the unmatched-refund notification.
-        """
-        if not failures:
-            return
-        tickets = Ticket.objects.select_related("event__organization", "user").in_bulk(
-            [f.payment.ticket_id for f in failures]
-        )
-        credit_notes: dict[uuid.UUID, list[str]] = {}
-        for row_id, number in AttendeeInvoiceCreditNote.objects.filter(
-            refunds__in=[f.row for f in failures]
-        ).values_list("refunds", "credit_note_number"):
-            credit_notes.setdefault(row_id, []).append(number)
-
-        staff_groups: dict[str, list[FailedRefundRow]] = {}
-        buyer_corrections: dict[uuid.UUID, list[FailedRefundRow]] = {}
-        for failure in failures:
-            ticket = tickets[failure.payment.ticket_id]
-            logger.error(
-                "ticket_refund_failed",
-                payment_id=str(failure.payment.id),
-                payment_intent_id=payment_intent_id,
-                organization_id=str(ticket.event.organization_id),
-                event_id=str(ticket.event_id),
-                ticket_id=str(ticket.id),
-                refund_id=failure.refund.get("id"),
-                status=failure.refund.get("status"),
-                failure_reason=failure.refund.get("failure_reason"),
-                previous_status=failure.previous_row_status,
-                credit_note_issued=failure.row.pk in credit_notes,
-            )
-            staff_groups.setdefault(str(failure.refund.get("id") or ""), []).append(failure)
-            # A later refund of the same batch may have refunded the Payment again: then no failure to report.
-            if (
-                failure.previous_payment_status == Payment.PaymentStatus.REFUNDED
-                and failure.payment.status != Payment.PaymentStatus.REFUNDED
-            ):
-                buyer_corrections.setdefault(failure.payment.pk, []).append(failure)
-
-        # One message per reopened Payment, whatever the number of refunds that stopped counting.
-        for group in buyer_corrections.values():
-            send_ticket_refund_failed(
-                payment=group[0].payment, refund_amount=sum((f.row.amount for f in group), Decimal("0"))
-            )
-
-        for refund_id, group in staff_groups.items():
-            first = group[0]
-            ticket = tickets[first.payment.ticket_id]
-            send_refund_failed(
-                organization=ticket.event.organization,
-                refund_id=refund_id,
-                payment_intent_id=payment_intent_id,
-                refund_amount=sum((f.row.amount for f in group), Decimal("0")),
-                currency=first.row.currency,
-                failure_reason=first.row.failure_reason,
-                holder_name=staff_holder_name(ticket),
-                holder_email=holder_email(ticket),
-                ticket=ticket,
-                credit_note_numbers=sorted({n for f in group for n in credit_notes.get(f.row.pk, [])}),
-                # One refund of a series-pass charge can span several events (#1913).
-                event_ids={tickets[f.payment.ticket_id].event_id for f in group},
-            )
-
-    def _notify_unmatched_refund(
-        self,
-        refund: dict[str, t.Any],
-        candidates: list[Payment],
-        payment_intent_id: str,
-        removed: list[PlatformFeeRecord],
-    ) -> None:
-        """Raise a durable staff notification for a refund the matcher declined.
-
-        Covers both decline paths — the non-uniform-batch refusal in Branch 3
-        and the genuinely ambiguous Branch 5 — because both end the match with
-        an empty result. Money moved in Stripe but nothing changed in Revel, so
-        the log line alone leaves the organizer believing a ticket was refunded.
-
-        Runs inside the webhook's atomic block on purpose: the Notification rows
-        commit with the rest of the handler (and vanish with it if the handler
-        raises), while the notification dispatcher defers its Celery ``.delay()``
-        to ``on_commit``. Redelivery can't double-notify because the
-        ``StripeWebhookEvent`` dedup row in :func:`handle_event` stops the whole
-        handler from re-running.
-
-        Args:
-            refund: The Stripe refund object dict that could not be matched.
-            candidates: All Payment rows on the intent.
-            payment_intent_id: The Stripe payment intent id.
-            removed: The records of the removed sales on the intent.
-        """
-        unrefunded = [p for p in candidates if p.status != Payment.PaymentStatus.REFUNDED]
-        open_records = [r for r in removed if r.status != PlatformFeeRecord.Status.REFUNDED]
-        if not unrefunded and not open_records:
-            return  # every sale on the intent is already (fully) refunded — nothing to reconcile
-        currency = (unrefunded or open_records)[0].currency
-        send_refund_unmatched(
-            payment_intent_id=payment_intent_id,
-            refund_id=refund.get("id") or "",
-            refund_amount=from_stripe_amount(int(refund.get("amount", 0)), currency),
-            currency=currency,
-            reason="non_uniform" if len(_distinct_amounts(candidates)) > 1 else "ambiguous",
-            candidates=unrefunded,
-            removed=open_records,
-        )
 
     def _schedule_credit_note(
         self,

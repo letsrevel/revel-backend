@@ -83,6 +83,14 @@ def is_refund_of_record(refund: dict[str, t.Any], payment_intent_id: str) -> boo
     return SaleRecordRefund.objects.filter(_known_rows_q(refund), record__in=records).exists()
 
 
+def amount_on_records(refund_id: str, payment_intent_id: str) -> Decimal:
+    """The part of a Stripe refund that is on sale records: one refund can cover kept and removed tickets."""
+    if not refund_id:
+        return _ZERO
+    rows = SaleRecordRefund.objects.filter(stripe_refund_id=refund_id, record__in=_ticket_records(payment_intent_id))
+    return sum((row.amount for row in rows), _ZERO)
+
+
 class RemovedSales:
     """The locked records of the removed ticket sales on one Stripe payment.
 
@@ -106,10 +114,9 @@ class RemovedSales:
         by_id = {record.pk: record for record in self.records}
         for row in rows:
             before = row.status
-            if outcome == Refund.RefundStatus.FAILED:
-                row.status, row.succeeded_at = outcome, None
-            elif outcome == Refund.RefundStatus.SUCCEEDED and before == Refund.RefundStatus.PENDING:
-                row.status, row.succeeded_at = outcome, timezone.now()
+            row.status = refund_service.next_refund_status(before, outcome)
+            if row.status != before:
+                row.succeeded_at = timezone.now() if row.status == Refund.RefundStatus.SUCCEEDED else None
             row.stripe_refund_id = row.stripe_refund_id or str(refund.get("id") or "")
             row.save(update_fields=["status", "succeeded_at", "stripe_refund_id", "updated_at"])
             if row.status != before:
@@ -154,8 +161,7 @@ class RemovedSales:
         """What can still be refunded: the amount without the refunds that did not fail."""
         if isinstance(sale, Payment):
             return refund_service.remaining_refundable(sale)
-        taken = sum((r.amount for r in sale.refunds.all() if r.status != Refund.RefundStatus.FAILED), _ZERO)
-        return max(sale.amount - taken, _ZERO)
+        return refund_service.amount_left(sale.amount, sale.refunds.all())
 
     def add(self, matched: list[Sale], refund: dict[str, t.Any], outcome: Refund.RefundStatus) -> None:
         """Add a refund row to each record in ``matched``: its remaining amount when the refund covers several sales."""
