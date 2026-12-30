@@ -212,8 +212,8 @@ def data_notice(row: TicketDayMember) -> str:
     return f"**{copy.EMAIL_DATA_HEADING}** {text}\n\n{copy.EMAIL_FILES}"
 
 
-def _place(event: Event) -> str:
-    return event.full_address() if person_sees_address(event) else ""
+def _place(ticket: Ticket) -> str:
+    return ticket.event.full_address() if person_sees_address(ticket) else ""
 
 
 def _title(text: str) -> str:
@@ -236,7 +236,7 @@ def render_person_email(row: TicketDayMember) -> Message:
     texts = day_member_texts.shown(row)
     full = sum(map(len, texts)) <= MAX_FULL_TEXT_CHARS
     date = format_event_datetime(event.start, event)
-    details = ", ".join(filter(None, [date, _place(event)]))
+    details = ", ".join(filter(None, [date, _place(row.ticket)]))
     intro_values = {"buyer": _buyer_label(row.ticket.user) or str(copy.EMAIL_UNNAMED_BUYER), "details": details}
     data = data_values(row)
     privacy_url = _privacy_url()

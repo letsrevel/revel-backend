@@ -128,6 +128,26 @@ def test_address_rule(
     assert (body["event_location_url"] == "https://maps.example/x") is shown
 
 
+@pytest.mark.parametrize(
+    "visibility,shown",
+    [("public", True), ("unlisted", True), ("private", False), ("attendees-only", False)],
+)
+def test_a_pending_ticket_does_not_show_an_address_for_attendees(
+    client: Client, held: Ticket, row: TicketDayMember, future_event: Event, visibility: str, shown: bool
+) -> None:
+    """Staff can take back a payment after the email with the link. The page stays."""
+    Event.objects.filter(pk=future_event.pk).update(
+        visibility_settings={"address_visibility": visibility}, location_maps_url="https://maps.example/x"
+    )
+    Ticket.objects.filter(pk=held.pk).update(status=Ticket.TicketStatus.PENDING)
+
+    body = client.get(_pass_url(_token(row))).json()
+
+    assert body["state"] == "waiting" and body["full_name"]
+    assert (body["event_location"] == "Secret Lane 1") is shown
+    assert (body["event_location_url"] == "https://maps.example/x") is shown
+
+
 def _assert_no_personal_data(body: dict[str, t.Any], state: str) -> None:
     assert body["state"] == state
     for field in ("full_name", "email", "code", "data_notice", "organization_contact_email", "delete_after"):

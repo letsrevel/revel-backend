@@ -68,7 +68,7 @@ def person_page(token: str) -> DayMemberPassSchema:
     )
     if page.state != DayMemberPassState.WAITING:
         return page
-    if person_sees_address(event):
+    if person_sees_address(ticket):
         page.event_location = event.full_address() or None
         page.event_location_url = event.location_maps_url or None
     page.full_name = row.full_name
