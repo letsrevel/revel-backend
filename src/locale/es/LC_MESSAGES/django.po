@@ -6035,6 +6035,10 @@ msgstr ""
 msgid "You've been selected from the waitlist."
 msgstr "Te hemos seleccionado de la lista de espera."
 
+msgid "The spot is not reserved for you: the first person to take it gets it."
+msgstr ""
+"La plaza no está reservada para ti: será para la primera persona que la ocupe."
+
 msgid "Claim your spot before"
 msgstr "Reserva tu plaza antes del"
 

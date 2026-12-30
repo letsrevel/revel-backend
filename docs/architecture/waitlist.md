@@ -2,7 +2,7 @@
 
 The advanced waitlist replaces the legacy passive `EventWaitList` queue with a configurable, **batched, time-limited offer** flow. When capacity opens, the system selects a batch of waitlist members (by [turn order](#turn-order) or lottery), notifies them with an expiry deadline, and **reserves** their seats during the notification window so non-waitlist users can't squeeze in.
 
-The feature is **opt-in per event**: setting `Event.waitlist_time_window` to a non-null duration turns it on. When it's `NULL`, the event keeps the legacy passive behavior (users join the waitlist but no offers are ever issued).
+The feature is **opt-in per event**: setting `Event.waitlist_time_window` to a non-null duration turns it on. When it's `NULL`, the event keeps the legacy passive behavior: users join the waitlist, no offers are ever issued, and everybody on the waitlist who can attend gets a notice when a full event gets a free seat.
 
 !!! danger "This feature interacts with capacity counting"
     Pending unexpired offers count toward `Event.effective_capacity` in both [`AvailabilityGate`](eligibility-pipeline.md#10-availabilitygate) and the row-locked `_assert_capacity()` check. Changes to the offer model or selection algorithm can directly affect whether non-waitlist users can register. Review the [Race-safety](#race-safety) section before touching the writers.
@@ -13,7 +13,7 @@ The feature is **opt-in per event**: setting `Event.waitlist_time_window` to a n
 
 ### The legacy waitlist (still supported)
 
-The legacy waitlist is a one-table queue: `EventWaitList(event, user)`. Users join when an event is full. There is no callback — organizers manually scan the queue, the system never reaches out. The relevant gate (`AvailabilityGate`) only knows about `attendee_count` and surfaces `JOIN_WAITLIST` / `WAIT_FOR_OPEN_SPOT`.
+The legacy waitlist is a one-table queue: `EventWaitList(event, user)`. Users join when an event is full. The system makes no offers. When a full event gets a free seat, it tells everybody on the waitlist who can attend, and the seat is not reserved (see [The notice of a free seat](#the-notice-of-a-free-seat)). The relevant gate (`AvailabilityGate`) only knows about `attendee_count` and surfaces `JOIN_WAITLIST` / `WAIT_FOR_OPEN_SPOT`.
 
 Events keep this behavior whenever `waitlist_time_window IS NULL`. Migration `0073_advanced_waitlist` is backwards compatible: existing events default to the legacy mode and continue to work exactly as before.
 
@@ -60,7 +60,7 @@ Five fields on `Event` configure the active waitlist (`src/events/models/event.p
 | `waitlist_open` | `waitlist_time_window` | `waitlist_batch_size` | `waitlist_cutoff_date` | Behavior |
 |---|---|---|---|---|
 | `False` | any | any | any | Waitlist closed. Joining returns 400. |
-| `True` | `NULL` | any | `NULL` | **Legacy passive waitlist.** No offers. No notifications. |
+| `True` | `NULL` | any | `NULL` | **Legacy passive waitlist.** No offers. A [notice of a free seat](#the-notice-of-a-free-seat) goes to everybody who can attend. |
 | `True` | `2h` | `0` | `NULL` | **Open active mode.** When seats free, the first people in the [turn order](#turn-order) get an offer at once, one for each free seat. |
 | `True` | `2h` | `5` | `NULL` | **Batched FIFO.** The first 5 in the [turn order](#turn-order) get a 2-hour offer each batch. |
 | `True` | `2h` | `5` | event.start - 6h | **Batched FIFO with cutoff.** Six hours before start, switches to an all-hands batch expiring at `event.start`. |
@@ -224,7 +224,7 @@ flowchart TD
 
 At the start of each run, a PENDING offer of a person who can no longer attend becomes EXPIRED, so it holds no seat. A person whose membership or invitation ended stays in the queue and can be selected again later. The entry of a person who is BANNED or hard-blacklisted is deleted. When nobody in the queue can attend, the result is `no_eligible_users` and the free seats are open to everybody. The number of queries does not depend on the length of the queue. Only the deletion of an entry adds one query for each deleted entry; there is nothing to delete when the step after the ban ran. The filter does not apply the fuzzy name match, the profile and the questionnaires.
 
-The `WAITLIST_SPOT_AVAILABLE` notice that is sent when a full event gets a free seat uses the same filter. "Full" means `effective_capacity`, the lower of the event maximum and the venue capacity. An event without any maximum sends no such notice. While Revel makes offers (a time window is set and the cutoff date has not passed), only the notice of the offer goes out.
+The [notice of a free seat](#the-notice-of-a-free-seat) uses the same filter.
 
 ### Turn order
 
@@ -354,13 +354,24 @@ The advanced waitlist reuses the existing `WAITLIST_SPOT_AVAILABLE` notification
 
 ### Dispatch
 
-`process_waitlist_for_event` calls `_dispatch_offer_notifications(offer_ids)`, which registers one commit callback per offer (`common.utils.on_commit_independent`). Each callback enqueues `events.send_waitlist_offer_notification` for its offer. A failed dispatch is logged as `waitlist_offer_notification_dispatch_failed` (ERROR, with `offer_id`), and the other offers still get their notification. The task (`tasks/waitlist.py::send_waitlist_offer_notification_task`):
+`process_waitlist_for_event` calls `dispatch_offer_notifications(offer_ids)`, which registers one commit callback per offer (`common.utils.on_commit_independent`). Each callback enqueues `events.send_waitlist_offer_notification` for its offer. A failed dispatch is logged as `waitlist_offer_notification_dispatch_failed` (ERROR, with `offer_id`), and the other offers still get their notification. The task runs in one transaction (`tasks/waitlist.py::send_waitlist_offer_notification_task`):
 
-1. Reloads the offer with `select_related("user", "event__organization")`.
-2. **Skips** if status is no longer PENDING (race with sweeper/claim/revoke) or if `expires_at <= now`.
+1. Reloads the offer with `select_related("user", "event__organization")` and locks its row.
+2. **Skips** if status is no longer PENDING (race with sweeper/claim/revoke), if `notified_at` is set, or if `expires_at <= now`.
 3. Resolves `expires_at` and `event.start` into the event's timezone via `get_event_timezone(offer.event)`.
 4. Builds the context (see below) and sends `notification_requested` with `notification_type=WAITLIST_SPOT_AVAILABLE`.
-5. Writes `notified_at = timezone.now()` to the offer.
+5. Writes `notified_at = timezone.now()` to the offer, only when the notification was stored. The receiver of `notification_requested` returns the stored notification. Without one, the task rolls back, logs `send_waitlist_offer_notification_failed` and leaves `notified_at` empty.
+
+**A lost notice is sent again.** The hourly `nudge_open_waitlists` queues the task for each PENDING offer that still runs and has no `notified_at`, also for an offer that staff made. It leaves out events that are not `OPEN` or have ended. An offer gets one notice at most: the row lock puts two tasks for the same offer in sequence, and the second one finds `notified_at`. A reactivated offer starts again with an empty `notified_at`.
+
+### The notice of a free seat
+
+When the event has no time window, or after the cutoff date, `notifications/signals/waitlist.py` sends `WAITLIST_SPOT_AVAILABLE` to everybody on the waitlist who can attend. The seat is not reserved. After the cutoff date, Revel also makes one last batch of offers, and these have their own notice.
+
+- The notice goes out only when a full event gets a free seat, by a change of a status or by a delete. "Full" means `effective_capacity`, the lower of the event maximum and the venue capacity. An event without any maximum sends no such notice. A running offer that is not from the cutoff batch counts as a taken seat, as in the checkout, also when the delete removes the offer together with the seat.
+- A delete counts only the rows that took a seat: tickets that are not cancelled on a ticketed event, "yes" answers on another event. One query for tickets and one for RSVPs count the seats of all events of the delete, in its transaction. After commit there is one check for each event, so a delete of many rows sends one notice.
+- A cancelled or deleted event sends no notice.
+- The context has no `offer_id`. The templates then say that the seat is not reserved.
 
 ### Notification context
 
@@ -373,6 +384,8 @@ The advanced waitlist reuses the existing `WAITLIST_SPOT_AVAILABLE` notification
 | `expires_at`, `expires_at_formatted` | Deadline (event timezone) |
 | `time_remaining_formatted` | `naturaltime(expires_at)` — e.g. "in 23 hours" |
 | `is_cutoff_batch` | Templates render a different copy for cutoff batches |
+
+The notice of a free seat has `event_location` and `spots_available` in place of the offer fields.
 
 Templates live under `notifications/templates/notifications/{email,in_app,telegram}/waitlist_spot_available.*`. The cutoff variant uses `{% if context.is_cutoff_batch %}` to render the "final call" copy.
 
@@ -465,7 +478,7 @@ A **soft-lock** is a state where the waitlist has eligible members and the event
 
 ### Hourly nudge task
 
-`tasks/waitlist.py::nudge_open_waitlists_task` runs hourly at minute 30 (offset from the expiry sweeper at minute 0 to avoid lock contention) and enqueues `process_waitlist_for_event_task` for every event with `waitlist_open=True AND waitlist_time_window IS NOT NULL`. The processor is idempotent, so this is a cheap safety net that catches any soft-lock within an hour.
+`tasks/waitlist.py::nudge_open_waitlists_task` runs hourly at minute 30 (offset from the expiry sweeper at minute 0 to avoid lock contention) and enqueues `process_waitlist_for_event_task` for every event with `waitlist_open=True AND waitlist_time_window IS NOT NULL`. The processor is idempotent, so this is a cheap safety net that catches any soft-lock within an hour. The same job queues the notices of running offers that got none (see [Dispatch](#dispatch)).
 
 !!! warning "Both layers are needed"
     The claim-time nudge handles the common case (a batch with mixed claim/expiry). The hourly task is the **belt-and-suspenders** for unanticipated state — code paths added later that forget to enqueue, manual DB edits, anything we didn't think of. Removing either layer is not safe.
@@ -514,8 +527,8 @@ All defined in `src/events/tasks/waitlist.py`.
 |---|---|---|
 | `events.process_waitlist_for_event` | On-demand (via `enqueue_waitlist_processing`) | Wraps `process_waitlist_for_event(uuid)`; idempotent |
 | `events.expire_waitlist_offers` | Hourly @ `minute=0` UTC (migration `0074`) | Flip PENDING offers with `expires_at <= now` to EXPIRED, then enqueue one process pass per affected event |
-| `events.nudge_open_waitlists` | Hourly @ `minute=30` UTC (migration `0075`) | Safety net: enqueue process for every event with the advanced waitlist active |
-| `events.send_waitlist_offer_notification` | On-demand (per offer, on commit) | Dispatches `WAITLIST_SPOT_AVAILABLE`. Skips if status drifted from PENDING or if the offer has already expired by the time the task runs. |
+| `events.nudge_open_waitlists` | Hourly @ `minute=30` UTC (migration `0075`) | Safety net: enqueue process for every event with the advanced waitlist active, and queue the notice of each running offer that has none |
+| `events.send_waitlist_offer_notification` | On-demand (per offer, on commit) | Dispatches `WAITLIST_SPOT_AVAILABLE`. Skips if status drifted from PENDING, if the offer already has its notice, or if it has already expired by the time the task runs. |
 
 ### Sweeper details
 

@@ -2,7 +2,7 @@
 
 🎉 {% trans "A spot just opened up for" %} {{ context.event_name }}!
 
-{% if context.is_cutoff_batch %}{% trans "This is the final call — the waitlist has opened to everyone." %}{% else %}{% trans "You've been selected from the waitlist." %}{% endif %}
+{% if context.is_cutoff_batch %}{% trans "This is the final call — the waitlist has opened to everyone." %}{% elif context.offer_id %}{% trans "You've been selected from the waitlist." %}{% else %}{% trans "The spot is not reserved for you: the first person to take it gets it." %}{% endif %}
 
 {% if context.expires_at_formatted %}⏰ {% trans "Claim your spot before" %} {{ context.expires_at_formatted }}{% if context.time_remaining_formatted %} ({{ context.time_remaining_formatted }}){% endif %}.
 
@@ -10,7 +10,7 @@
 📅 {{ context.event_start_formatted }}
 🏢 {{ context.organization_name }}
 
-{% trans "Claim your spot:" %} {{ context.event_url }}
+{% if context.offer_id %}{% trans "Claim your spot:" %}{% else %}{% trans "View event:" %}{% endif %} {{ context.event_url }}
 
 {% trans "You're receiving this because you're on the waitlist for this event." %}
 

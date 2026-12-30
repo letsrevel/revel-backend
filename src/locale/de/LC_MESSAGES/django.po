@@ -6092,6 +6092,10 @@ msgstr "Dies ist der letzte Aufruf – die Warteliste wurde für alle geöffnet.
 msgid "You've been selected from the waitlist."
 msgstr "Du wurdest auf der Warteliste ausgewählt."
 
+msgid "The spot is not reserved for you: the first person to take it gets it."
+msgstr ""
+"Der Platz ist nicht für dich reserviert: Wer ihn zuerst nimmt, bekommt ihn."
+
 msgid "Claim your spot before"
 msgstr "Beanspruche deinen Platz vor"
 

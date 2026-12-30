@@ -138,7 +138,7 @@ skip the digest) but **not** mandatory: the recipient can opt out of them.
 
 | Type | Description |
 |---|---|
-| `waitlist_spot_available` | A reserved offer was issued to the user. Carries `expires_at`, `is_cutoff_batch`, and event context. See [Advanced Waitlist](waitlist.md). |
+| `waitlist_spot_available` | A reserved offer was issued to the user (carries `offer_id`, `expires_at`, `is_cutoff_batch` and event context), or a full event got a free seat that is not reserved (no `offer_id`). See [Advanced Waitlist](waitlist.md). |
 
 ### Questionnaires
 

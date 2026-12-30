@@ -6063,6 +6063,9 @@ msgstr "Questa è l'ultima chiamata — la lista d'attesa è stata aperta a tutt
 msgid "You've been selected from the waitlist."
 msgstr "Sei stato selezionato dalla lista d'attesa."
 
+msgid "The spot is not reserved for you: the first person to take it gets it."
+msgstr "Il posto non è riservato a te: va alla prima persona che lo prende."
+
 msgid "Claim your spot before"
 msgstr "Riserva il tuo posto entro"
 

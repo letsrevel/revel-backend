@@ -6093,6 +6093,10 @@ msgstr "Dernier rappel — la liste d'attente est ouverte à tout le monde."
 msgid "You've been selected from the waitlist."
 msgstr "Une place t'a été attribuée depuis la liste d'attente."
 
+msgid "The spot is not reserved for you: the first person to take it gets it."
+msgstr ""
+"Cette place ne t'est pas réservée : la première personne qui la prend l'obtient."
+
 msgid "Claim your spot before"
 msgstr "Réclamer sa place avant"
 

@@ -175,15 +175,18 @@ def get_user_event_status(event: Event, user: RevelUser) -> UserEventStatus | Ev
     # Calculate event-level capacity remaining (once, to avoid N+1)
     # Uses effective_capacity (min of max_attendees and venue.capacity) and counts like the checkout
     event_capacity_remaining: int | None = None
+    offer_only = False  # full for everybody else: the user's waitlist offer keeps the one place
     if (effective_cap := event.effective_capacity) > 0:
-        event_capacity_remaining = max(0, event_seats_available(event, user, effective_cap, lock_rows=False))
-        if not event_capacity_remaining and capacity_waiver.holds_waitlist_offer(event, user):
-            event_capacity_remaining = 1  # the offer keeps one place
+        free = event_seats_available(event, user, effective_cap, exclude_own_offer=False, lock_rows=False)
+        holds_offer = capacity_waiver.holds_waitlist_offer(event, user)
+        offer_only = holds_offer and free <= 0
+        event_capacity_remaining = 0 if offer_only else max(0, free + holds_offer)
 
     # Get eligible tiers (can purchase) and all visible tiers for this user
     eligible_tiers = tier_eligibility.get_eligible_tiers(event, user)
     eligible_tier_ids = {t.id for t in eligible_tiers}
     waived = set() if user_event_count else capacity_waiver.waived_tier_ids(event, user, eligible_tiers)
+    offered = capacity_waiver.offer_tier_ids(event, user, eligible_tiers) if offer_only else set()
     visible_tiers = list(TicketTier.objects.for_visible_event(event, user))
 
     remaining_list: list[TierRemainingTickets] = []
@@ -195,6 +198,8 @@ def get_user_event_status(event: Event, user: RevelUser) -> UserEventStatus | Ev
             capacity = event_capacity_remaining
             if tier.id in waived and (tier_sold_out or capacity == 0):
                 capacity, tier_sold_out = 1, False  # the invitation's one ticket over the limit
+            elif tier.id in offered:
+                capacity = 1
             service = BatchTicketService(event, tier, user)
             remaining = service.get_remaining_tickets(
                 tier,
