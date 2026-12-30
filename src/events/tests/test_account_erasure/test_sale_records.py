@@ -600,10 +600,13 @@ def test_another_organization_sees_no_record(
     _delete(holder)
 
     assert PlatformFeeRecord.objects.filter(organization=org).count() == 3
-    output = _output(other)
-    assert (output["report"].sections, output["report"].membership_payments) == ([], [])
-    assert (output["organization"].totals, output["organization"].memberships) == ([], [])
-    assert compute_revenue_data_hash(scope) == empty_hash
+    for event_is_deleted in (False, True):
+        if event_is_deleted:
+            delete_event(old_event)
+        output = _output(other)
+        assert (output["report"].sections, output["report"].membership_payments) == ([], [])
+        assert (output["organization"].totals, output["organization"].memberships) == ([], [])
+        assert compute_revenue_data_hash(scope) == empty_hash
 
 
 def test_the_report_of_one_event_holds_only_its_own_records(
