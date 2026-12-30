@@ -397,3 +397,24 @@ def test_the_link_in_the_result_email_gives_the_place_on_a_public_page(
     mail.outbox.clear()
     assert _attend(open_event, path, EMAIL, found[1]).status_code == 200
     assert confirm_from_email(EMAIL).status_code == 200
+
+
+@pytest.mark.parametrize("answer", ["no", "maybe"])
+def test_changing_a_yes_takes_no_use_of_a_link(
+    open_event: Event, link: EventToken, answer: t.Literal["no", "maybe"]
+) -> None:
+    OrganizationQuestionnaire.objects.all().delete()
+    Event.objects.filter(pk=open_event.pk).update(visibility=Event.Visibility.PUBLIC, event_type=Event.EventType.PUBLIC)
+    open_event.refresh_from_db()
+    assert guest_rsvp(EMAIL, open_event).status_code == 200
+    assert confirm_from_email(EMAIL).status_code == 200
+    mail.outbox.clear()
+    assert guest_rsvp(EMAIL, open_event, answer, link=link.pk).status_code == 200
+    Event.objects.filter(pk=open_event.pk).update(status=Event.EventStatus.DRAFT)
+
+    assert confirm_from_email(EMAIL).status_code == 200
+
+    assert EventRSVP.objects.get(event=open_event).status == answer
+    link.refresh_from_db()
+    assert link.uses == 0
+    assert not EventInvitation.objects.exists()

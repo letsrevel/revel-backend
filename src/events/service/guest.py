@@ -781,7 +781,10 @@ def confirm_guest_action(
     if isinstance(payload, schema.GuestRSVPJWTPayloadSchema):
         # Handle RSVP confirmation
         event = get_object_or_404(models.Event, id=payload.event_id)
-        _claim_carried_link(user, event, payload.event_token_id)
+        said_yes = models.EventRSVP.objects.filter(event=event, user=user, status=models.EventRSVP.RsvpStatus.YES)
+        # A person who said yes can always change the answer. That needs no link, so it takes no use of one.
+        if payload.answer == "yes" or not said_yes.exists():
+            _claim_carried_link(user, event, payload.event_token_id)
 
         # Re-check eligibility (event state may have changed)
         manager = EventManager(user, event)
