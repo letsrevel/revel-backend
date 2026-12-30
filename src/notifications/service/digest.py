@@ -13,7 +13,13 @@ from django.utils.translation import ngettext
 
 from accounts.models import RevelUser
 from common.utils import render_plain_text
-from notifications.enums import MANDATORY_TYPES, TRANSACTIONAL_TYPES, DeliveryChannel, NotificationType
+from notifications.enums import (
+    GUEST_REQUIRED_EMAIL_TYPES,
+    MANDATORY_TYPES,
+    TRANSACTIONAL_TYPES,
+    DeliveryChannel,
+    NotificationType,
+)
 from notifications.models import Notification, NotificationPreference
 from notifications.service.preferences import get_or_create_preferences
 from notifications.utils import drop_gfm_tilde_escape, format_datetime, map_outside_code_spans
@@ -278,7 +284,10 @@ def get_pending_notifications_for_digest(user: RevelUser, since: datetime) -> Qu
     Returns:
         QuerySet of pending notifications
     """
-    immediate = Q(notification_type__in=MANDATORY_TYPES | TRANSACTIONAL_TYPES)
+    immediate_types = MANDATORY_TYPES | TRANSACTIONAL_TYPES
+    if user.guest:
+        immediate_types |= GUEST_REQUIRED_EMAIL_TYPES
+    immediate = Q(notification_type__in=immediate_types)
     immediate_window = Q(
         created_at__gte=since - _IMMEDIATE_EMAIL_GRACE, created_at__lt=timezone.now() - _IMMEDIATE_EMAIL_GRACE
     )

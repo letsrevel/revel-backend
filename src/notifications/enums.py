@@ -268,6 +268,10 @@ MANDATORY_TYPES: frozenset[str] = frozenset(
     }
 )
 
+# Types that a guest always gets by email: a guest has no account and cannot see the result anywhere else.
+# Silence, the email switch, a disabled type and the digest do not apply. Accounts keep their settings.
+GUEST_REQUIRED_EMAIL_TYPES: frozenset[str] = frozenset({NotificationType.QUESTIONNAIRE_EVALUATION_RESULT})
+
 # The only types an erased account still receives, by email only, at the holder email kept on its tickets
 # and passes: the organizer can still cancel or refund them (#1476), and a refund that the holder was told
 # about can fail later. Every other type is dropped for it.
