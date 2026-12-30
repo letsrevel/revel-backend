@@ -1,5 +1,6 @@
 """The tokens in the emailed link that confirms a guest action: creation and decoding."""
 
+import json
 import typing as t
 from datetime import timedelta
 from decimal import Decimal
@@ -27,6 +28,23 @@ if t.TYPE_CHECKING:
     from events.service.batch_ticket_service.context import CartGroup
 
 logger = structlog.get_logger(__name__)
+
+
+class _Utf8JSONEncoder(json.JSONEncoder):
+    """Write non-ASCII text as UTF-8, without escape sequences.
+
+    The emailed link has a length limit, and an escaped note, name or emoji takes 2 to 3 times the space.
+    """
+
+    def __init__(self, **kwargs: t.Any) -> None:
+        super().__init__(**{**kwargs, "ensure_ascii": False})
+
+
+def _sign(payload: schema.GuestRSVPJWTPayloadSchema | schema.GuestTicketJWTPayloadSchema) -> str:
+    """Sign the payload of a guest token."""
+    return create_token(
+        payload.model_dump(mode="json"), signing_key(), settings.JWT_ALGORITHM, json_encoder=_Utf8JSONEncoder
+    )
 
 
 def create_guest_rsvp_token(
@@ -59,7 +77,7 @@ def create_guest_rsvp_token(
         exp=timezone.now() + timedelta(hours=1),
         jti=str(uuid4()),
     )
-    token = create_token(payload.model_dump(mode="json"), signing_key(), settings.JWT_ALGORITHM)
+    token = _sign(payload)
     logger.info("guest_rsvp_token_created", user_id=str(user.id), event_id=str(event_id), answer=answer)
     return token
 
@@ -78,6 +96,8 @@ def create_guest_ticket_token(
     groups: "list[CartGroup] | None" = None,
     attribution: "TicketAttribution | None" = None,
     checkbox_answers: list[CheckboxAnswer] | None = None,
+    note: str = "",
+    pronouns: schema.GuestPronouns | None = None,
 ) -> str:
     """Create JWT token for guest ticket purchase confirmation.
 
@@ -119,6 +139,8 @@ def create_guest_ticket_token(
         attribution: Sanitised campaign tags to stamp on the tickets at confirm time.
         checkbox_answers: The checked entries of the cart (#2071), also when empty — cart form only. None: a
             token like the ones from before the checkboxes.
+        note: The buyer's note (#2116) — cart form only.
+        pronouns: The typed pronouns and the guest's own ticket (#2117) — cart form only.
 
     Returns:
         JWT token string.
@@ -158,6 +180,8 @@ def create_guest_ticket_token(
             checkboxes=guest_checkbox_service.event_ticks(checkbox_answers or []),
             checkbox_answered_at=None if checkbox_answers is None else timezone.now(),
             persons_key=person_store.store(groups),
+            note=note,
+            pronouns=pronouns,
             exp=timezone.now() + person_store.GUEST_TOKEN_LIFETIME,
             jti=str(uuid4()),
         )
@@ -189,7 +213,7 @@ def create_guest_ticket_token(
         log_tier_ids = [str(tier_id)]
         log_ticket_count = len(tickets)
 
-    token = create_token(payload.model_dump(mode="json"), signing_key(), settings.JWT_ALGORITHM)
+    token = _sign(payload)
     logger.info(
         "guest_ticket_token_created",
         user_id=str(user.id),

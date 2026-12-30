@@ -1,5 +1,6 @@
 """The JWT module."""
 
+import json
 import typing as t
 from datetime import datetime, timedelta
 
@@ -190,18 +191,21 @@ def validate_otp_jwt(
         raise AuthenticationFailed("Authentication failed.") from e
 
 
-def create_token(payload: dict[str, t.Any], secret: str, algorithm: str) -> str:
+def create_token(
+    payload: dict[str, t.Any], secret: str, algorithm: str, *, json_encoder: type[json.JSONEncoder] | None = None
+) -> str:
     """Helper function to create a JWT token.
 
     Args:
         payload (dict): The payload.
         secret (str): The secret key.
         algorithm (str): The algorithm.
+        json_encoder (type[json.JSONEncoder] | None): Writes the payload in place of the default JSON encoder.
 
     Returns:
         str: The JWT token.
     """
-    return jwt.encode(payload, secret, algorithm=algorithm)
+    return jwt.encode(payload, secret, algorithm=algorithm, json_encoder=json_encoder)
 
 
 def check_blacklist(jti: str) -> None:

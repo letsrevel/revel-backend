@@ -80,6 +80,7 @@ class TicketWriterMixin(BatchTicketContext):
         if acceptance and not checkbox_service.answers_for_ticket(acceptance.answers, self.event.pk, tier.pk):
             acceptance = None
 
+        pronouns = self.guest_pronouns if self.guest_pronouns and self.guest_pronouns.tier_id == tier.pk else None
         size = tier.people_per_ticket
         tickets: list[Ticket] = []
         lead: Ticket | None = None
@@ -109,6 +110,8 @@ class TicketWriterMixin(BatchTicketContext):
                 sale_source=sale_source,
                 unconfirmed_guest=self.unconfirmed_guest,
                 checkbox_acceptance=acceptance,
+                note=self.note,
+                guest_pronouns=pronouns.text if pronouns and pronouns.position == index else "",
             )
             if size > 1:
                 if is_lead:

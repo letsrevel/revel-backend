@@ -110,6 +110,14 @@ class CheckboxTick(t.NamedTuple):
     required: bool  # as at the request
 
 
+class GuestPronouns(t.NamedTuple):
+    """The pronouns that a guest typed, and the position of the guest's own ticket in the cart (#2117)."""
+
+    text: str
+    tier_id: UUID
+    position: int  # in the tickets of that tier
+
+
 class GuestRSVPJWTPayloadSchema(BaseEmailJWTPayloadSchema):
     """JWT payload for guest RSVP confirmation."""
 
@@ -193,6 +201,10 @@ class GuestTicketJWTPayloadSchema(BaseEmailJWTPayloadSchema):
     checkbox_answered_at: AwareDatetime | None = None
     # #2072: where the persons wait (`day_member_guest_store`). None: no person, or an earlier token.
     persons_key: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    # #2116: once for the purchase. Absent when empty, and from earlier tokens.
+    note: str = Field(default="", exclude_if=lambda v: not v)
+    # #2117: None when the guest typed none, or no ticket is their own.
+    pronouns: GuestPronouns | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 # Discriminated union for guest action payloads

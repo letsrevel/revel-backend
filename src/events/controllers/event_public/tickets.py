@@ -172,6 +172,9 @@ class EventPublicTicketsController(EventPublicBaseController):
         `discount_code` is validated per group: a code need not discount every tier in
         the cart, only some — but if it matches none of them the request is rejected.
 
+        `note` is an optional plain-text message to the organizer for the whole purchase. It
+        needs the event's `accept_rsvp_notes`; without it, a request with a note gets 400.
+
         Returns 404 if any `tier_id` does not resolve to a tier of this event. On
         eligibility failure, returns 400 with eligibility details explaining what's
         blocking you and what next_step to take.
@@ -224,6 +227,7 @@ class EventPublicTicketsController(EventPublicBaseController):
             discount_valid_tier_ids=valid_tier_ids,
             attribution=payload.attribution,
             checkbox_answers=payload.checkboxes,
+            note=payload.note,
         )
         result = service.create_batch(billing_info=payload.billing_info)
 

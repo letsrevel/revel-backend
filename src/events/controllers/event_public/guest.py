@@ -60,6 +60,7 @@ class EventPublicGuestController(EventPublicBaseController):
         email goes out only when the answer can be saved. Accepts an optional plain-text ``note``
         (max 500 chars) when the event has ``accept_rsvp_notes`` enabled; the note is applied when
         the RSVP is confirmed via the email link.
+        Optional ``pronouns`` go to a new guest account; an existing one never changes.
 
         Send an invitation link's token as ``X-Event-Token`` (or ``?et=``) and it is claimed for
         the guest first, exactly as the join page does for a logged-in user — this is how a guest
@@ -89,6 +90,7 @@ class EventPublicGuestController(EventPublicBaseController):
             note=payload.note,
             event_token=self.get_event_token(),
             checkbox_answers=payload.checkboxes,
+            pronouns=payload.pronouns,
         )
 
     @route.post(
@@ -122,6 +124,11 @@ class EventPublicGuestController(EventPublicBaseController):
 
         `discount_code` is validated per group: a code need not discount every tier in
         the cart, only some — but if it matches none of them the request is rejected.
+
+        `note` is an optional plain-text message to the organizer for the whole purchase. It
+        needs the event's `accept_rsvp_notes`; without it, a request with a note gets 400.
+        `pronouns` are optional: a new guest account gets them (an existing one never changes),
+        and they are saved on the guest's own ticket.
 
         Returns 404 if any `tier_id` does not resolve to a tier of this event. Returns
         400 if event doesn't allow guest access, if a non-guest account exists with the
@@ -186,6 +193,8 @@ class EventPublicGuestController(EventPublicBaseController):
                 event_token=self.get_event_token(),
                 attribution=payload.attribution,
                 checkbox_answers=payload.checkboxes,
+                note=payload.note,
+                pronouns=payload.pronouns,
             )
 
     @route.post(

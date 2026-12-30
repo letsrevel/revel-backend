@@ -8,11 +8,15 @@ rules are cohesive enough to stand alone — see issue #845.
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
 
+from accounts.utils.profile import normalized_name
 from events.models import Ticket, TicketDayMember
 
 
 def update_guest_name(ticket: Ticket, guest_name: str) -> Ticket:
     """Rename the ticket holder. Owner and organizer surfaces share this rule set.
+
+    A different name can be another person, so it clears the pronouns that the buyer typed (#2117). A change of
+    only case, spaces or Unicode form keeps them.
 
     Args:
         ticket: The ticket to rename.
@@ -43,11 +47,13 @@ def update_guest_name(ticket: Ticket, guest_name: str) -> Ticket:
         # No-op rename: saving would bump updated_at and needlessly invalidate the
         # cached PDF/pkpass (see the update_fields note below).
         return ticket
+    if normalized_name(name) != normalized_name(ticket.guest_name):
+        ticket.guest_pronouns = ""
     ticket.guest_name = name
     # "updated_at" must be listed explicitly: Django only runs pre_save (and therefore
     # auto_now) for fields named in update_fields. The ticket-file cache key is built from
     # these timestamps (ticket_file_service.compute_content_hash), so omitting it leaves
     # is_cache_valid() True and the stale PDF/pkpass — both of which render guest_name —
     # would be served forever.
-    ticket.save(update_fields=["guest_name", "updated_at"])
+    ticket.save(update_fields=["guest_name", "guest_pronouns", "updated_at"])
     return ticket

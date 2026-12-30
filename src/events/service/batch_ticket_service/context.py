@@ -11,7 +11,7 @@ from ninja.errors import HttpError
 from accounts.models import RevelUser
 from events.models import CheckboxAcceptance, Event, TicketAttribution, TicketTier
 from events.models.discount_code import DiscountCode
-from events.schema import TicketPurchaseItem
+from events.schema import GuestPronouns, TicketPurchaseItem
 from events.schema.checkbox import CheckboxAnswerInput
 
 if t.TYPE_CHECKING:
@@ -77,6 +77,18 @@ def assert_uniform_cart(tiers: t.Sequence[TicketTier]) -> None:
         raise HttpError(400, str(_("All tickets in one checkout must use the same currency.")))
     if len({tier.payment_method for tier in tiers}) > 1:
         raise HttpError(400, str(_("All tickets in one checkout must use the same payment method.")))
+
+
+def assert_note_accepted(event: Event, note: str) -> None:
+    """Refuse a note when the organizer does not take notes (#2116). The same setting as for RSVP notes.
+
+    Shared by ``create_batch`` and the guest checkout's up-front check, so the two cannot drift.
+
+    Raises:
+        HttpError: 400 when there is a note and ``accept_rsvp_notes`` is off.
+    """
+    if note and not event.accept_rsvp_notes:
+        raise HttpError(400, str(_("This event does not accept notes.")))
 
 
 def assert_group_names(event: Event, groups: list[CartGroup]) -> None:
@@ -208,6 +220,8 @@ class BatchTicketContext:
         unconfirmed_guest: bool = False,
         checkbox_answers: list[CheckboxAnswerInput] | None = None,
         confirmed_answers: "ConfirmedAnswers | None" = None,
+        note: str = "",
+        guest_pronouns: GuestPronouns | None = None,
     ) -> None:
         """Initialize the batch ticket service.
 
@@ -240,6 +254,8 @@ class BatchTicketContext:
                 of a tier are on its ``CartGroup``.
             confirmed_answers: Answers of all boxes, checked at an earlier request (guest confirmation). They
                 are stored as they are: the current boxes are not checked, and the answers above are not read.
+            note: The buyer's note (#2116), stamped on every ticket in the cart.
+            guest_pronouns: The pronouns that a guest typed, stamped on the one ticket that it names (#2117).
 
         Raises:
             TypeError: If ``user`` is missing, or if ``tier``/``groups`` aren't
@@ -273,6 +289,8 @@ class BatchTicketContext:
         self.unconfirmed_guest = unconfirmed_guest
         self.checkbox_answers = checkbox_answers or []
         self.confirmed_answers = confirmed_answers
+        self.note = note
+        self.guest_pronouns = guest_pronouns
         # Set by create_batch before it writes the tickets; stays None for a box office sale.
         self.checkbox_acceptance: CheckboxAcceptance | None = None
         self._reserve_buyer_vat: "BuyerVATContext | None" = None
