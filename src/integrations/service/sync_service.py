@@ -538,8 +538,8 @@ def set_remote_paused(event: Event, provider_key: str, *, tier_id: UUID | None, 
         raise IntegrationError(
             IntegrationErrorCode.TIER_NOT_LINKED, str(_("This tier is not linked to the platform.")), status=404
         )
-    # A resume shows only what a push would show, so it reads the same mapping (#2086). A tier that the
-    # push no longer lists has no entry and stays hidden.
+    # A resume shows only what a push would show, so it reads the same mapping (#2086). A tier that is in
+    # neither ``mapped.tiers`` nor ``mapped.no_capacity`` has no entry and stays hidden.
     hidden_by_tier: dict[UUID, bool] = {}
     if not paused:
         tier_links = {tl.tier_id: tl for tl in TierLink.objects.filter(event_link=link) if tl.tier_id is not None}

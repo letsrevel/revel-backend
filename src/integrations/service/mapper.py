@@ -201,10 +201,11 @@ def _venue(event: Event) -> RemoteVenue | None:
 
 
 def tier_hidden(tier: TicketTier, remote_paused: bool, *, paused_by_import: bool = False) -> bool:
-    """Whether the class of a listable tier must be hidden.
+    """Whether the class of a tier must be hidden, when no skip rule of ``map_event`` applies.
 
-    Read by ``map_event``, which the push and ``sync_service.set_remote_paused`` (resume) both use. A tier
-    that ``map_event`` skips is not listable at all; the resume keeps its class hidden too (#2086).
+    Read by ``map_event``, which the push and ``sync_service.set_remote_paused`` (resume) both use. A resume
+    keeps a skipped tier hidden (#2086). The exception is a tier in ``MappedEvent.no_capacity``: its class
+    takes the answer of this function.
 
     ``paused_by_import`` (``TierLink.paused_by_import``) means that Revel cannot sell the tier, not that the
     organizer stopped the sale. A pause by the delete of a membership tier still counts: the tier was restricted.

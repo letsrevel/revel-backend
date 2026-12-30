@@ -5,7 +5,7 @@ from decimal import Decimal
 import pytest
 from django.core.cache import cache
 
-from events.models import Event, TicketTier
+from events.models import Event, TicketTier, Venue
 from events.suppression import suppress_event_notifications
 from integrations import registry
 from integrations.models import EventLink, PlatformConnection
@@ -171,3 +171,45 @@ def test_cache_failure_does_not_break_save(  # type: ignore[no-untyped-def]
     assert callbacks == []
     pushed.refresh_from_db()
     assert pushed.sync_state == EventLink.SyncState.IN_SYNC
+
+
+@pytest.fixture
+def in_venue(pushed: EventLink) -> Venue:
+    """A live auto-synced listing whose tier takes its quantity from the venue."""
+    venue = Venue.objects.create(organization=pushed.event.organization, name="Hall", capacity=200)
+    pushed.event.venue = venue
+    pushed.event.save()
+    pushed.event.ticket_tiers.update(total_quantity=None)
+    pushed.auto_sync = True
+    pushed.save(update_fields=["auto_sync"])
+    sync_service.push_link(pushed)
+    cache.clear()
+    return venue
+
+
+def _quantities(fake: FakeProvider, link: EventLink) -> list[int]:
+    return [c.quantity_total for c in fake.events[link.remote_id].ticket_classes]
+
+
+def test_venue_capacity_change_pushes_the_new_quantity(  # type: ignore[no-untyped-def]
+    pushed: EventLink, in_venue: Venue, django_capture_on_commit_callbacks, fake_provider: FakeProvider
+) -> None:
+    assert _quantities(fake_provider, pushed) == [200]
+    with django_capture_on_commit_callbacks(execute=True):
+        in_venue.capacity = 100
+        in_venue.save()
+    assert _quantities(fake_provider, pushed) == [100]
+
+
+def test_venue_delete_schedules_a_push(pushed: EventLink, in_venue: Venue, django_capture_on_commit_callbacks) -> None:  # type: ignore[no-untyped-def]
+    with django_capture_on_commit_callbacks(execute=False) as callbacks:
+        in_venue.delete()
+    assert len(callbacks) == 1
+
+
+def test_venue_save_without_the_capacity_schedules_nothing(  # type: ignore[no-untyped-def]
+    in_venue: Venue, django_capture_on_commit_callbacks
+) -> None:
+    with django_capture_on_commit_callbacks(execute=False) as callbacks:
+        in_venue.save(update_fields=["name"])
+    assert callbacks == []

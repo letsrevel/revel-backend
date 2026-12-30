@@ -24,7 +24,7 @@ CANCEL_NOTICE = (
     "Unpaid reservations, online and offline, are cancelled and do not come back when the event is reopened. "
     "This tool never refunds paid tickets."
 )
-NOTIFY_NOTICE = "Staff and participants are notified of the update (a draft event notifies nobody)."
+NOTIFY_NOTICE = "Staff and participants are notified of the update (a draft or cancelled event notifies nobody)."
 UPDATE_NOTICE = (
     "Changes a field that attendees see. A change of `visibility` can expose the event publicly. "
     "Closing the waitlist ends pending waitlist offers. More "
