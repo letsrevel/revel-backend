@@ -298,6 +298,8 @@ class TestWalletBadges:
         assert html is not None
         assert "/images/wallet/apple/en.png" in html
         assert "/images/wallet/google/en.png" in html
+        # Two inline blocks: side by side they are wider than a phone, so the second one must be able to wrap.
+        assert html.count("display: inline-block") == 2 and "<td" not in html
         assert "/wallet/apple/signed" in html
         assert "https://pay.google.com/gp/v/save/" in html
         assert "Add to Apple Wallet:" in text

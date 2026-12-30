@@ -9,6 +9,13 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Fixed
+
+- The two wallet badges in ticket and membership emails no longer stick out of a phone screen (#2072).
+  - The second badge goes to a new line when there is no space for it.
+- The email to a person who gets a day membership ticket no longer shows double parentheses around the contact address (#2072).
+  - This was so in all languages except English, for an organizer without a verified contact address.
+
 ## [3.39.0] - 2026-12-30
 
 ### Added

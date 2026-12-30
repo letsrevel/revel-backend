@@ -9929,7 +9929,7 @@ msgstr "{organizer} ({contact})"
 #: events/service/day_member_copy.py:85
 #, python-brace-format
 msgid "{email}, for {organizer}"
-msgstr "{email} (em nome de {organizer})"
+msgstr "{email}, em nome de {organizer}"
 
 #: events/service/day_member_copy.py:87
 msgid "with the texts above and the time"
