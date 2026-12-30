@@ -45,13 +45,16 @@ def distinct_amounts(payments: list[Payment]) -> set[tuple[int, str]]:
 
 
 def report_removed_ticket_failure(
-    refund: dict[str, t.Any], payment_intent_id: str, organization: Organization | None
+    refund: dict[str, t.Any],
+    payment_intent_id: str,
+    organization: Organization | None,
+    event_ids: t.Collection[uuid.UUID],
 ) -> None:
     """Tell the organizer that the refund of a removed ticket failed.
 
     Call it only for the delivery that alerts (``is_refund_failure_delivery``), so one failure raises one
     alert. The Stripe account of the event identifies the organization. There is no ticket, so the alert names no
-    event and no buyer.
+    event and no buyer. ``event_ids`` are the events of its sale records: staff need the permission on each (#1913).
     """
     refund_id = str(refund.get("id") or "")
     # An earlier delivery can have reported this failure while the ticket still existed.
@@ -81,6 +84,7 @@ def report_removed_ticket_failure(
         failure_reason=failure_reason,
         holder_name="",
         holder_email="",
+        event_ids=event_ids,
     )
 
 
@@ -143,7 +147,7 @@ def report_failed_refunds(failures: list[FailedRefundRow], payment_intent_id: st
     for refund_id, group in staff_groups.items():
         first = group[0]
         # The refund can also cover tickets that were removed with an account: their money and their events count too.
-        on_records = sale_record_refunds.refund_rows_on_records(refund_id, payment_intent_id)
+        on_records = sale_record_refunds.refund_rows_on_records(first.refund, payment_intent_id)
         ticket = tickets[first.payment.ticket_id]
         send_refund_failed(
             organization=ticket.event.organization,

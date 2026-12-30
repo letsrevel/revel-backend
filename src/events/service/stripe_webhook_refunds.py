@@ -222,11 +222,20 @@ class TicketRefundHandlersMixin:
         else:
             logger.debug("stripe_refund_event_unknown_intent", payment_intent_id=payment_intent_id)
         # Asked after the Payment lock, so a ticket removed while this delivery waited counts too.
-        if _names_removed_ticket(refund) or sale_record_refunds.is_refund_of_record(refund, payment_intent_id):
-            if is_refund_failure_delivery(event):
-                stripe_refund_notices.report_removed_ticket_failure(
-                    refund, payment_intent_id, self._event_organization()
-                )
+        rows = sale_record_refunds.refund_rows_on_records(refund, payment_intent_id)
+        if not is_refund_failure_delivery(event) or not (rows or _names_removed_ticket(refund)):
+            return
+        # A refund that also has rows on live payments is reported with them, for the whole amount.
+        if Refund.objects.filter(
+            stripe_refund_id=refund.get("id") or None, payment__stripe_payment_intent_id=payment_intent_id
+        ).exists():
+            return
+        stripe_refund_notices.report_removed_ticket_failure(
+            refund,
+            payment_intent_id,
+            self._event_organization(),
+            event_ids={row.record.event_id for row in rows if row.record.event_id},
+        )
 
     @staticmethod
     def _has_sales(payment_intent_id: str) -> bool:

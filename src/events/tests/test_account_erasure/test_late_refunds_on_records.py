@@ -47,7 +47,7 @@ from events.tests.test_account_erasure.test_refund_after_deletion import (
 )
 from events.tests.test_cancel_race_1431_1450 import _assert_waits_on_lock, _Pause, _Runner
 from notifications.enums import NotificationType
-from notifications.models import Notification
+from notifications.models import Notification, NotificationPreference
 from notifications.service.templates.registry import get_template
 
 __all__ = ["connected_organization", "mixed_purchase", "outside_services"]  # fixtures of the sibling module
@@ -293,11 +293,13 @@ def test_the_notice_of_a_failed_shared_refund_names_the_whole_amount(mixed_purch
     assert notification.context["refund_amount"] == "17.00"
 
 
+@pytest.mark.parametrize("muted", [False, True])
 def test_the_notice_of_a_failed_shared_refund_needs_the_permission_on_every_event(
     mixed_purchase: MixedPurchase,
     ended_event_factory: Factory,
     connected_organization: Organization,
     django_user_model: type[RevelUser],
+    muted: bool,
 ) -> None:
     """The permission rule for a notice about several events (#1913) also counts the event of a removed ticket."""
     _kept, record, intent = _mixed_amounts(mixed_purchase)
@@ -314,9 +316,40 @@ def test_the_notice_of_a_failed_shared_refund_needs_the_permission_on_every_even
             event_overrides={other_event.pk: PermissionMap(manage_tickets=False)},
         ).model_dump(mode="json"),
     )
+    # The owner and the allowed person muted this notice, so nobody gets the shared one.
+    for user in (connected_organization.owner, allowed) if muted else ():
+        preference, _ = NotificationPreference.objects.get_or_create(user=user)
+        preference.notification_type_settings = {NotificationType.REFUND_FAILED: {"enabled": False}}
+        preference.save()
     _post_webhook("charge.refunded", _charge(_dashboard_refund(intent, 1700)), "evt_all")
 
     _post_webhook("refund.failed", _dashboard_refund(intent, 1700, status="failed"), "evt_failed")
+
+    assert {n.user_id for n in _failures()} == (set() if muted else {connected_organization.owner_id, allowed.pk})
+
+
+def test_the_notice_of_a_removed_ticket_follows_the_permission_on_its_event(
+    holder: RevelUser,
+    ended_event_factory: Factory,
+    connected_organization: Organization,
+    django_user_model: type[RevelUser],
+) -> None:
+    intent, _tickets, (record,) = _removed_sales(holder, ended_event_factory)
+    assert record.event_id is not None
+    allowed = django_user_model.objects.create_user(username="allowed@example.com", email="allowed@example.com")
+    denied = django_user_model.objects.create_user(username="denied@example.com", email="denied@example.com")
+    for user, on_event in ((allowed, True), (denied, False)):
+        OrganizationStaff.objects.create(
+            organization=connected_organization,
+            user=user,
+            permissions=PermissionsSchema(
+                default=PermissionMap(manage_tickets=not on_event),
+                event_overrides={record.event_id: PermissionMap(manage_tickets=on_event)},
+            ).model_dump(mode="json"),
+        )
+    _post_webhook("charge.refunded", _charge(_dashboard_refund(intent, 1000)), "evt_all")
+
+    _post_webhook("refund.failed", _dashboard_refund(intent, 1000, status="failed"), "evt_failed")
 
     assert {n.user_id for n in _failures()} == {connected_organization.owner_id, allowed.pk}
 

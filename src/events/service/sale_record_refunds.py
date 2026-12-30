@@ -77,21 +77,10 @@ def _known_rows_q(refund: dict[str, t.Any]) -> Q:
     return match
 
 
-def is_refund_of_record(refund: dict[str, t.Any], payment_intent_id: str) -> bool:
-    """Whether a sale record on this Stripe payment has a row for ``refund``."""
-    records = _ticket_records(payment_intent_id)
-    return SaleRecordRefund.objects.filter(_known_rows_q(refund), record__in=records).exists()
-
-
-def refund_rows_on_records(refund_id: str, payment_intent_id: str) -> list[SaleRecordRefund]:
+def refund_rows_on_records(refund: dict[str, t.Any], payment_intent_id: str) -> list[SaleRecordRefund]:
     """The rows of a Stripe refund on sale records: one refund can cover kept and removed tickets."""
-    if not refund_id:
-        return []
-    return list(
-        SaleRecordRefund.objects.select_related("record").filter(
-            stripe_refund_id=refund_id, record__in=_ticket_records(payment_intent_id)
-        )
-    )
+    records = _ticket_records(payment_intent_id)
+    return list(SaleRecordRefund.objects.select_related("record").filter(_known_rows_q(refund), record__in=records))
 
 
 class RemovedSales:
