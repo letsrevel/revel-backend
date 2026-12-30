@@ -57,8 +57,9 @@ def compute_content_hash(held_pass: HeldSeriesPass) -> str:
     # cache while unbranded hashes stay valid.
     if brand := get_pass_brand_colors(held_pass.series_pass.event_series.organization):
         parts.append(f"brand={brand.model_dump_json()}")
-    # The pass is rendered in the holder's language (#1217): hashed only when non-default, so
-    # default-language caches stay valid while a language change is regenerated.
+    # The pass is rendered in the holder's language (#1217): a non-default language is hashed, so a
+    # language change is regenerated. The default language hashes the English date format version
+    # instead (#2108).
     if (language := held_pass.user.language) and language != settings.LANGUAGE_CODE:
         parts.append(f"lang={language}")
     else:

@@ -73,9 +73,9 @@ def compute_content_hash(ticket: Ticket) -> str:
     # An open-ended event hides its end (#1722): hashed only then, so older caches of timed events stay valid.
     if ticket.event.is_open_ended:
         parts.append("open-ended")
-    # The pass is rendered in the holder's language (#1217): hashed only when non-default, so
-    # default-language caches stay valid while a language change (or an old English cache for a
-    # non-English holder) is regenerated.
+    # The pass is rendered in the holder's language (#1217): a non-default language is hashed, so a
+    # language change (or an old English cache for a non-English holder) is regenerated. The default
+    # language hashes the English date format version instead (#2108).
     if (language := ticket.user.language) and language != settings.LANGUAGE_CODE:
         parts.append(f"lang={language}")
     else:
