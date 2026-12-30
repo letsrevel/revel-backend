@@ -107,7 +107,7 @@ WAYS_IN: dict[str, WayIn] = {
     "guest checkout": WayIn(
         sites=(
             "events/service/guest.py::_check_out_as_guest",
-            "events/service/guest.py::confirm_guest_action",
+            "events/service/guest_ticket_confirmation.py::confirm_guest_tickets",
         ),
         check="check_eligibility",
         skips={

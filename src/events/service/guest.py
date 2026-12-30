@@ -8,7 +8,6 @@ import structlog
 from django.conf import settings
 from django.contrib.auth.hashers import make_password
 from django.db import transaction
-from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import translation
 from django.utils.translation import gettext_lazy as _
@@ -16,14 +15,12 @@ from ninja.errors import HttpError
 
 from accounts.jwt import consume_one_shot_token
 from accounts.models import RevelUser
-from accounts.service.account_erasure import lock_account_for_checkout
 from common.utils import on_commit_independent
 from events import models, schema
 from events.exceptions import GuestAccountExistsError, GuestCartTooLargeError, GuestEmailConfirmationRequired
 from events.models.checkbox import CheckboxAnswer
 from events.schema.checkbox import CheckboxAnswerInput
 from events.service import checkbox_service, guest_checkbox_service, guest_pronouns
-from events.service import day_member_guest_store as person_store
 from events.service.event_manager import (
     EventManager,
     StoredAnswers,
@@ -32,11 +29,12 @@ from events.service.event_manager import (
 )
 
 # ``X as X``: explicit re-exports, for the callers that reach the token functions through this module.
+from events.service.guest_links import claim_carried_link
+from events.service.guest_links import claim_invitation_link as claim_invitation_link
+from events.service.guest_ticket_confirmation import confirm_guest_tickets
 from events.service.guest_tokens import create_guest_rsvp_token as create_guest_rsvp_token
 from events.service.guest_tokens import create_guest_ticket_token as create_guest_ticket_token
 from events.service.guest_tokens import validate_and_decode_guest_token as validate_and_decode_guest_token
-from events.service.tokens import TOKEN_GONE_MESSAGES, get_event_token, get_token_rejection_reason
-from events.utils.visibility import is_shut_out
 
 if t.TYPE_CHECKING:
     from events.models import TicketAttribution
@@ -147,72 +145,6 @@ def get_or_create_guest_user(email: str, first_name: str = "", last_name: str = 
     # third parties: these endpoints are anonymous, anyone can submit a guest's email.
     # Per-ticket guest_name is captured separately in the JWT payload.
     return existing_user
-
-
-def claim_invitation_link(user: RevelUser, event: models.Event, event_token: models.EventToken | None) -> None:
-    """Claim an invitation link carried by a guest request, if it is for this event.
-
-    The guest counterpart of the join page's ``POST /events/claim-invitation/{token}``,
-    which requires a login: a guest sends the same token as ``X-Event-Token`` and gets
-    the same ``EventInvitation``. All token rules are ``tokens.claim_invitation``'s —
-    read-only tokens, expiry and ``max_uses`` are enforced there. For a returning guest
-    it adds the token's tiers and turns on its waivers; a repeat claim that changes
-    nothing is a no-op. A token for another event is ignored. Must run AFTER the
-    guest user row exists and BEFORE any eligibility or tier-access check, which is
-    where the resulting invitation is consulted.
-
-    Args:
-        user: The guest user.
-        event: The event being RSVP'd to or purchased for.
-        event_token: The token resolved from the request, if any.
-    """
-    from events.service.tokens import claim_invitation
-
-    if event_token is None or event_token.event_id != event.id:
-        return
-    # claim_invitation locks the token row (select_for_update) — needs a transaction.
-    with transaction.atomic():
-        # The account row before every other row lock (#1476): the claim locks the token and the guest's
-        # invitation, and a deletion of the account locks the account row and then deletes that invitation.
-        # A checkout takes the account lock later (create_batch), so it must come first here.
-        lock_account_for_checkout(user)
-        claim_invitation(user, event_token.pk, greeting=user.email)
-
-
-def _claim_carried_link(
-    user: RevelUser, event: models.Event, event_token_id: str | None, tier_ids: t.Collection[UUID] = ()
-) -> None:
-    """Claim the invitation link that a confirmation token carries (guest questionnaires on, #2118).
-
-    The request only tried the claim and took it back. So a click that is refused, or a guest who has yet to answer
-    the questionnaire, does not use up the link. The link may have ended since the request. Then the guest must see
-    the event and the tiers without it, as at a request. The same holds for a tier that staff took from the link.
-
-    Args:
-        user: The guest account.
-        event: The event.
-        event_token_id: The link in the confirmation token. None: nothing to do.
-        tier_ids: The tiers of the cart.
-
-    Raises:
-        HttpError: 410 if the link ended and the guest cannot see the event or a tier without it.
-        Http404: As above, for a link that is gone.
-    """
-    if not event_token_id:
-        return
-    rejection = get_token_rejection_reason(event_token_id)  # before the claim, which can take the last use
-    claim_invitation_link(user, event, models.EventToken.objects.filter(pk=event_token_id).first())
-    if is_shut_out(user, event.organization):
-        return  # the eligibility check refuses with the reason
-    link = get_event_token(event_token_id)
-    allowed_ids = [event.pk] if link is not None and link.event_id == event.pk else None
-    visible = models.Event.objects.for_user(user, include_past=True, allowed_ids=allowed_ids)
-    seen_tiers = models.TicketTier.objects.for_visible_event(event, user).filter(pk__in=tier_ids)
-    if visible.filter(pk=event.pk).exists() and set(tier_ids) <= set(seen_tiers.values_list("pk", flat=True)):
-        return
-    if rejection is None:
-        raise Http404()
-    raise HttpError(410, str(TOKEN_GONE_MESSAGES[rejection.reason]))
 
 
 def _guest_rsvp_response() -> schema.GuestActionResponseSchema:
@@ -770,8 +702,6 @@ def confirm_guest_action(
         HttpError: If token is invalid, expired, already used, or eligibility checks fail
         CheckboxRequiredError: A token from before the checkboxes, and a box is now required.
     """
-    from events.service.batch_ticket_service import BatchTicketService, CartGroup
-
     # Decode token using discriminated union
     payload = validate_and_decode_guest_token(token)
 
@@ -784,7 +714,7 @@ def confirm_guest_action(
         said_yes = models.EventRSVP.objects.filter(event=event, user=user, status=models.EventRSVP.RsvpStatus.YES)
         # A person who said yes can always change the answer. That needs no link, so it takes no use of one.
         if payload.answer == "yes" or not said_yes.exists():
-            _claim_carried_link(user, event, payload.event_token_id)
+            claim_carried_link(user, event, payload.event_token_id)
 
         # Re-check eligibility (event state may have changed)
         manager = EventManager(user, event)
@@ -804,114 +734,7 @@ def confirm_guest_action(
         return schema.EventRSVPSchema.from_orm(rsvp)
 
     elif isinstance(payload, schema.GuestTicketJWTPayloadSchema):
-        # Handle ticket confirmation
-        from events.service import discount_code_service
-
-        event = get_object_or_404(models.Event, id=payload.event_id)
-
-        # Normalize both token generations into one shape (#846): a v2 (grouped)
-        # token carries `groups` directly; a v1 (flat) token — every one minted
-        # before this deploy, plus one built by create_guest_ticket_token's
-        # single-tier form — synthesizes a single group from its top-level fields,
-        # preserving the legacy "no tickets list" fallback to the user's own name.
-        if payload.groups:
-            raw_groups = payload.groups
-        else:
-            if payload.tier_id is None:
-                # Every legacy (v1) token was minted with a tier_id; a payload with
-                # neither `groups` nor `tier_id` is not a shape this schema allows to
-                # exist, but mypy can't see that across the discriminated union.
-                raise HttpError(400, str(_("Invalid token payload.")))
-            raw_groups = [
-                schema.GuestCheckoutGroupPayload(
-                    tier_id=payload.tier_id,
-                    tickets=payload.tickets or [schema.GuestTicketItemPayload(guest_name=user.get_display_name())],
-                    pwyc_amount=payload.pwyc_amount,
-                    price_category_id=payload.price_category_id,
-                    accessible_required=payload.accessible_required,
-                )
-            ]
-
-        tiers = {
-            raw_group.tier_id: get_object_or_404(models.TicketTier, id=raw_group.tier_id, event=event)
-            for raw_group in raw_groups
-        }
-
-        _claim_carried_link(user, event, payload.event_token_id, tiers.keys())
-
-        # Re-check eligibility (event state may have changed)
-        manager = EventManager(user, event)
-        manager.check_eligibility(raise_on_false=True)
-
-        # Back to TicketPurchaseItem, once per group, for the discount re-check and the cart. Persons that are
-        # gone (#2072) refuse here, before any ticket, place, payment or use of the token.
-        items_by_tier = person_store.load(payload.persons_key, raw_groups)
-
-        groups = [
-            CartGroup(
-                tier=tiers[raw_group.tier_id],
-                items=items_by_tier[raw_group.tier_id],
-                pwyc_amount=raw_group.pwyc_amount,
-                price_category_id=raw_group.price_category_id,
-                accessible_required=raw_group.accessible_required,
-            )
-            for raw_group in raw_groups
-        ]
-
-        # Re-validate the discount code if one was stored in the token, exactly like
-        # the multi-tier checkout endpoint (#846): only the groups it actually
-        # applies to get it, so a code scoped to one tier cannot leak a discount
-        # onto the rest of a multi-tier cart.
-        dc, valid_tier_ids = None, None
-        if payload.discount_code:
-            dc, valid_tier_ids = discount_code_service.validate_cart_discount(
-                payload.discount_code, event, groups, user
-            )
-
-        # Use BatchTicketService for proper seat handling. Deliberately NOT ``unconfirmed_guest``: reaching
-        # this point means the buyer clicked the emailed link, which IS the email confirmation (#1430).
-        service = BatchTicketService(
-            event,
-            user=user,
-            groups=groups,
-            discount_code=dc,
-            discount_valid_tier_ids=valid_tier_ids,
-            # Prefer the hold-owner session captured in the token so the buyer's own
-            # holds are consumed even when confirming from a different device; fall
-            # back to the confirming request's cookie for legacy tokens (None).
-            guest_session=payload.guest_session or guest_session,
-            attribution=payload.attribution,
-            # The answers of the request. None (an old token) checks the current boxes with no answers.
-            confirmed_answers=guest_checkbox_service.confirmed_answers(payload, tiers, raw_groups),
-            # As for an RSVP: a switch-off between the email and the click drops the note, never the purchase.
-            note=payload.note if event.accept_rsvp_notes else "",
-            guest_pronouns=payload.pronouns,
-        )
-        result = service.create_batch()
-
-        # Burn the token only after a successful creation (a failed confirm above leaves it usable); the
-        # loser of two concurrent clicks is refused here and the surrounding atomic rolls its tickets back.
-        consume_one_shot_token(token)
-        transaction.on_commit(lambda: person_store.discard(payload.persons_key), robust=True)
-
-        # Branch on the returned SHAPE, as at the first call site (#740). The token
-        # is only minted for non-online tiers, but the tier can be flipped to ONLINE
-        # between the email being sent and the buyer clicking it — then create_batch
-        # reserves and returns (tickets, reservation_id), and the buyer must get the
-        # reservation handle rather than a 500 for work already committed.
-        if isinstance(result, tuple):
-            _tickets, reservation_id = result
-            return schema.BatchCheckoutResponse(
-                checkout_url=None,
-                tickets=[],
-                reservation_id=reservation_id,
-                requires_payment=True,
-            )
-
-        return schema.BatchCheckoutResponse(
-            checkout_url=None,
-            tickets=[schema.UserTicketSchema.from_orm(t) for t in result if not t.is_group_companion],
-        )
+        return confirm_guest_tickets(token, payload, user, guest_session)
 
     # This should never happen with proper discriminated union, but satisfy mypy
     raise HttpError(400, str(_("Invalid token type")))
