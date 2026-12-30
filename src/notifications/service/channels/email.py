@@ -16,8 +16,6 @@ from common.tasks import to_safe_email_address
 from common.utils import with_message_id
 from notifications.enums import (
     ERASED_ACCOUNT_EMAIL_TYPES,
-    GUEST_REQUIRED_EMAIL_TYPES,
-    MANDATORY_TYPES,
     ORG_SENDER_TYPES,
     PLATFORM_LIST_UNSUBSCRIBE_TYPES,
     TENANT_ORG_SENDER_TYPES,
@@ -259,9 +257,7 @@ class EmailChannel(NotificationChannel):
         # Unsubscribe headers are always the platform ones, whoever the sender is: no account-level
         # token ever points at a tenant domain, and mail that can't be switched off never gets a one-click header.
         token = token_for_notification(notification)
-        if notification_type in MANDATORY_TYPES or (
-            notification.user.guest and notification_type in GUEST_REQUIRED_EMAIL_TYPES
-        ):
+        if notification.is_mandatory:
             headers.update(build_preferences_list_unsubscribe_header(token))
         else:
             headers.update(build_list_unsubscribe_headers(token))

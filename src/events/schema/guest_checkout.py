@@ -128,6 +128,8 @@ class GuestRSVPJWTPayloadSchema(BaseEmailJWTPayloadSchema):
     checkboxes: list[CheckboxTick] = Field(default_factory=list)  # the boxes of the event
     # None: a "no" or "maybe", or a token from before #2071.
     checkbox_answered_at: AwareDatetime | None = None
+    # #2118: the invitation link that the click claims. None: the request claimed it, or there is none.
+    event_token_id: str | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class GuestTicketItemPayload(Schema):
@@ -205,6 +207,8 @@ class GuestTicketJWTPayloadSchema(BaseEmailJWTPayloadSchema):
     note: str = Field(default="", exclude_if=lambda v: not v)
     # #2117: None when the guest typed none, or no ticket is their own.
     pronouns: GuestPronouns | None = Field(default=None, exclude_if=lambda v: v is None)
+    # #2118: the invitation link that the click claims. None: the request claimed it, or there is none.
+    event_token_id: str | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 # Discriminated union for guest action payloads

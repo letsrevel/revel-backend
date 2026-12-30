@@ -34,10 +34,10 @@ from events.service.event_questionnaire_service import queue_evaluation, submit_
 from events.service.guest import (
     _request_language,
     assert_guest_address_allowed,
-    claim_invitation_link,
     get_or_create_guest_user,
 )
 from events.service.invitations import is_apply_deadline_passed, is_apply_deadline_passed_for_user
+from events.service.tokens import get_event_token
 from events.tasks.guest_questionnaires import send_guest_questionnaire_confirmation
 from notifications.enums import NotificationType
 from notifications.models import Notification
@@ -200,7 +200,7 @@ def request_submission(
             pronouns=payload.pronouns,
             language=language,
             event_id=event.id,
-            event_token=None if event_token is None else event_token.pk,
+            event_token=event_token.pk if event_token is not None and event_token.event_id == event.id else None,
             submissions=payload.submissions,
         ),
     )
@@ -233,12 +233,21 @@ def confirm(token: str) -> schema.GuestQuestionnaireConfirmedSchema:
     """
     payload, ended = answers_tokens.decode_confirm_token(token)
     event = Event.objects.select_related("organization").filter(pk=payload.event_id).first()
+    entry: answers_store.GuestAnswers | None = None
     try:
         if ended:
             raise GuestQuestionnaireExpiredError()
-        return _confirm(token, payload, event)
+        answers_store.lock_batch(payload.batch)
+        entry = answers_store.load(payload.batch)
+        if entry is None or entry.event_id != payload.event_id:
+            entry = None
+            raise GuestQuestionnaireExpiredError()
+        if event is None:
+            raise GuestQuestionnairesClosedError()
+        return _confirm(token, payload.batch, event, entry)
     except GuestQuestionnaireError as error:
         if event is not None:
+            error.event_token = entry.event_token if entry else None
             error.event_name = event.name
             error.event_slug = event.slug
             error.organization_slug = event.organization.slug
@@ -246,15 +255,9 @@ def confirm(token: str) -> schema.GuestQuestionnaireConfirmedSchema:
 
 
 def _confirm(
-    token: str, payload: answers_tokens.GuestQuestionnaireJWTPayloadSchema, event: Event | None
+    token: str, batch: str, event: Event, entry: answers_store.GuestAnswers
 ) -> schema.GuestQuestionnaireConfirmedSchema:
-    """The steps of a confirmation. Runs inside the transaction of :func:`confirm`."""
-    answers_store.lock_batch(payload.batch)
-    entry = answers_store.load(payload.batch)
-    if entry is None or entry.event_id != payload.event_id:
-        raise GuestQuestionnaireExpiredError()
-    if event is None:
-        raise GuestQuestionnairesClosedError()
+    """The steps of a confirmation. Runs inside the transaction of :func:`confirm`, with the lock of the batch."""
     linked = _open_questionnaires(event)
 
     answers_store.lock_address(entry.email)
@@ -262,14 +265,13 @@ def _confirm(
         user = get_or_create_guest_user(entry.email, entry.first_name, entry.last_name, entry.pronouns)
     # The account row comes before every other row lock.
     lock_account_for_checkout(user)
-    if entry.event_token:
-        claim_invitation_link(user, event, EventToken.objects.filter(pk=entry.event_token).first())
-    # The event as an account sees it: not a draft, and not with a ban in the organization. An invitation link that
-    # was good at the request still counts.
-    allowed_ids = [event.pk] if entry.event_token else None
+    # The link is read, not claimed: the RSVP or the ticket needs its use later. It counts only while it is valid.
+    link = get_event_token(entry.event_token) if entry.event_token else None
+    # The event as an account sees it: not a draft, and not with a ban in the organization.
+    allowed_ids = [event.pk] if link is not None and link.event_id == event.pk else None
     if not Event.objects.for_user(user, include_past=True, allowed_ids=allowed_ids).filter(pk=event.pk).exists():
         raise GuestQuestionnairesClosedError()
-    if is_apply_deadline_passed_for_user(event, user):
+    if _deadline_passed(event, link) and is_apply_deadline_passed_for_user(event, user):
         raise GuestQuestionnaireDeadlineError()
 
     # One order for the submission locks of every confirmation.
@@ -277,12 +279,12 @@ def _confirm(
         org_questionnaire = linked.get(answers.questionnaire_id)
         if org_questionnaire is None:
             raise GuestQuestionnaireRefusedError(questionnaire_id=answers.questionnaire_id)
-        _submit(user_answers=answers, org_questionnaire=org_questionnaire, event=event, user=user, batch=payload.batch)
+        _submit(user_answers=answers, org_questionnaire=org_questionnaire, event=event, user=user, batch=batch)
 
     consume_one_shot_token(token)
 
     def discard_waiting_answers() -> None:
-        answers_store.discard(payload.batch)
+        answers_store.discard(batch)
 
     transaction.on_commit(discard_waiting_answers, robust=True)
     sent = {answers.questionnaire_id for answers in entry.submissions}
@@ -292,6 +294,7 @@ def _confirm(
         event_slug=event.slug,
         organization_slug=event.organization.slug,
         requires_ticket=event.requires_ticket,
+        event_token=entry.event_token,
         questionnaires=[
             schema.GuestQuestionnaireResultItemSchema(
                 questionnaire_id=questionnaire_id,

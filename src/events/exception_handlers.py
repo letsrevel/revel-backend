@@ -214,6 +214,7 @@ def handle_guest_questionnaire_error(request: HttpRequest, exc: Exception | t.Ty
         event_name=error.event_name,
         event_slug=error.event_slug,
         organization_slug=error.organization_slug,
+        event_token=error.event_token,
     )
     return Response(status=400, data=body.model_dump(mode="json"))
 

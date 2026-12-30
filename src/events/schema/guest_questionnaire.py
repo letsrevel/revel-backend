@@ -64,6 +64,7 @@ class GuestQuestionnaireErrorSchema(Schema):
     event_slug: str | None = None
     organization_slug: str | None = None
     questionnaire_name: str | None = None
+    event_token: str | None = Field(default=None, description="The invitation link token that the guest sent.")
 
 
 class GuestTokenSchema(Schema):
@@ -88,6 +89,7 @@ class GuestQuestionnaireConfirmedSchema(Schema):
     event_slug: str
     organization_slug: str
     requires_ticket: bool
+    event_token: str | None = Field(default=None, description="The invitation link token that the guest sent.")
     questionnaires: list[GuestQuestionnaireResultItemSchema]
 
 

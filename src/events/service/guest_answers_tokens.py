@@ -18,7 +18,13 @@ from pydantic import BaseModel, ValidationError
 
 from accounts.jwt import create_token
 from common.exception_logging import error_summary
-from common.keys import decode_jwt, signing_key, verification_keys
+from common.keys import (
+    decode_jwt,
+    signing_key,
+    unsubscribe_signing_key,
+    unsubscribe_verification_keys,
+    verification_keys,
+)
 from events.models import Organization
 from events.service.guest_answers_store import GUEST_ANSWERS_LIFETIME
 from events.utils.frontend_urls import frontend_base_url_for
@@ -94,19 +100,20 @@ def decode_confirm_token(token: str) -> tuple[GuestQuestionnaireJWTPayloadSchema
 
 
 def create_delete_token(batch: str, event_id: UUID) -> str:
-    """Make the token of the delete link. It has no expiry.
+    """Make the token of the delete link. It has no expiry, so it uses the keys that outlive a key rotation.
 
     Args:
         batch: The id of the request.
         event_id: The event.
     """
-    return signing.dumps([batch, str(event_id)], salt=_DELETE_SALT)
+    return signing.dumps([batch, str(event_id)], key=unsubscribe_signing_key(), salt=_DELETE_SALT)
 
 
 def decode_delete_token(token: str) -> tuple[str, UUID] | None:
     """The request id and the event id of a delete token, or None when the token is not valid."""
+    key, *fallbacks = unsubscribe_verification_keys()
     try:
-        batch, event_id = signing.loads(token, salt=_DELETE_SALT)
+        batch, event_id = signing.loads(token, key=key, salt=_DELETE_SALT, fallback_keys=[*fallbacks])
         return str(batch), UUID(event_id)
     except signing.BadSignature, TypeError, ValueError:
         return None

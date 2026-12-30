@@ -165,6 +165,9 @@ SENSITIVE_KEYS = {
     "day_member",  # name and email of the other person of a ticket (#2072)
     "note",  # free text that a person typed (#2116)
     "pronouns",
+    "first_name",
+    "last_name",
+    "answer",  # the free text of a questionnaire answer (#2118)
 }
 
 

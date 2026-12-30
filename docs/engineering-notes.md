@@ -622,12 +622,16 @@ A guest can answer the admission questionnaires of an event without an account w
 
 - **The request writes nothing to the database.** The answers wait 24 h in the cache under a random id of the request
   (`batch`), never under the address. A flush of the cache loses them, and the click then answers `guest_questionnaires_expired`.
-- **The click makes everything in one transaction:** the guest account, the invitation and all submissions, or nothing. It
+- **The click makes everything in one transaction:** the guest account and all submissions, or nothing. It
   uses the token last. A refusal leaves the link and the waiting answers as they were. The switches, the file rule and the
   deadline are checked again, and the event must be visible to the guest as to an account: no draft, and no ban in the
   organization. A ban shows only here, never at the request.
+- **The click reads the invitation link and does not claim it.** The RSVP or the ticket claims it, so a link with one use
+  covers both. Its visibility and its waiver of the deadline count only while it is valid. The answer returns the token
+  (`event_token`) to the page while the pending answers exist. Never log it.
 - **The confirmation token** is a JWT of its own type with the event and the `batch`. It has no address and no user id.
-- **The delete link** is signed and has no expiry, like the day member link. `batch` is in
+- **The delete link** is signed and has no expiry. It uses the key list of the unsubscribe links, so it outlives a rotation
+  of `SECRET_KEY`. `batch` is in
   `QuestionnaireSubmission.metadata["guest_batch"]`. While a submission of the request
   exists, the link covers every final submission of that person for that questionnaire, later ones too, in the scope of
   `per_event`. After that, later answers have only their own link. It also works after the event is deleted and after the
@@ -639,8 +643,11 @@ A guest can answer the admission questionnaires of an event without an account w
 - **An anonymous RSVP or checkout does not depend on the stored answers.** `StoredAnswers` says what the eligibility check
   does with them: `DEFER` (the click checks them), `IGNORE` (the person counts as not answered) or `READ`. A cart with an
   online tier is `IGNORE`: a paid online cart has no email click, and the check does not wait for the total. Every new anonymous caller of `EventManager` must choose one.
-- **Locks.** Advisory locks of class `7314005`: the `batch`, then the address. Then the `RevelUser` row, the
-  `EventToken` row, and the submission locks (class `7314003`) in the order of the questionnaire ids. The delete takes the
+- **A guest RSVP or checkout on such an event only tries the claim of the link** in a savepoint that it takes back. The
+  emailed token carries the link and the click claims it. So a refused click costs no use, and the use count does not
+  depend on what is stored for an address. With the setting off, the request claims the link, as before.
+- **Locks.** Advisory locks of class `7314005`: the `batch`, then the address. Then the `RevelUser` row and the
+  submission locks (class `7314003`) in the order of the questionnaire ids. The delete takes the
   `batch`, the submission locks in the same order, and then the submission rows in pk order.
 
 ## Row locks across Stripe calls (refund paths)

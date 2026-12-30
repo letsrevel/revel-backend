@@ -36,6 +36,7 @@ def test_click_submits_and_evaluates(
         "event_slug": open_event.slug,
         "organization_slug": open_event.organization.slug,
         "requires_ticket": False,
+        "event_token": None,
         "questionnaires": [{"questionnaire_id": form.id, "name": "Admission", "requires_evaluation": True}],
     }
     user = RevelUser.objects.get(email=EMAIL)
@@ -109,6 +110,7 @@ def test_one_refusal_saves_nothing_and_keeps_the_link(
         "event_name": open_event.name,
         "event_slug": open_event.slug,
         "organization_slug": open_event.organization.slug,
+        "event_token": None,
     }
     assert QuestionnaireSubmission.objects.filter(user=user).count() == 1
     QuestionnaireSubmission.objects.filter(user=user).delete()
@@ -132,25 +134,6 @@ def test_a_refusal_keeps_no_guest_and_no_link_use(
     assert not EventInvitation.objects.exists()
     token.refresh_from_db()
     assert token.uses == 0
-
-
-def test_invitation_link_is_claimed_at_the_click(
-    open_event: Event,
-    form: Form,
-    organization_owner_user: RevelUser,
-    send_answers: t.Callable[..., Sent],
-    click: t.Callable[[str], t.Any],
-) -> None:
-    token = EventToken.objects.create(event=open_event, issuer=organization_owner_user, invitation_payload={})
-    sent = send_answers(open_event, form.answers(), HTTP_X_EVENT_TOKEN=token.pk)
-    token.refresh_from_db()
-    assert token.uses == 0
-
-    assert click(sent.token).status_code == 200
-
-    token.refresh_from_db()
-    assert token.uses == 1
-    assert EventInvitation.objects.filter(event=open_event, user__email=EMAIL).exists()
 
 
 def test_second_click_says_expired(

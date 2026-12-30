@@ -297,6 +297,8 @@ class GuestQuestionnaireError(Exception):
         self.event_name: str | None = None
         self.event_slug: str | None = None
         self.organization_slug: str | None = None
+        # The invitation link of the request, so the page can open a private event. Never log it.
+        self.event_token: str | None = None
         super().__init__()
 
 

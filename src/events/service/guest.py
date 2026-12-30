@@ -175,6 +175,16 @@ def claim_invitation_link(user: RevelUser, event: models.Event, event_token: mod
         claim_invitation(user, event_token.pk, greeting=user.email)
 
 
+def _claim_carried_link(user: RevelUser, event: models.Event, event_token_id: str | None) -> None:
+    """Claim the invitation link that a confirmation token carries (guest questionnaires on, #2118).
+
+    The request only tried the claim and took it back. So a click that is refused, or a guest who has yet to answer
+    the questionnaire, does not use up the link.
+    """
+    if event_token_id:
+        claim_invitation_link(user, event, models.EventToken.objects.filter(pk=event_token_id).first())
+
+
 def _guest_rsvp_response() -> schema.GuestActionResponseSchema:
     """The one answer to a guest RSVP request, so no request can be told from another."""
     return schema.GuestActionResponseSchema(message=str(_("Please check your email to confirm your RSVP")))
@@ -186,6 +196,7 @@ def _send_guest_rsvp_link(
     answer: models.EventRSVP.RsvpStatus,
     note: str,
     checkbox_answers: list[CheckboxAnswer] | None = None,
+    event_token_id: str | None = None,
 ) -> None:
     """Email the link that confirms a guest RSVP, after the commit.
 
@@ -196,7 +207,9 @@ def _send_guest_rsvp_link(
 
     # Create JWT token for confirmation (convert Status enum to string literal)
     answer_str = t.cast(t.Literal["yes", "no", "maybe"], answer.value)
-    token = create_guest_rsvp_token(user, event.id, answer_str, note=note, checkbox_answers=checkbox_answers)
+    token = create_guest_rsvp_token(
+        user, event.id, answer_str, note=note, checkbox_answers=checkbox_answers, event_token_id=event_token_id
+    )
 
     def send() -> None:
         send_guest_rsvp_confirmation.delay(user.email, token, event.name)
@@ -274,7 +287,8 @@ def handle_guest_rsvp(
     A person who said yes can always change to no or maybe, also when the rules refuse everyone else. The caller
     is anonymous, so the answer must not show who said yes: a refused "no" or "maybe" gets the same response as an
     accepted one, but nothing is saved and no email goes out. The invitation link is claimed only when the rules
-    accept the answer, for every address: the email to a person who said yes does not need it.
+    accept the answer, for every address: the email to a person who said yes does not need it. With guest
+    questionnaires on, the claim is only tried here, and the click on the email link makes it (#2118).
 
     Returns:
         Response with confirmation message
@@ -297,9 +311,11 @@ def handle_guest_rsvp(
     response = _guest_rsvp_response()
     says_yes = answer == models.EventRSVP.RsvpStatus.YES
     entries: list[CheckboxAnswer] | None = None
+    carried_link: str | None = None
     try:
         with transaction.atomic():  # a refusal keeps no guest, invitation or link use
             user = get_or_create_guest_user(email, first_name, last_name, pronouns)
+            before_claim = transaction.savepoint()
             claim_invitation_link(user, event, event_token)
 
             # Check eligibility (without creating RSVP yet), for every address alike. The response does not depend on
@@ -311,6 +327,10 @@ def handle_guest_rsvp(
                 stored = StoredAnswers.DEFER if says_yes else StoredAnswers.READ
             manager = EventManager(user, event, stored_answers=stored)
             manager.check_eligibility(raise_on_false=True, skip_availability=not says_yes)
+            if event.accept_guest_questionnaires:
+                # The click claims the link. Its use must not show what is stored for the address.
+                transaction.savepoint_rollback(before_claim)
+                carried_link = event_token.pk if event_token is not None else None
             if says_yes:  # also for a repeated "yes": the answer must not show who said yes
                 scope = checkbox_service.CheckboxScope.for_event(event)
                 entries = checkbox_service.check_answers([checkbox_service.AnsweredList(checkbox_answers, [scope])])
@@ -323,7 +343,7 @@ def handle_guest_rsvp(
         if not manager.has_yes_rsvp():
             return response
 
-    _send_guest_rsvp_link(user, event, answer, note, entries)
+    _send_guest_rsvp_link(user, event, answer, note, entries, carried_link)
 
     return response
 
@@ -526,6 +546,7 @@ def _check_out_as_guest(
     # the "does an account exist" check before them turns a login-required event
     # into an account-creation side channel / existence oracle.
     user = get_or_create_guest_user(email, first_name, last_name, pronouns)
+    before_claim = transaction.savepoint()
     claim_invitation_link(user, event, event_token)
 
     # Check eligibility (before validating PWYC/discount to prevent information leakage). The answer does not depend
@@ -588,6 +609,8 @@ def _check_out_as_guest(
     try:
         result = service.create_batch(billing_info=billing_info, buyer_vat_context=buyer_vat_context)
     except GuestEmailConfirmationRequired as signal:
+        if defers:  # the click claims the link, after the questionnaire check
+            transaction.savepoint_rollback(before_claim)
         return _email_confirmation_response(
             user,
             event,
@@ -599,6 +622,7 @@ def _check_out_as_guest(
             checkbox_answers=signal.checkbox_answers,
             note=note,
             pronouns=own_pronouns,
+            event_token_id=event_token.pk if defers and event_token is not None else None,
         )
 
     # With unconfirmed_guest, create_batch returns only the reservation tuple (every other cart raises
@@ -629,6 +653,7 @@ def _email_confirmation_response(
     checkbox_answers: list[CheckboxAnswer],
     note: str,
     pronouns: schema.GuestPronouns | None,
+    event_token_id: str | None,
 ) -> schema.GuestCheckoutResponseSchema:
     """Park a guest cart behind the emailed confirmation link and say so.
 
@@ -646,6 +671,7 @@ def _email_confirmation_response(
         checkbox_answers: The checked entries of the cart: ticks in the token, texts in ``CheckboxText``.
         note: The buyer's note, carried in the token.
         pronouns: The typed pronouns and the guest's own ticket, carried in the token.
+        event_token_id: The invitation link that the click claims, carried in the token. None: nothing to claim.
 
     Returns:
         The "check your email" response (no tickets, no payment).
@@ -665,6 +691,7 @@ def _email_confirmation_response(
         checkbox_answers=checkbox_answers,
         note=note,
         pronouns=pronouns,
+        event_token_id=event_token_id,
     )
     # A multi-tier cart is serialized WHOLE into this token (every group, every
     # item's guest_name and seat_id), so a wide cart with long holder names mints
@@ -722,6 +749,7 @@ def confirm_guest_action(
     if isinstance(payload, schema.GuestRSVPJWTPayloadSchema):
         # Handle RSVP confirmation
         event = get_object_or_404(models.Event, id=payload.event_id)
+        _claim_carried_link(user, event, payload.event_token_id)
 
         # Re-check eligibility (event state may have changed)
         manager = EventManager(user, event)
@@ -773,6 +801,8 @@ def confirm_guest_action(
             raw_group.tier_id: get_object_or_404(models.TicketTier, id=raw_group.tier_id, event=event)
             for raw_group in raw_groups
         }
+
+        _claim_carried_link(user, event, payload.event_token_id)
 
         # Re-check eligibility (event state may have changed)
         manager = EventManager(user, event)

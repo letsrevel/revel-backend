@@ -12,6 +12,7 @@ from notifications.service.channels.email import EmailChannel
 from notifications.service.digest import get_digest_lookback_period, get_pending_notifications_for_digest
 from notifications.service.dispatcher import determine_delivery_channels
 from notifications.service.email_policy import may_email, suppress
+from notifications.service.templates.registry import get_template
 
 pytestmark = pytest.mark.django_db
 
@@ -115,3 +116,12 @@ def test_the_digest_does_not_take_a_fresh_result_of_a_guest(guest: bool) -> None
     pending = list(get_pending_notifications_for_digest(user, since))
 
     assert pending == ([] if guest else [notification])
+
+
+def test_the_footer_offers_no_unsubscribe_to_a_guest() -> None:
+    guest = _notification(_user(guest=True))
+    account = _notification(_user(guest=False))
+    template = get_template(RESULT)
+
+    assert "Unsubscribe or" not in template.get_email_text_body(guest)
+    assert "Unsubscribe or" in template.get_email_text_body(account)

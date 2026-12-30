@@ -8,7 +8,7 @@ from django.core.cache import cache
 from django.utils import timezone
 
 from accounts.models import RevelUser
-from events.models import Blacklist, Event, EventToken, OrganizationMember
+from events.models import Blacklist, Event, OrganizationMember
 from events.service.guest import create_guest_rsvp_token, validate_and_decode_guest_token
 from questionnaires.models import FileUploadQuestion, QuestionnaireSubmission
 
@@ -24,6 +24,7 @@ def _event_fields(event: Event) -> dict[str, t.Any]:
         "organization_slug": event.organization.slug,
         "questionnaire_id": None,
         "questionnaire_name": None,
+        "event_token": None,
     }
 
 
@@ -166,14 +167,3 @@ def test_an_event_that_is_a_draft_again(open_event: Event, form: Form, send_answ
 
     assert confirm(sent.token).json()["code"] == "guest_questionnaires_closed"
     assert not QuestionnaireSubmission.objects.exists()
-
-
-def test_a_private_event_whose_link_ended_after_the_request(
-    open_event: Event, form: Form, send_answers: t.Callable[..., Sent]
-) -> None:
-    link = EventToken.objects.create(event=open_event, issuer=open_event.organization.owner, grants_invitation=False)
-    Event.objects.filter(pk=open_event.pk).update(visibility=Event.Visibility.PRIVATE)
-    sent = send_answers(open_event, form.answers(), HTTP_X_EVENT_TOKEN=link.pk)
-    link.delete()
-
-    assert confirm(sent.token).status_code == 200

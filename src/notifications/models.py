@@ -108,9 +108,12 @@ class Notification(TimeStampedModel):
         """Whether the recipient cannot opt out of this notification.
 
         Mandatory types (receipts, bans, platform notices) bind the person the transaction
-        belongs to. Staff alerts have their own (non-mandatory) types.
+        belongs to. Staff alerts have their own (non-mandatory) types. For a guest it also holds for the
+        types that a guest always gets (#2118).
         """
-        return self.notification_type in MANDATORY_TYPES
+        return self.notification_type in MANDATORY_TYPES or (
+            self.notification_type in GUEST_REQUIRED_EMAIL_TYPES and self.user.guest
+        )
 
 
 class NotificationDelivery(TimeStampedModel):

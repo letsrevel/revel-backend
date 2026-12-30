@@ -386,3 +386,16 @@ def test_staff_cannot_evaluate_deleted_content(
     assert response.status_code == 400, response.content
     evaluation = QuestionnaireEvaluation.objects.get(submission=submission)
     assert (evaluation.status, evaluation.comments) == ("rejected", None)
+
+
+def test_the_link_survives_a_key_rotation(
+    open_event: Event, form: Form, send_answers: t.Callable[..., Sent], settings: t.Any
+) -> None:
+    old = "an-old-key-that-is-long-enough-for-a-test-0123456789"
+    settings.UNSUBSCRIBE_SIGNING_KEYS = [old]
+    sent = send_answers(open_event, form.answers())
+    settings.UNSUBSCRIBE_SIGNING_KEYS = ["a-new-key-that-is-long-enough-for-a-test-0123456789", old]
+    settings.SECRET_KEY = "another-secret-key-that-is-long-enough-0123456789"
+    settings.SECRET_KEY_FALLBACKS = []
+
+    assert answers_page(sent.delete_token).json()["state"] == "pending"
