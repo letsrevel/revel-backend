@@ -133,6 +133,8 @@ def _check_and_notify_waitlist(event_id: t.Any, old_count: int) -> None:
     current_count = _calculate_attendee_count(event)
 
     # A running offer keeps its place, as in the checkout. Offers of the cutoff batch keep none.
+    # ponytail: read once, after commit. A person deleted together with their ticket and their offer frees two places,
+    # and this sees one; the cascade removes the offer before any receiver could count it.
     capacity -= WaitlistOffer.objects.filter(
         event=event,
         status=WaitlistOffer.WaitlistOfferStatus.PENDING,
@@ -175,9 +177,10 @@ def handle_deletion_waitlist(
 ) -> None:
     """After commit, notify the waitlist of each full event to which a delete gave back a place.
 
-    The first deleted row handles all events of the delete: all rows of its model are gone by now. One query, for any
-    number of rows and events, counts the places still taken. It runs in the transaction of the delete, as the count
-    before a status change does, so a delete that commits at the same time does not hide that the event was full.
+    The first deleted row of a model handles all events of the delete: all rows of the model are gone by now. One
+    query, for any number of rows and events, counts the places still taken. It runs in the transaction of the
+    delete, as the count before a status change does. So a delete that commits at the same time does not hide that
+    the event was full.
     """
     holder = instance if origin is None else origin
     freed: Counter[t.Any] | None = holder.__dict__.get("_waitlist_places_freed", {}).pop(sender, None)

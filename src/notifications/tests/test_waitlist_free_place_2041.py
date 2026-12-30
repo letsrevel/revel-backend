@@ -4,7 +4,7 @@ import concurrent.futures
 import threading
 import typing as t
 import uuid
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -203,12 +203,12 @@ def test_delete_of_a_full_event_sends_nothing_and_logs_no_error(
     assert [record for record in caplog.records if record.levelname == "ERROR"] == []
 
 
-@KINDS
+@pytest.mark.parametrize("kinds", [(False, False), (True, True), (True, False)], ids=["rsvps", "tickets", "both"])
 def test_user_delete_sends_one_notice_for_each_full_event(
     public_event: Event,
     member_user: RevelUser,
     regular_user: RevelUser,
-    tickets: bool,
+    kinds: tuple[bool, bool],
     send: MagicMock,
     django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
 ) -> None:
@@ -221,7 +221,7 @@ def test_user_delete_sends_one_notice_for_each_full_event(
         end=public_event.end,
     )
     events = [public_event, second]
-    for event in events:
+    for event, tickets in zip(events, kinds):
         _limit(event, 1, None, tickets=tickets)
         _take_places(event, [member_user])
         EventWaitList.objects.create(event=event, user=regular_user)
@@ -312,12 +312,50 @@ def test_a_pending_or_checked_in_ticket_takes_a_place(
     assert _notices(send) == [(regular_user, str(public_event.id), 1)]
 
 
+@pytest.mark.parametrize(
+    ("tickets", "status", "told"),
+    [
+        (False, EventRSVP.RsvpStatus.NO, False),
+        (False, EventRSVP.RsvpStatus.YES, True),
+        (True, Ticket.TicketStatus.CANCELLED, False),
+        (True, Ticket.TicketStatus.PENDING, True),
+    ],
+)
+def test_the_rows_that_stay_count_by_their_status(
+    public_event: Event,
+    member_user: RevelUser,
+    nonmember_user: RevelUser,
+    regular_user: RevelUser,
+    tickets: bool,
+    status: str,
+    told: bool,
+    send: MagicMock,
+    django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
+) -> None:
+    """Two places and two rows: the event was full only when the row that stays takes a place."""
+    _limit(public_event, 2, None, tickets=tickets)
+    gone, stays = _take_places(public_event, [member_user, nonmember_user])
+    _model(tickets).objects.filter(pk=stays.pk).update(status=status)
+    EventWaitList.objects.create(event=public_event, user=regular_user)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        gone.delete()
+
+    assert _notices(send) == ([(regular_user, str(public_event.id), 1)] if told else [])
+
+
 @KINDS
 @pytest.mark.parametrize("path", ["status", "delete"])
 @pytest.mark.parametrize(
-    ("taken", "cutoff_batch", "told"),
-    [(1, False, True), (2, False, False), (1, True, False)],
-    ids=["offer-fills-the-event", "offer-takes-the-freed-place", "cutoff-offer-keeps-no-place"],
+    ("taken", "offer", "told"),
+    [
+        (1, {}, True),
+        (2, {}, False),
+        (1, {"is_cutoff_batch": True}, False),
+        (1, {"expires_at": datetime(2020, 1, 1, tzinfo=UTC)}, False),
+        (1, {"status": WaitlistOffer.WaitlistOfferStatus.CLAIMED}, False),
+    ],
+    ids=["offer-fills-the-event", "offer-takes-the-freed-place", "cutoff-offer", "past-offer", "claimed-offer"],
 )
 def test_a_running_offer_keeps_its_place(
     public_event: Event,
@@ -328,7 +366,7 @@ def test_a_running_offer_keeps_its_place(
     tickets: bool,
     path: str,
     taken: int,
-    cutoff_batch: bool,
+    offer: dict[str, t.Any],
     told: bool,
     send: MagicMock,
     django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
@@ -340,9 +378,8 @@ def test_a_running_offer_keeps_its_place(
     WaitlistOffer.objects.create(
         event=public_event,
         user=django_user_model.objects.create_user(username="offered", email="offered@example.com", password="pass"),
-        expires_at=timezone.now() + timedelta(hours=1),
         batch_id=uuid.uuid4(),
-        is_cutoff_batch=cutoff_batch,
+        **{"expires_at": timezone.now() + timedelta(hours=1), **offer},
     )
 
     with django_capture_on_commit_callbacks(execute=True):
