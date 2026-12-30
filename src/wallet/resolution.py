@@ -19,6 +19,7 @@ from django.utils import timezone
 
 from events.models import Event, HeldSeriesPass, Ticket, Venue, VenueSector
 from events.utils import get_event_timezone, get_organization_timezone
+from events.utils.pass_identity import PassIdentity, pass_identity
 
 
 class TicketLocation(t.NamedTuple):
@@ -32,7 +33,7 @@ class TicketLocation(t.NamedTuple):
     address_withheld: bool = False  # an address exists but this holder may not see it
 
 
-def resolve_ticket_location(ticket: Ticket) -> TicketLocation:
+def resolve_ticket_location(ticket: Ticket, identity: PassIdentity | None = None) -> TicketLocation:
     """Resolve a ticket's venue, sector and seat.
 
     Priority (most specific first): the tier's venue, then the ticket's own
@@ -47,6 +48,7 @@ def resolve_ticket_location(ticket: Ticket) -> TicketLocation:
 
     Args:
         ticket: The ticket to locate.
+        identity: Who the pass is for; it decides whether the address shows. None: the ticket holder.
 
     Returns:
         TicketLocation: The resolved venue/sector/seat, with ``None`` for
@@ -56,7 +58,7 @@ def resolve_ticket_location(ticket: Ticket) -> TicketLocation:
     venue = ticket.tier.venue or ticket.venue or event.venue
     sector = ticket.tier.sector or ticket.sector
     address = (venue.full_address() if venue else None) or event.address or None
-    can_see = bool(address) and event.can_user_see_address(ticket.user)
+    can_see = bool(address) and (identity or pass_identity(ticket)).show_address()
 
     return TicketLocation(
         venue=venue,

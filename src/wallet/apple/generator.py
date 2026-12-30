@@ -28,6 +28,7 @@ from events.compliance import TicketComplianceField
 from events.compliance.enforcement import ticket_fields
 from events.models import HeldSeriesPass, OrganizationMember, Ticket
 from events.utils import get_event_timezone, get_organization_timezone
+from events.utils.pass_identity import PassIdentity, pass_identity
 from wallet.apple.formatting import (
     REVEL_THEME,
     PassColors,
@@ -141,11 +142,12 @@ class ApplePassGenerator:
         self._pass_type_id = settings.APPLE_WALLET_PASS_TYPE_ID
         self._team_id = settings.APPLE_WALLET_TEAM_ID
 
-    def generate_pass(self, ticket: Ticket) -> bytes:
+    def generate_pass(self, ticket: Ticket, identity: PassIdentity | None = None) -> bytes:
         """Generate a .pkpass file for a ticket.
 
         Args:
             ticket: The ticket to generate a pass for.
+            identity: What the pass shows about its holder. None for the buyer's own pass.
 
         Returns:
             The .pkpass file as bytes.
@@ -154,8 +156,9 @@ class ApplePassGenerator:
             ApplePassGeneratorError: If pass generation fails.
         """
         try:
-            with _holder_language(ticket.user):
-                pass_data = self._build_pass_data(ticket)
+            identity = identity or pass_identity(ticket)
+            with translation.override(identity.language):
+                pass_data = self._build_pass_data(ticket, identity)
                 pass_json = self._build_pass_json(pass_data)
             files = self._generate_files(pass_json, pass_data.colors, pass_data.logo_image)
 
@@ -345,10 +348,11 @@ class ApplePassGenerator:
             venue_name=window.venue_name,
         )
 
-    def _build_pass_data(self, ticket: Ticket) -> PassData:
+    def _build_pass_data(self, ticket: Ticket, identity: PassIdentity | None = None) -> PassData:
         """Build PassData from a Ticket model."""
         event = ticket.event
         org = event.organization
+        identity = identity or pass_identity(ticket)
 
         # Resolve logo image (cover_art with fallback to generated)
         logo_image = resolve_cover_art(event) or generate_fallback_logo(org)
@@ -360,10 +364,10 @@ class ApplePassGenerator:
         price, currency = resolve_ticket_price(ticket)
 
         # Venue, sector and seat resolution is shared with the Google rail.
-        location = resolve_ticket_location(ticket)
+        location = resolve_ticket_location(ticket, identity)
 
         return PassData(
-            serial_number=str(ticket.id),
+            serial_number=identity.serial,
             description=f"Ticket for {event.name}",
             organization_name=org.name,
             event_name=event.name,
@@ -376,10 +380,10 @@ class ApplePassGenerator:
             ticket_price=format_price(price, currency),
             colors=get_theme_colors(org),
             logo_image=logo_image,
-            barcode_message=str(ticket.id),
+            barcode_message=identity.qr_payload,
             relevant_date=event.start,
             expiration_date=event.end + PASS_EXPIRATION_GRACE_PERIOD,
-            guest_name=ticket.guest_name,
+            guest_name=identity.guest_name,
             venue_name=location.venue_name,
             sector_name=location.sector.name if location.sector else None,
             seat_label=location.seat_label,

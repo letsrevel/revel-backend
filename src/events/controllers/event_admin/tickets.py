@@ -1,7 +1,7 @@
 import typing as t
 from uuid import UUID
 
-from django.db.models import Exists, IntegerField, OuterRef, Q, QuerySet, Value
+from django.db.models import Case, Exists, F, IntegerField, OuterRef, Q, QuerySet, Value, When
 from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -16,11 +16,14 @@ from common.schema import ErrorDetail, ValidationErrorResponse
 from common.throttling import ExportThrottle, UserDefaultThrottle, WriteThrottle
 from events import filters, models, schema
 from events.controllers.permissions import EventPermission, controller_uses_app_token
+from events.schema.day_member import DayMemberCheckInErrorSchema, DayMemberErrorSchema
 from events.schema.financials import EventFinancialsSchema
 from events.service import (
     banned_buyers,
     check_in_service,
     checkbox_staff_view,
+    day_member_check_in,
+    day_member_view,
     member_scan_service,
     refund_service,
     revenue_aggregation,
@@ -78,13 +81,18 @@ TicketOrdering = t.Literal[
 EFFECTIVE_PRICE_PAID = Coalesce("payment__amount", "price_paid", "tier__price")
 
 # Check-in codes are a bare canonical ticket UUID (36 chars), a series pass QR payload
-# ("series:" + UUID), or a membership card QR payload ("member:" + UUID) — both prefixes
-# are 7 chars, so max length stays 43. See check_in_service.resolve_check_in_ticket_id()
-# and member_scan_service.scan_member_code(). Bounding length/shape here rejects garbage
-# before it reaches the resolver (422 instead of an unbounded str hitting the ORM/service).
+# ("series:" + UUID), a membership card QR payload ("member:" + UUID), or the code of the person
+# whom a ticket was bought for ("guest:" + UUID, #2072): the longest prefix has 7 chars, so max length
+# is 43. See check_in_service.resolve_check_in_ticket_id() and member_scan_service.scan_member_code().
+# Bounding length/shape here rejects garbage before it reaches the resolver (422 instead of an unbounded
+# str hitting the ORM/service).
 CHECK_IN_CODE_PATTERN = (
-    r"^(series:|member:)?[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    r"^(series:|member:|guest:)?[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
+
+
+# The detail route takes a ticket UUID or a person's own code, so that staff see the person before the check-in.
+TICKET_DETAIL_CODE_PATTERN = CHECK_IN_CODE_PATTERN.replace("series:|member:|", "")
 
 
 class GroupNameSearching(Searching):
@@ -151,7 +159,7 @@ class EventAdminTicketsController(EventAdminBaseController):
             models.TicketTier.objects.with_venue_and_sector()
             .with_event_compliance()
             .defer("event__checkboxes")
-            .prefetch_related("platform_links__event_link__connection")
+            .prefetch_related("platform_links__event_link__connection", "day_member_notice_confirmations")
             .filter(event_id=event_id)
             .annotate(event_remaining_capacity=Value(remaining, output_field=IntegerField()))
         )
@@ -167,7 +175,7 @@ class EventAdminTicketsController(EventAdminBaseController):
         # event is held (e.g. online payment for events in Italy).
         response={
             200: schema.TicketTierDetailSchema,
-            400: ValidationErrorResponse | ErrorDetail,
+            400: ValidationErrorResponse | ErrorDetail | DayMemberErrorSchema,
             422: ErrorDetail,
         },
     )
@@ -175,7 +183,8 @@ class EventAdminTicketsController(EventAdminBaseController):
         """Create a new ticket tier for an event."""
         event = self.get_one(event_id)
         assert_event_sells_tickets(event)  # 400 for RSVP-only events
-        return ticket_service.create_ticket_tier(event, payload)
+        user = None if controller_uses_app_token(self) else self.user()  # an app cannot confirm the notice
+        return ticket_service.create_ticket_tier(event, payload, confirming_user=user)
 
     @route.put(
         "/ticket-tier/{tier_id}",
@@ -184,7 +193,7 @@ class EventAdminTicketsController(EventAdminBaseController):
         # sales; 422 ``CountryComplianceError`` when it moves onto (or resumes) a blocked channel.
         response={
             200: schema.TicketTierDetailSchema,
-            400: ValidationErrorResponse | ErrorDetail,
+            400: ValidationErrorResponse | ErrorDetail | DayMemberErrorSchema,
             422: ErrorDetail,
         },
     )
@@ -194,7 +203,8 @@ class EventAdminTicketsController(EventAdminBaseController):
         """Update a ticket tier."""
         event = self.get_one(event_id)
         tier = get_object_or_404(models.TicketTier, pk=tier_id, event=event)
-        return ticket_service.update_ticket_tier(tier, payload)
+        user = None if controller_uses_app_token(self) else self.user()  # an app cannot confirm the notice
+        return ticket_service.update_ticket_tier(tier, payload, confirming_user=user)
 
     @route.delete(
         "/ticket-tier/{tier_id}",
@@ -235,6 +245,8 @@ class EventAdminTicketsController(EventAdminBaseController):
             "tier__name",
             "guest_name",
             "holder_email",  # an erased holder's kept email (#1476)
+            "person_name",  # the other person of a ticket (#2072); both annotated below
+            "=person_email",  # the full address only (owner decision)
         ],
     )
     def list_tickets(
@@ -274,6 +286,14 @@ class EventAdminTicketsController(EventAdminBaseController):
             .annotate(invoice_skipped=skipped_fiscal_document_service.invoice_skipped_annotation()),
             event.organization_id,
         )
+        # App tokens never see the person of a ticket, so their search must not find one either.
+        app_token = controller_uses_app_token(self)
+        # A cancelled person is shown to nobody, so a search must not find them either.
+        # The answer never holds the email: staff can only search for it.
+        waits = Q(day_member__state=models.TicketDayMember.State.WAITING)
+        for alias, field in (("person_name", "day_member__full_name"), ("person_email", "day_member__email")):
+            found = Value("") if app_token else Case(When(waits, then=F(field)), default=Value(""))
+            qs = qs.annotate(**{alias: found})
         if source is not None:
             qs = qs.filter(held_pass__isnull=(source == "direct"))
         qs = params.filter(qs).annotate(effective_price_paid=EFFECTIVE_PRICE_PAID)
@@ -307,8 +327,12 @@ class EventAdminTicketsController(EventAdminBaseController):
         response={200: schema.AdminTicketDetailSchema},
         throttle=UserDefaultThrottle(),
     )
-    def get_ticket(self, event_id: UUID, ticket_id: UUID) -> models.Ticket:
-        """Get a ticket by its ID.
+    def get_ticket(
+        self,
+        event_id: UUID,
+        ticket_id: t.Annotated[str, Path(..., min_length=36, max_length=42, pattern=TICKET_DETAIL_CODE_PATTERN)],
+    ) -> models.Ticket:
+        """Get a ticket by its ID, or by the `guest:<uuid>` code of the person whom it was bought for.
 
         Carries the private note about the holder for staff who may check attendees in (the door
         scanner's confirm dialog); ``null`` for other staff and for OAuth app tokens. The buyer's
@@ -322,12 +346,19 @@ class EventAdminTicketsController(EventAdminBaseController):
             self.user().id, "check_in_attendees", event_id=event.id
         ):
             tickets = check_in_service.annotate_private_note(tickets, event.organization_id)
-        ticket = get_object_or_404(tickets, pk=ticket_id, event=event)
+        ticket = get_object_or_404(
+            tickets, pk=check_in_service.resolve_check_in_ticket_id(event, ticket_id), event=event
+        )
         # A group is one ticket (#1770): a companion id gets the lead, with the group's size and names.
         if ticket.is_group_companion:
             ticket = get_object_or_404(tickets, pk=ticket.group_id, event=event)
+        if day_member_view.person_of(ticket) is not None:
+            ticket.private_note = None  # type: ignore[attr-defined]  # about the buyer, not the person at the door
         if not controller_uses_app_token(self):
             checkbox_staff_view.attach_ticket_answers(ticket)
+            ticket.door_day_member = day_member_check_in.door_view(  # type: ignore[attr-defined]
+                ticket, event.organization
+            )
         return ticket
 
     @route.patch(
@@ -380,7 +411,7 @@ class EventAdminTicketsController(EventAdminBaseController):
     @route.post(
         "/tickets/{ticket_id}/unconfirm-payment",
         url_name="unconfirm_ticket_payment",
-        response={200: schema.UserTicketSchema, 400: ErrorDetail, 409: ErrorDetail},
+        response={200: schema.StaffTicketSchema, 400: ErrorDetail, 409: ErrorDetail},
     )
     def unconfirm_ticket_payment(self, event_id: UUID, ticket_id: UUID) -> models.Ticket:
         """Revert a confirmed ticket back to pending status.
@@ -536,6 +567,7 @@ class EventAdminTicketsController(EventAdminBaseController):
         response={
             200: schema.CheckInResponseSchema | schema.MemberScanResponseSchema,
             400: schema.CheckInWindowErrorSchema | ValidationErrorResponse | ErrorDetail,
+            409: DayMemberCheckInErrorSchema,
         },
         permissions=[RequireScope("org:read"), EventPermission("check_in_attendees")],
     )
@@ -545,13 +577,16 @@ class EventAdminTicketsController(EventAdminBaseController):
         code: t.Annotated[str, Path(..., min_length=36, max_length=43, pattern=CHECK_IN_CODE_PATTERN)],
         payload: t.Annotated[schema.CheckInPayloadSchema | None, Body(None)] = None,
     ) -> models.Ticket | schema.MemberScanResponseSchema:
-        """Check in a scanned code: ticket UUID, series pass, or membership card.
+        """Check in a scanned code: ticket UUID, series pass, person of a ticket (`guest:<uuid>`), or membership card.
 
         Membership cards are report-only unless the member holds exactly one
         non-cancelled ticket for this event, in which case it is checked in.
 
         Outside the check-in window the answer is a 400 with a ``code`` and the window times.
         Send ``force=true`` to check in anyway; it covers the window only.
+
+        A ticket for another person answers 409 when staff must act first: see ``confirm_person`` and
+        ``without_membership``.
         """
         event = self.get_one(event_id)
         price_paid = payload.price_paid if payload else None
@@ -570,7 +605,16 @@ class EventAdminTicketsController(EventAdminBaseController):
             return schema.MemberScanResponseSchema.from_result(result)
         ticket_id = check_in_service.resolve_check_in_ticket_id(event, code)
         return check_in_service.check_in_ticket(
-            event, ticket_id, self.user(), price_paid=price_paid, include_note=include_note, force=force
+            event,
+            ticket_id,
+            self.user(),
+            price_paid=price_paid,
+            include_note=include_note,
+            force=force,
+            code=code,
+            confirm_person=payload.confirm_person if payload else False,
+            without_membership=payload.without_membership if payload else False,
+            show_person=include_note,  # app tokens see neither
         )
 
     @route.get(

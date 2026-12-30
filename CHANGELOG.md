@@ -28,9 +28,32 @@ Release authors: a release that the previous release's code cannot run against n
     - For a tier that is already listed there, this counts from the next push to the platform.
   - An event with a required checkbox cannot be on sale on other platforms, and a live sale there stops.
   - The buyer's data export has the answers.
+- **Day memberships for other people**: one buyer can buy for up to 10 people (#2072).
+  - The organizer sets a limit of 1 to 10 on a tier that grants a day membership.
+  - A limit above 1 needs a confirmed organizer notice and a verified contact email.
+  - A cart item takes `day_member: {full_name, email}`, with an account or as a guest.
+  - Each person gets an email with their own QR code, PDF, wallet passes, the required checkbox texts and a delete link.
+  - The email names the buyer, and a guest without a name is named by their email address (not in the subject).
+  - The person gets an email when their ticket or the event is cancelled, and their data is then deleted.
+  - The checkout refuses a person who could not buy their own ticket (`day_member_refused`).
+  - A person becomes a day member only at the check-in.
+  - The data of a person who does not check in is deleted within 48 hours after the event, or after check-in closes if that is later.
+  - The buyer cannot change a person after the purchase.
+  - New routes: `GET|DELETE /day-member-pass`, `GET /day-member-pass/pdf`, `GET /day-member-pass/wallet/apple`, `GET /event-admin/{event_id}/day-member-notice`.
+  - New fields: `day_member` on buyer tickets, staff ticket lists and details, and check-in answers; `day_members_allowed` on the event tier list, `day_member_notice` on the staff tier, `acceptance_method` on register entries, `accepted_via` on their checkbox answers.
+  - Tier create and update take `day_member_notice_version`, from `GET /event-admin/{event_id}/day-member-notice`.
+  - The staff ticket search finds a person by name and by full email address, and the answer does not show the email.
+  - The check-in takes `confirm_person` and `without_membership`, and accepts the code `guest:<uuid>`.
+  - Error codes: `day_member_required`, `day_member_not_allowed`, `day_member_duplicate`, `day_member_is_buyer`, `day_member_declined`, `day_member_refused`, `day_member_limit` (429), `day_member_confirmed`, `day_member_notice_required`, `day_member_contact_required`.
+  - Check-in codes (409): `day_member_confirm_person`, `day_member_missing`, `day_member_not_informed`.
+  - OAuth apps see no person, and no MCP tool takes or returns one.
+  - The data export has the notices that the user confirmed, and only the state of each ticket for another person.
 
 ### Changed
 
+- A tier that grants a day membership accepts a limit of 1 to 10 tickets per person, not only 1 (#2072).
+- A ticket for another person cannot be renamed, by its owner or by staff (`409`) (#2072).
+- A ticket for another person never uses an invitation waiver, and a member card scan never checks it in (#2072).
 - A notification digest delays only the email (#2077).
   - Telegram and in-app notifications go out at once.
   - Before, a person with a digest got no Telegram messages, except for the types that never wait for a digest.
@@ -50,6 +73,8 @@ Release authors: a release that the previous release's code cannot run against n
 - An email that was sent at once does not come again in the digest while its delivery is pending or failed (#2077).
 - Telegram notifications show no waitlist or sign-up buttons to a person who already has a place (#2078).
   - A "yes" on an event without tickets gets the buttons "Not Going" and "Maybe".
+- Two online payments for the same event that complete at the same moment no longer block each other (#2072).
+  - Before, the tickets of one payment could stay pending until Stripe sent the event again.
 
 ### Deployment
 
@@ -61,6 +86,21 @@ Release authors: a release that the previous release's code cannot run against n
   - Deploy it at a quiet time, because checkouts wait for it.
   - A checkout at the same moment can make the migration fail.
   - A failed migration changes nothing and can run again.
+- Migration `events/0186_ticket_day_members` adds two tables and the nullable column `membershiprecord.acceptance_method`, and needs no backfill (#2072).
+  - The column locks `events_membershiprecord`.
+  - The new foreign keys lock `events_ticket`, `events_tickettier`, `events_organization` and `accounts_reveluser` against writes until the transaction ends.
+  - Deploy it at a quiet time.
+- Migration `events/0187_erase_day_members_periodic_task` adds the hourly task `events.erase_unconfirmed_day_members` (#2072).
+- New optional settings: `DAY_MEMBER_RETENTION_HOURS`, `DAY_MEMBER_RETENTION_MARGIN_HOURS`, `DAY_MEMBER_MAX_PERSONS_PER_TIER`, `DAY_MEMBER_MAX_PERSONS_PER_BUYER_DAILY`, `DAY_MEMBER_MAX_EMAILS_PER_ADDRESS_DAILY`, `DAY_MEMBER_MAX_REFUSALS_DAILY` (#2072).
+- Deploy together with the frontend that supports day memberships for other people: the emails link to its pages (#2072).
+- After an image-only rollback, older code does not know the tickets for other people (#2072).
+  - A ticket that becomes active under older code gives the buyer a membership.
+  - A check-in shows the buyer, not the person.
+  - The person's QR code and links do not work, and the clean-up does not run.
+  - Older code can fail to delete a ticket, tier, event or account that has these rows.
+  - Before a rollback, set the limit of these tiers back to 1, which stops new sales.
+  - Then wait one hour, so that open guest links and unpaid online checkouts end: older code would give the buyer these tickets.
+  - Then cancel the pending tickets that have a person, before the older code runs.
 
 ## [3.38.1] - 2026-12-29
 

@@ -31,6 +31,19 @@ An erased account receives only `TICKET_CANCELLED`, `TICKET_REFUNDED`, `TICKET_R
 `SERIES_PASS_CANCELLED` and `EVENT_CANCELLED` (`ERASED_ACCOUNT_EMAIL_TYPES`), by email only, at the holder email kept on its
 tickets and passes (`email_policy.recipient_address`). The dispatcher drops every other type.
 
+## Emails that are not logged
+
+`send_email(log=False)` writes no `EmailLog` row and puts no subject in the log lines. A failed send is still logged.
+
+Use it when the address or the text must not be stored. The only users are the ticket email and the cancellation email to the person of a [ticket for another person](member-register.md#day-memberships-for-other-people) (#2072). That person can delete their data. An `EmailLog` row would keep the address and the body.
+
+These tasks also differ from other direct emails:
+
+- They check the [suppression list](#suppression-list), invitation opt-outs included, before they send.
+- For the ticket email, a suppressed address and a send that failed 3 retries set only `email_failed_at`. The buyer sees `not_sent` for both. The cancellation email deletes the data in both cases.
+- `List-Unsubscribe` of the ticket email points at the person's own page. In the cancellation email it is the contact address of the organizer, else the support address of the platform, else the privacy page.
+- The ticket email attaches files made in memory (`send_email(attachments=…)`). Use this only in a direct call: bytes cannot go through the broker.
+
 ## Sender identity
 
 Mail falls into two groups.
@@ -286,7 +299,8 @@ opt-out); replays of the same event change nothing.
 - **What it blocks**: notification email and digests to users (invitation opt-outs excepted), and
   invitation email to addresses without an account (all reasons). A blocked notification delivery
   is marked `FAILED` with `metadata.suppression_reason` and is never retried. Account mail sent
-  outside the notification system (verification, password reset) is not checked.
+  outside the notification system (verification, password reset) is not checked. The email to the person of a
+  [ticket for another person](#emails-that-are-not-logged) is checked (all reasons).
 - **Feeding it**: the provider webhook at `POST /api/email-events/brevo`, inert unless
   `EMAIL_WEBHOOK_SECRET` is set (see [setup](../self-hosting/tiers.md#bounce-and-complaint-webhook)).
   Complaints keep the delivery `SENT` and set `metadata.complained`; bounces mark it `FAILED`.

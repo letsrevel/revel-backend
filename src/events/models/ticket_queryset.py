@@ -66,6 +66,7 @@ class TicketQuerySet(models.QuerySet["Ticket"]):
             "discount_code",
             "held_pass",
             "held_pass__series_pass",
+            "day_member",
         ).prefetch_related("tier__restricted_to_membership_tiers", "tier__excluded_membership_tiers")
 
     def without_checkboxes(self) -> t.Self:

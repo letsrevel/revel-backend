@@ -117,6 +117,11 @@ def preferences_list_unsubscribe_header() -> dict[str, str]:
     return {"List-Unsubscribe": f"<{url}>"}
 
 
+def _attach_all(message: EmailMultiAlternatives, attachments: list[tuple[str, bytes, str]] | None) -> None:
+    for name, content, mimetype in attachments or []:
+        message.attach(name, content, mimetype)
+
+
 # ignore_result: with CELERY_RESULT_EXTENDED the result row would store the body and headers (#1733).
 @shared_task(name="common.tasks.send_email", ignore_result=True)
 def send_email(
@@ -133,6 +138,8 @@ def send_email(
     attachment_filename: str | None = None,
     attachment_mime_type: str = "application/pdf",
     headers: dict[str, str] | None = None,
+    log: bool = True,
+    attachments: list[tuple[str, bytes, str]] | None = None,
 ) -> None:
     """Send an email with optional callback and optional file attachment.
 
@@ -158,6 +165,10 @@ def send_email(
         headers: Extra message headers (e.g. List-Unsubscribe, X-Mailin-custom). When no
             ``List-Unsubscribe`` is given, a preferences-page one is added so Brevo doesn't
             inject its own globally-blocking header (#1137).
+        log: When False, no ``EmailLog`` row is written and no log line holds the subject (#2072). Use it for an
+            email whose address or text must not be stored. A failure is still logged.
+        attachments: Files made in memory, as ``(name, content, mimetype)``. Only for a direct call: bytes
+            cannot go through the broker.
     """
     from django.core.files.storage import default_storage
 
@@ -178,7 +189,7 @@ def send_email(
         safe_bcc = [to_safe_email_address(email, site_settings=site_settings) for email in bcc]
         if erased_dropped and not recipients and not safe_bcc:
             # No address in the log: the placeholder names the account.
-            logger.warning("email_dropped_no_recipient_left", subject=str(subject)[:120])
+            logger.warning("email_dropped_no_recipient_left", **({"subject": str(subject)[:120]} if log else {}))
             success = True  # as for the single erased recipient that the backend guard drops
             return
         sender = from_email or settings.DEFAULT_FROM_EMAIL
@@ -221,12 +232,13 @@ def send_email(
                 attachment_bytes = f.read()
             filename = attachment_filename or Path(attachment_storage_path).name
             email_msg.attach(filename, attachment_bytes, attachment_mime_type)
+        _attach_all(email_msg, attachments)
 
         email_msg.send(fail_silently=False)
 
         # Create email logs
         email_logs: list[EmailLog] = []
-        for recipient in recipients:
+        for recipient in recipients if log else []:
             el = EmailLog(to=recipient, subject=subject)
             # The log keeps no live one-time link (#1723); the message sent above is unchanged.
             el.set_body(body=redact_link_tokens(body))
@@ -236,14 +248,14 @@ def send_email(
         EmailLog.objects.bulk_create(email_logs)
 
         success = True
-        logger.info("email_sent", recipient_count=len(recipients), subject=subject)
+        logger.info("email_sent", recipient_count=len(recipients), **({"subject": subject} if log else {}))
 
     except Exception as e:
         error_message = str(e)
         logger.error(
             "email_send_failed",
             recipient_count=1 if isinstance(to, str) else len(to),
-            subject=subject,
+            **({"subject": subject} if log else {}),
             error=error_summary(e),
             exception=traceback_without_text(e),
         )

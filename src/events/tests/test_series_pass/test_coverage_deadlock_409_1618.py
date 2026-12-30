@@ -69,7 +69,7 @@ def test_a_deadlock_saves_nothing_of_the_request(series_pass: SeriesPass, organi
     url = reverse("api:update_ticket_tier", kwargs={"event_id": tier.event_id, "tier_id": tier.id})
     after_commit = Mock()
 
-    def write_then_deadlock(target: TicketTier, payload: t.Any) -> TicketTier:
+    def write_then_deadlock(target: TicketTier, payload: t.Any, **_kwargs: t.Any) -> TicketTier:
         TicketTier.objects.filter(pk=target.pk).update(name="Written before the deadlock")
         transaction.on_commit(after_commit)
         raise _error(psycopg.errors.DeadlockDetected())

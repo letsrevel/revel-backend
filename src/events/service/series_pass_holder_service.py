@@ -18,6 +18,7 @@ from events.models import (
     CheckboxAcceptance,
     EventWaitList,
     HeldSeriesPass,
+    SeriesPass,
     SeriesPassTierLink,
     Ticket,
     TicketSaleSource,
@@ -148,6 +149,42 @@ def rebuild_attendee_visibility(event_ids: t.Iterable[UUID | str]) -> None:
         )
 
 
+def _missing_links(held_pass: HeldSeriesPass) -> list[SeriesPassTierLink]:
+    """The links of future events that the pass has no ticket for, whatever the status of the event."""
+    # A ticket of any status counts, as in the extension and the reconcile sweep: a cancelled pass ticket is never
+    # issued again (#1565). An abandoned checkout does not reach here (its pass is cancelled, or its PENDING tickets
+    # are deleted), and an event-cancellation ticket can meet an un-cancelled event only when it was an unpaid
+    # reservation: it was released, its share is off the pass price (or refunded), and it does not come back.
+    ticketed_event_ids = set(Ticket.objects.filter(held_pass=held_pass).values_list("event_id", flat=True))
+    return list(
+        SeriesPassTierLink.objects.filter(series_pass_id=held_pass.series_pass_id, event__start__gte=timezone.now())
+        .exclude(event_id__in=ticketed_event_ids)
+        .select_related("event")
+        .defer("event__checkboxes")
+    )
+
+
+def lock_before_activation(held_passes: t.Collection[HeldSeriesPass], ticket_ids: t.Collection[UUID]) -> None:
+    """Take every tier and event lock of an activation before its first ticket number (#2072).
+
+    The backfill numbers its tickets, and the tickets that are already there come after it. So the locks of both are
+    taken here, once: ``SeriesPass`` (then no link can be added), tiers, events. DRAFT events are included: one can
+    be published before the backfill reads it. Call it before :func:`backfill_missing_tickets`, with the
+    ``HeldSeriesPass`` rows locked.
+
+    Args:
+        held_passes: The passes that the caller activates. Empty for a payment without a pass.
+        ticket_ids: The PENDING tickets that the caller issues.
+    """
+    links: list[SeriesPassTierLink] = []
+    if held_passes:
+        passes = SeriesPass.objects.select_for_update(no_key=True, of=("self",))
+        passes = passes.filter(pk__in={held.series_pass_id for held in held_passes})
+        list(passes.order_by("pk").values_list("pk", flat=True))
+        links = [link for held in held_passes for link in _missing_links(held)]
+    ticket_number_service.lock_parents_before_issue(ticket_ids, links)
+
+
 def backfill_missing_tickets(held_pass: HeldSeriesPass) -> list[Ticket]:
     """Grant tickets for covered future events the pass missed while PENDING (CANCELLED and DRAFT events skipped).
 
@@ -163,7 +200,8 @@ def backfill_missing_tickets(held_pass: HeldSeriesPass) -> list[Ticket]:
     Dispatches the attendee visibility rebuild (after commit) for the events it grants,
     since ``bulk_create`` skips ``post_save``.
 
-    Must run inside a transaction (locks tier, then event rows). Capacity-checked per tier
+    Must run inside a transaction, after :func:`lock_before_activation`: it locks tier, then event rows, and numbers
+    its tickets. Capacity-checked per tier
     and per event: full tiers and full events are skipped and logged. A holder who is
     blacklisted for the organization, or who holds a members-only pass and is not an ACTIVE member,
     gets nothing (logged; owners and staff excepted), mirroring the extension task.
@@ -174,19 +212,11 @@ def backfill_missing_tickets(held_pass: HeldSeriesPass) -> list[Ticket]:
     Returns:
         The Tickets created (empty if the pass already covers every future event).
     """
-    now = timezone.now()
-    # A ticket of any status counts, as in the extension and the reconcile sweep: a cancelled pass ticket is never
-    # issued again (#1565). An abandoned checkout does not reach here (its pass is cancelled, or its PENDING tickets
-    # are deleted), and an event-cancellation ticket can meet an un-cancelled event only when it was an unpaid
-    # reservation: it was released, its share is off the pass price (or refunded), and it does not come back.
-    ticketed_event_ids = set(Ticket.objects.filter(held_pass=held_pass).values_list("event_id", flat=True))
-    missing_links = list(
-        SeriesPassTierLink.objects.filter(series_pass_id=held_pass.series_pass_id, event__start__gte=now)
-        .exclude(event__status__in=series_pass_event_checks.NO_HOLDER_TICKET_STATUSES)  # #1494, #1645
-        .exclude(event_id__in=ticketed_event_ids)
-        .select_related("event")
-        .defer("event__checkboxes")
-    )
+    missing_links = [
+        link
+        for link in _missing_links(held_pass)
+        if link.event.status not in series_pass_event_checks.NO_HOLDER_TICKET_STATUSES  # #1494, #1645
+    ]
     if not missing_links:
         return []
     if refusal := series_pass_event_checks.refuses_new_tickets(held_pass, [link.event for link in missing_links]):
@@ -309,6 +339,8 @@ def confirm_held_pass_payment(held_pass: HeldSeriesPass) -> HeldSeriesPass:
     # backfill locks TicketTier rows, and the canonical lock order is parent row ->
     # TicketTier (pk) -> Ticket -> TicketNumberSequence (docs/engineering-notes.md).
     # It skips events this pass already has (PENDING) tickets for.
+    pending = Ticket.objects.filter(held_pass=held_pass, status=Ticket.TicketStatus.PENDING)
+    lock_before_activation([held_pass], set(pending.values_list("pk", flat=True)))
     backfill_missing_tickets(held_pass)
 
     # .update() can't assign a different price_paid per row, so pull the PENDING

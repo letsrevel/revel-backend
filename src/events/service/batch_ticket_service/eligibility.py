@@ -442,6 +442,7 @@ class PurchaseEligibilityMixin(BatchTicketContext):
         - the cart is not on a FREE tier (it costs nothing already);
         - the buyer's invitation to this event has ``waives_purchase``;
         - the buyer is not a guest (unconfirmed or confirmed guest checkout never gets a comp);
+        - at least one ticket of the cart is the buyer's own: the waiver never covers another person (#2072);
         - the buyer holds no non-cancelled ticket on the event: the waiver is one-shot while a ticket is held,
           and a cancelled comp makes it usable again.
 
@@ -467,6 +468,8 @@ class PurchaseEligibilityMixin(BatchTicketContext):
             return False
         if self.user.guest:
             return False
+        if all(item.day_member is not None for group in groups for item in group.items):
+            return False
         # A fresh read, not the cached ``_buyer_invitation`` loaded before the locks: an organizer who revokes the
         # waiver meanwhile must win. No row lock: the organizer's invitation update (``tiers.set``) takes KEY SHARE
         # on the tier rows this checkout holds FOR UPDATE, so locking the invitation here could deadlock.
@@ -484,6 +487,8 @@ class PurchaseEligibilityMixin(BatchTicketContext):
     def capacity_is_waived(self, groups: "list[CartGroup]", *, count_held: bool = True) -> bool:
         """Whether this cart is the one ticket that ignores the event maximum and the tier quantity.
 
+        A ticket for another person never does (#2072).
+
         The rules are in ``events.service.capacity_waiver``. The capacity of a sector still counts.
 
         **Runs under the cart's row locks**, after :meth:`assert_per_user_limits` took the Event row lock, so two
@@ -498,6 +503,8 @@ class PurchaseEligibilityMixin(BatchTicketContext):
             True when the event and tier capacity checks do not apply.
         """
         if len(groups) != 1 or len(groups[0].items) != 1 or not tier_takes_waiver(groups[0].tier):
+            return False
+        if groups[0].items[0].day_member is not None:
             return False
         if not has_capacity_waiver(self.event, self.user):
             return False

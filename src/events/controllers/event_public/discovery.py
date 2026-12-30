@@ -15,6 +15,7 @@ from common.controllers import DistinctSearching
 from common.schema import ErrorDetail, ResponseMessage
 from common.throttling import WriteThrottle
 from events import filters, models, schema
+from events.schema.day_member import DayMemberErrorSchema
 from events.service import access_rules as access_rules_service
 from events.service import event_service, stripe_service
 from events.service import guest as guest_service
@@ -277,9 +278,10 @@ class EventPublicDiscoveryController(EventPublicBaseController):
         url_name="confirm_guest_action",
         response={
             200: schema.EventRSVPSchema | schema.BatchCheckoutResponse,
-            400: EventUserEligibility | ErrorDetail | schema.CheckboxErrorSchema,
+            400: EventUserEligibility | ErrorDetail | schema.CheckboxErrorSchema | DayMemberErrorSchema,
             409: schema.CheckboxErrorSchema,
             422: ErrorDetail,
+            429: DayMemberErrorSchema | ErrorDetail,
         },
         throttle=WriteThrottle(),
     )
@@ -294,6 +296,8 @@ class EventPublicDiscoveryController(EventPublicBaseController):
         Returns 403 if the tier's purchase rule or sale window rejects the buyer at confirmation time.
         Returns 422 if the tier was switched to a payment channel blocked where the event is held
         after the token was minted (``CountryComplianceError``).
+        A cart with tickets for other people (#2072) is checked again: a ``day_member_*`` code, 400 or 429. When
+        their data is no longer available, 400: start the purchase again.
         """
         from events.service.guest_hold_session import resolve_request_guest_hold
 

@@ -4,8 +4,9 @@ import typing as t
 from decimal import Decimal
 from uuid import UUID
 
+from django.utils.translation import gettext_lazy as _
 from ninja import Schema
-from pydantic import EmailStr, Field, StringConstraints, field_validator
+from pydantic import EmailStr, Field, StringConstraints, field_validator, model_validator
 
 # --- Stripe Schemas ---
 # StripeOnboardingLinkSchema and StripeAccountStatusSchema live in common.schema
@@ -17,6 +18,7 @@ from common.schema import StrippedString, validate_country_code
 
 from .attribution import AttributionPayloadMixin
 from .checkbox import CheckboxAnswers
+from .day_member import DayMemberInput
 from .ticket_detail import UserTicketSchema
 
 
@@ -40,12 +42,22 @@ class TicketPurchaseItem(Schema):
         default=None, max_length=255, description="Name of the ticket holder (optional unless the event requires it)"
     )
     seat_id: UUID | None = Field(default=None, description="Seat ID for USER_CHOICE seat assignment mode")
+    day_member: DayMemberInput | None = Field(
+        default=None, description="The other person who will use this ticket; null = the buyer's own ticket"
+    )
 
     @field_validator("guest_name", mode="after")
     @classmethod
     def _empty_name_to_none(cls, v: str | None) -> str | None:
         """One 'absent' representation downstream: whitespace-only input becomes None."""
         return v or None
+
+    @model_validator(mode="after")
+    def _person_has_no_guest_name(self) -> t.Self:
+        """A ticket for another person has no holder name: their name is stored with the person only (#2072)."""
+        if self.day_member is not None and self.guest_name is not None:
+            raise ValueError(str(_("Do not send a holder name for a ticket with another person.")))
+        return self
 
 
 class BuyerBillingInfoSchema(Schema):

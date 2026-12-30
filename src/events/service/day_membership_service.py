@@ -6,6 +6,9 @@ organization's legal register and for the door-scan ``membership`` block.
 
 All writes live here. Hook sites: the Ticket ``post_save`` receiver (``on_ticket_status_change``) and the
 bulk writers that skip signals (``on_tickets_issued``).
+
+A ticket for another person (#2072, a ``TicketDayMember`` row) never gives a membership to the buyer. The
+hooks queue the person's emails and delete their data; the check-in writes the record (``grant_for_person``).
 """
 
 import typing as t
@@ -24,13 +27,15 @@ from events.models import (
     Event,
     EventQuestionnaireSubmission,
     MembershipRecord,
+    MembershipRecordAcceptanceMethod,
     MembershipRecordKind,
     MembershipTier,
     OrganizationQuestionnaire,
     Ticket,
+    TicketDayMember,
     TicketTier,
 )
-from events.service import checkbox_service
+from events.service import checkbox_service, day_member_email, day_member_service, day_member_texts, day_member_view
 from events.service.holder_visibility import STAFF_SALE_SOURCES
 from events.service.member_register_service import _FULL_NAME_MAX, _snapshot_full_name
 from events.utils import membership_access
@@ -182,9 +187,17 @@ def _sync_locked_windows(events: Iterable[Event]) -> None:
 
     A grant that read the event before the edit committed would otherwise write a record with the old window
     after ``resync_event_window`` already ran. Locking the event row first matches the edit path's lock order.
+
+    ``NO KEY``: a transaction that numbered a ticket takes ``KEY SHARE`` on the event at its commit, while it holds
+    the number sequence that this caller locks next. ``FOR UPDATE`` would deadlock with it.
     """
     by_id = {event.pk: event for event in events}
-    rows = Event.objects.select_for_update().filter(pk__in=by_id).order_by("pk").values_list("pk", "start", "end")
+    rows = (
+        Event.objects.select_for_update(no_key=True)
+        .filter(pk__in=by_id)
+        .order_by("pk")
+        .values_list("pk", "start", "end")
+    )
     for pk, start, end in rows:
         by_id[pk].start, by_id[pk].end = start, end
 
@@ -221,6 +234,77 @@ def _grant(ticket: Ticket, granted_tier: MembershipTier, event: Event) -> None:
         _recheck_ban_after_commit(event.organization_id, ticket.user_id)
 
 
+def grant_for_person(
+    ticket: Ticket,
+    row: TicketDayMember,
+    event: Event,
+    accepted_at: datetime,
+    method: MembershipRecordAcceptanceMethod,
+) -> MembershipRecord | None:
+    """The register entry of the other person of a ticket, written at their check-in (#2072).
+
+    The entry has no account and nothing of the buyer. The caller holds the locks of the ticket and of the
+    row, checked the bans, and blanks the row in the same transaction.
+
+    Args:
+        ticket: The locked ticket, with ``tier.grants_membership_tier``.
+        row: The locked row, still with the person's data.
+        event: The event of the ticket.
+        accepted_at: The check-in time.
+        method: Whether the person showed their own code, or staff confirmed them.
+
+    Returns:
+        The new entry, or the one that this person already has for the event and tier. None when the tier
+        grants nothing.
+    """
+    granted = ticket.tier.grants_membership_tier
+    if granted is None:
+        return None
+    _sync_locked_windows([event])  # this lock also serialises two tickets of one person
+    # Only an entry that a check-in wrote: the entry of the person's own unused ticket can still be revoked.
+    existing = (
+        MembershipRecord.objects.filter(
+            event=event,
+            kind=MembershipRecord.Kind.TEMPORARY,
+            tier=granted,
+            email__iexact=row.email,
+            acceptance_method__isnull=False,
+        )
+        .exclude(ended_reason=MembershipRecord.EndedReason.REVOKED)
+        .first()
+    )
+    if existing is not None:
+        return existing
+    valid_from, valid_until = _event_window(event)
+    record, _created = get_or_create_with_race_protection(
+        MembershipRecord,
+        Q(ticket=ticket),
+        {
+            "organization_id": event.organization_id,
+            "user": None,
+            "full_name": row.full_name,
+            "email": row.email,
+            "kind": MembershipRecord.Kind.TEMPORARY,
+            "tier": granted,
+            "tier_name": granted.name,
+            "valid_from": valid_from,
+            "valid_until": valid_until,
+            "source": MembershipRecord.Source.TICKET,
+            "ticket": ticket,
+            "event": event,
+            "accepted_at": accepted_at,
+            "acceptance_method": method,
+            "accepted_checkboxes": day_member_texts.register_entries(row, accepted_at, method),
+        },
+    )
+    return record
+
+
+def summary_of_day_record(record: MembershipRecord) -> MembershipSummary:
+    """The door's view of one TEMPORARY record."""
+    return MembershipSummary(MembershipRecord.Kind.TEMPORARY, record.tier_name, record.valid_until)
+
+
 def _revoke(ticket: Ticket, *, ignore_start: bool = False) -> None:
     """Revoke the ticket's record if the event has not started (unless ``ignore_start``) and never checked in."""
     if ticket.checked_in_at is not None:
@@ -238,23 +322,78 @@ def _revoke(ticket: Ticket, *, ignore_start: bool = False) -> None:
         record.save(update_fields=["ended_reason", "updated_at"])
 
 
+def _has_person(ticket: Ticket) -> bool:
+    """Whether another person uses the ticket. No query for a ticket whose tier grants nothing."""
+    if ticket.group_id is not None or ticket.held_pass_id is not None:
+        return False  # group tickets and series passes take no other people
+    if Ticket.day_member.is_cached(ticket):
+        return day_member_view.person_of(ticket) is not None
+    # ponytail: a tier that stopped granting after the sale is not looked at here, so the ticket email waits
+    # for the hourly ``requeue_lost``. A cancellation always looks for the row (``_cancel_person``).
+    if ticket.tier.grants_membership_tier_id is None:
+        return False
+    return TicketDayMember.objects.filter(ticket_id=ticket.pk).exists()
+
+
+def _cancel_person(ticket: Ticket) -> None:
+    """Settle the person's data in the transaction that cancels the ticket. The caller holds the ticket lock.
+
+    The tier's grant is not looked at: it can be gone since the sale. One query for a ticket without a person.
+    """
+    if ticket.group_id is not None or ticket.held_pass_id is not None:
+        return  # group tickets and series passes take no other people
+    if Ticket.day_member.is_cached(ticket):
+        if day_member_view.person_of(ticket) is None:
+            return
+    elif not TicketDayMember.objects.filter(ticket_id=ticket.pk).exists():
+        return
+    with transaction.atomic():
+        row = TicketDayMember.objects.select_for_update().filter(ticket_id=ticket.pk).first()
+        if row is not None:
+            day_member_service.cancel(row)
+
+
 def on_ticket_status_change(ticket: Ticket, old_status: str | None, *, revoke_ignoring_start: bool = False) -> None:
     """Grant or revoke the day membership for a ticket whose committed status moved from ``old_status``.
 
     ``revoke_ignoring_start`` skips the "event has not started" check on revoke, for callers that decided it
     earlier (bulk event cancellation decides at fan-out time). Never revokes after a check-in.
+
+    A ticket for another person gets no record here: ACTIVE queues their email, CANCELLED tells them and
+    deletes their data (``day_member_service.cancel``).
     """
     if old_status == ticket.status:
         return
     was_attending = old_status in _ATTENDING
+    if ticket.status == Ticket.TicketStatus.CANCELLED:
+        _cancel_person(ticket)
     if ticket.status in _ATTENDING and not was_attending:
         # ponytail: enabling ``grants_membership_tier`` on a tier with tickets already sold grants nothing
         # retroactively (no status transition happens). Upgrade path: an explicit backfill action.
         granted = ticket.tier.grants_membership_tier
-        if granted is not None:
+        if _has_person(ticket):
+            if ticket.status == Ticket.TicketStatus.ACTIVE:
+                day_member_email.queue_for_tickets([ticket])
+        elif granted is not None:
             _grant(ticket, granted, ticket.event)
     elif was_attending and ticket.status not in _ATTENDING and old_status != Ticket.TicketStatus.CHECKED_IN:
         _revoke(ticket, ignore_start=revoke_ignoring_start)
+
+
+def _without_persons(tickets: list[Ticket]) -> list[Ticket]:
+    """The tickets that the holder uses. One query at most.
+
+    For the others that are ACTIVE it queues the email to the person.
+    """
+    ids = [ticket.pk for ticket in tickets if ticket.held_pass_id is None]
+    if not ids:
+        return tickets
+    persons = set(TicketDayMember.objects.filter(ticket_id__in=ids).values_list("ticket_id", flat=True))
+    if not persons:
+        return tickets
+    active = [x for x in tickets if x.pk in persons and x.status == Ticket.TicketStatus.ACTIVE]
+    day_member_email.queue_for_tickets(active)
+    return [ticket for ticket in tickets if ticket.pk not in persons]
 
 
 def on_tickets_issued(tickets: Sequence[Ticket], old_status: str | None = None) -> None:
@@ -264,7 +403,8 @@ def on_tickets_issued(tickets: Sequence[Ticket], old_status: str | None = None) 
     The cost is constant in the number of tickets (per buyer for the evidence lookup): one lock over the
     tickets' existing records (only when ``old_status`` is set, i.e. a PENDING -> ACTIVE confirm, since freshly
     created tickets have none), reopening revoked ones in bulk, and one ``bulk_create`` for the rest. Bans are
-    re-checked inside the transaction, right before the writes.
+    re-checked inside the transaction, right before the writes. Tickets for other people get no record: one
+    query finds them, and their email is queued. Their rows must exist before this call.
     """
     if old_status in _ATTENDING:
         return
@@ -279,7 +419,7 @@ def on_tickets_issued(tickets: Sequence[Ticket], old_status: str | None = None) 
         .select_related("grants_membership_tier")
         .defer("checkboxes")
     }
-    granting = [ticket for ticket in attending if ticket.tier_id in tiers]
+    granting = _without_persons([ticket for ticket in attending if ticket.tier_id in tiers])
     if not granting:
         return
     events = Event.objects.defer("checkboxes").in_bulk({ticket.event_id for ticket in granting})

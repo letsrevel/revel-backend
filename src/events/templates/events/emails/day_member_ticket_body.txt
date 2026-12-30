@@ -1,0 +1,29 @@
+{% load i18n %}{% autoescape off %}{{ intro }}
+
+{{ open_ticket }}: {{ pass_url }}
+{% if context.apple_wallet_signed_url %}{% trans "Add to Apple Wallet:" %} {{ context.apple_wallet_signed_url }}
+{% endif %}{% if context.google_wallet_save_url %}{% trans "Add to Google Wallet:" %} {{ context.google_wallet_save_url }}
+{% endif %}
+{{ files_note }}
+
+{{ membership_heading }} {{ membership }}
+
+{{ no_check_in }}
+
+{{ refuse }} {{ delete }}: {{ pass_url }}
+{{ after_delete }}
+{% if plain_texts %}
+{{ texts_heading }}
+{% for text in plain_texts %}
+---
+{{ text }}
+{% endfor %}---
+{% elif text_titles %}
+{{ texts_heading }}
+{% for title in text_titles %}
+- {{ title }}: {{ pass_url }}{% endfor %}
+{% endif %}
+{{ data_heading }} {{ data }}
+
+{{ service_note }}
+{% endautoescape %}

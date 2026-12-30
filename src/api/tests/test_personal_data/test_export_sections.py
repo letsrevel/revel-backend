@@ -273,6 +273,10 @@ def test_x11_answers_invitations_requests_waitlist_and_holds(full_export: Snapsh
     ]
     assert boxes["answered_at"]
     assert "user" not in boxes
+    [notice] = data["day_member_notice_confirmations"]
+    assert (notice["tier_name"], notice["version"]) == ("mk-day-tier", "1")
+    assert notice["confirmed_at"]
+    assert "user" not in notice
     [invitation] = data["invitations"]
     assert invitation["event"] == ids["invited_event"]
     assert invitation["custom_message"] == _value(full_export, "about-invitation-message")

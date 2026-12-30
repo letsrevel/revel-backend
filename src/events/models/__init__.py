@@ -30,6 +30,7 @@ from .membership import (
 )
 from .membership_record import (
     MembershipRecord,
+    MembershipRecordAcceptanceMethod,
     MembershipRecordEndedReason,
     MembershipRecordInviteStatus,
     MembershipRecordKind,
@@ -93,6 +94,12 @@ from .ticket import (
     TicketSaleSource,
     TicketTier,
 )
+from .ticket_day_member import (
+    DayMemberNoticeConfirmation,
+    TicketDayMember,
+    TicketDayMemberErasedReason,
+    TicketDayMemberState,
+)
 from .ticket_number import TicketNumberSequence
 from .user_note import OrganizationUserNote
 from .venue import PriceCategory, Venue, VenueSeat, VenueSector
@@ -123,6 +130,8 @@ __all__ = [
     "CheckboxText",
     # Subscriptions
     "CustomerProfile",
+    # Day memberships for other people
+    "DayMemberNoticeConfirmation",
     # Discount codes
     "DiscountCode",
     "Dispute",
@@ -147,6 +156,7 @@ __all__ = [
     "MembershipPayment",
     "MembershipPaymentStatus",
     "MembershipRecord",
+    "MembershipRecordAcceptanceMethod",
     "MembershipRecordEndedReason",
     "MembershipRecordInviteStatus",
     "MembershipRecordKind",
@@ -206,6 +216,9 @@ __all__ = [
     "SubscriptionPaymentMethod",
     "Ticket",
     "TicketAttribution",
+    "TicketDayMember",
+    "TicketDayMemberErasedReason",
+    "TicketDayMemberState",
     "TicketNumberSequence",
     "TicketSaleSource",
     "TicketTier",
