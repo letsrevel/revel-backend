@@ -7,6 +7,7 @@ Tests cover:
 """
 
 import json
+import typing as t
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
@@ -377,6 +378,7 @@ class TestSubmitFeedbackQuestionnaire:
         feedback_test_user: RevelUser,
         past_event_for_controller: Event,
         feedback_questionnaire_for_controller: tuple[Questionnaire, OrganizationQuestionnaire],
+        django_capture_on_commit_callbacks: t.Any,
     ) -> None:
         """Should submit successfully and NOT trigger evaluation."""
         questionnaire, _ = feedback_questionnaire_for_controller
@@ -404,7 +406,8 @@ class TestSubmitFeedbackQuestionnaire:
                 {"question_id": str(mcq.pk), "options_id": [str(option.pk)]}  # type: ignore[union-attr]
             ],
         }
-        response = feedback_test_client.post(url, data=json.dumps(payload), content_type="application/json")
+        with django_capture_on_commit_callbacks(execute=True):
+            response = feedback_test_client.post(url, data=json.dumps(payload), content_type="application/json")
 
         assert response.status_code == 200
         assert QuestionnaireSubmission.objects.count() == 1

@@ -1,6 +1,7 @@
 """Tests for requires_evaluation flag on questionnaire submission and creation."""
 
 import json
+import typing as t
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
@@ -50,6 +51,7 @@ def test_submit_no_eval_questionnaire_skips_evaluation_task(
     nonmember_client: Client,
     public_event: Event,
     no_eval_questionnaire: Questionnaire,
+    django_capture_on_commit_callbacks: t.Any,
 ) -> None:
     """Submitting a requires_evaluation=False questionnaire should NOT dispatch evaluation task."""
     mcq = no_eval_questionnaire.multiplechoicequestion_questions.first()
@@ -63,7 +65,8 @@ def test_submit_no_eval_questionnaire_skips_evaluation_task(
         "status": "ready",
         "multiple_choice_answers": [{"question_id": str(mcq.id), "options_id": [str(option.id)]}],  # type: ignore[union-attr]
     }
-    response = nonmember_client.post(url, data=json.dumps(payload), content_type="application/json")
+    with django_capture_on_commit_callbacks(execute=True):
+        response = nonmember_client.post(url, data=json.dumps(payload), content_type="application/json")
 
     assert response.status_code == 200
     assert QuestionnaireSubmission.objects.count() == 1

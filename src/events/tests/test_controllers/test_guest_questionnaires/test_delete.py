@@ -331,3 +331,58 @@ def test_the_link_works_after_the_event_is_deleted(
     assert delete_answers(sent.delete_token).status_code == 204
     assert not QuestionnaireSubmission.objects.exists()
     assert answers_page(sent.delete_token).status_code == 404
+
+
+@pytest.mark.parametrize("event_deleted", [False, True])
+@pytest.mark.parametrize("per_event", [False, True])
+def test_the_link_reaches_only_its_own_person(
+    open_event: Event,
+    send_answers: t.Callable[..., Sent],
+    click: t.Callable[[str], t.Any],
+    per_event: bool,
+    event_deleted: bool,
+) -> None:
+    form = make_form(open_event, per_event=per_event)
+    mine = send_answers(open_event, form.answers())
+    theirs = send_answers(open_event, form.answers(), email="other@example.com")
+    assert click(mine.token).status_code == click(theirs.token).status_code == 200
+    if event_deleted:
+        Event.objects.get(pk=open_event.pk).delete()
+
+    assert delete_answers(mine.delete_token).status_code == 204
+
+    kept = QuestionnaireSubmission.objects.get()
+    assert kept.user.email == "other@example.com"
+    assert not kept.answers_deleted
+    assert QuestionnaireEvaluation.objects.filter(submission=kept).exists()
+    assert MultipleChoiceAnswer.objects.filter(submission=kept).exists()
+    assert Notification.objects.filter(
+        notification_type=NotificationType.QUESTIONNAIRE_EVALUATION_RESULT, user=kept.user
+    ).exists()
+    assert _page(theirs.delete_token)[0] == "submitted"
+
+
+def test_staff_cannot_evaluate_deleted_content(
+    open_event: Event,
+    form: Form,
+    send_answers: t.Callable[..., Sent],
+    click: t.Callable[[str], t.Any],
+    organization_owner_client: t.Any,
+) -> None:
+    sent = send_answers(open_event, form.answers(correct=False))
+    assert click(sent.token).status_code == 200
+    assert delete_answers(sent.delete_token).status_code == 204
+    submission = QuestionnaireSubmission.objects.get()
+
+    response = organization_owner_client.post(
+        reverse(
+            "api:evaluate_submission",
+            kwargs={"org_questionnaire_id": form.link.pk, "submission_id": submission.pk},
+        ),
+        data={"status": "approved", "score": 100, "comments": "ok"},
+        content_type="application/json",
+    )
+
+    assert response.status_code == 400, response.content
+    evaluation = QuestionnaireEvaluation.objects.get(submission=submission)
+    assert (evaluation.status, evaluation.comments) == ("rejected", None)

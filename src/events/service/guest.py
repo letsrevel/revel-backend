@@ -529,8 +529,9 @@ def _check_out_as_guest(
     claim_invitation_link(user, event, event_token)
 
     # Check eligibility (before validating PWYC/discount to prevent information leakage). The answer does not depend
-    # on the stored questionnaire answers. A cart that is not online checks them at the click on the email link. An
-    # online cart has no such step, so it counts as not answered. Any online tier counts: the cart shape check is later.
+    # on the stored questionnaire answers. A cart that is not online checks them at the click on the email link. A
+    # paid online cart has no such step, so an online cart counts as not answered. Any online tier makes the cart
+    # online: the cart shape check is later.
     defers = event.accept_guest_questionnaires and not any(
         group.tier.payment_method == models.TicketTier.PaymentMethod.ONLINE for group in groups
     )

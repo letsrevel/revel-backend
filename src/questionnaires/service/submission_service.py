@@ -7,6 +7,7 @@ from django.db.models import QuerySet
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
+from ninja.errors import HttpError
 
 from accounts.models import RevelUser
 from questionnaires.models import (
@@ -531,13 +532,19 @@ class SubmissionService:
     def evaluate_submission(
         self, submission_id: UUID, payload: EvaluationCreateSchema, evaluator: RevelUser
     ) -> QuestionnaireEvaluation:
-        """Create or update an evaluation for a submission."""
+        """Create or update an evaluation for a submission.
+
+        Raises:
+            HttpError: 400 if the guest deleted the answers (#2118).
+        """
         # The row lock: a delete of the answers runs before or after this write, not during it.
         submission = get_object_or_404(
             QuestionnaireSubmission.objects.select_for_update(of=("self",)),
             id=submission_id,
             questionnaire=self.questionnaire,
         )
+        if submission.answers_deleted:
+            raise HttpError(400, str(_("The guest deleted these answers, so you cannot evaluate them.")))
 
         evaluation, created = QuestionnaireEvaluation.objects.update_or_create(
             submission=submission,

@@ -14,7 +14,7 @@ from notifications.models import Notification
 from notifications.service.templates.registry import get_template
 from questionnaires.models import QuestionnaireSubmission
 
-from .conftest import EMAIL, Form, Sent
+from .conftest import EMAIL, Form, Sent, post_request
 
 pytestmark = pytest.mark.django_db
 
@@ -25,7 +25,7 @@ def _parts(message: t.Any) -> list[str]:
     return [message.body, message.alternatives[0][0]]
 
 
-def test_confirmation_email_has_both_links_and_no_typed_name(open_event: Event) -> None:
+def test_confirmation_email_has_both_links(open_event: Event) -> None:
     mail.outbox.clear()
 
     send_guest_questionnaire_confirmation(EMAIL, "the-token", "the-delete-token", str(open_event.pk), "en")
@@ -38,7 +38,20 @@ def test_confirmation_email_has_both_links_and_no_typed_name(open_event: Event) 
         assert "does not see your answers before that click" in part
         assert "24 hours" in part
         assert open_event.name in part
+
+
+def test_confirmation_email_has_no_typed_name(
+    open_event: Event, form: Form, django_capture_on_commit_callbacks: t.Any
+) -> None:
+    mail.outbox.clear()
+
+    with django_capture_on_commit_callbacks(execute=True):
+        assert post_request(open_event, [form.answers()]).status_code == 200  # typed as "Sam Doe"
+
+    assert len(mail.outbox) == 1
+    for part in _parts(mail.outbox[0]):
         assert "Sam" not in part
+        assert "Doe" not in part
 
 
 def _result_notice() -> Notification:

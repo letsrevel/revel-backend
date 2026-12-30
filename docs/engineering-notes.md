@@ -624,18 +624,21 @@ A guest can answer the admission questionnaires of an event without an account w
   (`batch`), never under the address. A flush of the cache loses them, and the click then answers `guest_questionnaires_expired`.
 - **The click makes everything in one transaction:** the guest account, the invitation and all submissions, or nothing. It
   uses the token last. A refusal leaves the link and the waiting answers as they were. The switches, the file rule and the
-  deadline are checked again. As for an account, the status of the event is not checked.
+  deadline are checked again, and the event must be visible to the guest as to an account: no draft, and no ban in the
+  organization. A ban shows only here, never at the request.
 - **The confirmation token** is a JWT of its own type with the event and the `batch`. It has no address and no user id.
 - **The delete link** is signed and has no expiry, like the day member link. `batch` is in
-  `QuestionnaireSubmission.metadata["guest_batch"]`. The link covers every submission of that person for these
-  questionnaires, later ones too, in the scope of `per_event`. It also works after the event is deleted and after the
+  `QuestionnaireSubmission.metadata["guest_batch"]`. While a submission of the request
+  exists, the link covers every final submission of that person for that questionnaire, later ones too, in the scope of
+  `per_event`. After that, later answers have only their own link. It also works after the event is deleted and after the
   guest becomes an account.
 - **A rejected submission is not deleted.** Its answers, score, comments and evaluation data go, and
   `metadata["answers_deleted"]` is set. The row and the verdict stay, so `max_attempts` and `can_retake_after` still count
-  (owner decision). The evaluator locks the submission before it writes and stops when the answers are gone.
+  (owner decision). The evaluator locks the submission before it writes and stops when the answers are gone. Staff
+  cannot evaluate it either.
 - **An anonymous RSVP or checkout does not depend on the stored answers.** `StoredAnswers` says what the eligibility check
   does with them: `DEFER` (the click checks them), `IGNORE` (the person counts as not answered) or `READ`. A cart with an
-  online tier is `IGNORE`: it has no email click. Every new anonymous caller of `EventManager` must choose one.
+  online tier is `IGNORE`: a paid online cart has no email click, and the check does not wait for the total. Every new anonymous caller of `EventManager` must choose one.
 - **Locks.** Advisory locks of class `7314005`: the `batch`, then the address. Then the `RevelUser` row, the
   `EventToken` row, and the submission locks (class `7314003`) in the order of the questionnaire ids. The delete takes the
   `batch`, the submission locks in the same order, and then the submission rows in pk order.

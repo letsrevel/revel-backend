@@ -1,6 +1,11 @@
 """Custom exceptions for the questionnaires app."""
 
 from django.core.exceptions import ValidationError
+from django.utils.translation import gettext_lazy as _
+
+# The texts that a client gets for the two exceptions of the same name.
+CROSS_QUESTIONNAIRE_MESSAGE = _("You submitted answers refer to a different questionnaire.")
+MISSING_MANDATORY_MESSAGE = _("You are missing mandatory answers.")
 
 
 class QuestionnaireException(Exception):

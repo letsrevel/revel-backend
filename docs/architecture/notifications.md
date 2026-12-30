@@ -124,6 +124,7 @@ A subset of these, `MANDATORY_TYPES`, can't be opted out of:
   `subscription_cancellation_confirmed`, `subscription_revival_checkout`
 - `membership_payment_requested`
 - `account_banned`, `system_announcement`
+- for a guest only, and by email only: `questionnaire_evaluation_result` (`GUEST_REQUIRED_EMAIL_TYPES`)
 
 See [Email Sending & Opt-Out Policy](email-sending.md#mail-users-cant-opt-out-of). Every other type
 honours the user's digest setting: the digest delays only the email. In-app and Telegram go out at once, and

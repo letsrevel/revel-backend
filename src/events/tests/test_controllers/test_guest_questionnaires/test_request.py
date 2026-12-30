@@ -222,3 +222,26 @@ def test_one_option_sent_twice_is_refused(open_event: Event, form: Form) -> None
 
     assert response.status_code == 422
     assert "only once" in response.content.decode()
+
+
+@pytest.mark.parametrize("link", ["no_waiver", "other_event"])
+def test_other_invitation_links_do_not_waive_the_deadline(
+    open_event: Event, form: Form, event: Event, organization_owner_user: RevelUser, client: t.Any, link: str
+) -> None:
+    _past_deadline(open_event)
+    target, payload = (open_event, {}) if link == "no_waiver" else (event, {"waives_apply_deadline": True})
+    token = EventToken.objects.create(event=target, issuer=organization_owner_user, invitation_payload=payload)
+    headers = {"HTTP_X_EVENT_TOKEN": token.pk}
+    listing = reverse("api:list_guest_questionnaires", kwargs={"event_id": open_event.pk})
+
+    assert client.get(listing, **headers).json()["open"] is False
+    response = post_request(open_event, [form.answers()], **headers)
+    assert response.json()["code"] == "guest_questionnaires_deadline_passed"
+
+
+def test_closed_for_an_event_that_needs_a_full_profile(open_event: Event, form: Form, client: t.Any) -> None:
+    Event.objects.filter(pk=open_event.pk).update(requires_full_profile=True)
+
+    listing = client.get(reverse("api:list_guest_questionnaires", kwargs={"event_id": open_event.pk}))
+    assert listing.json() == {"open": False, "questionnaires": []}
+    assert post_request(open_event, [form.answers()]).json()["code"] == "guest_questionnaires_closed"

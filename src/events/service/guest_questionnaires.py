@@ -42,6 +42,8 @@ from events.tasks.guest_questionnaires import send_guest_questionnaire_confirmat
 from notifications.enums import NotificationType
 from notifications.models import Notification
 from questionnaires.exceptions import (
+    CROSS_QUESTIONNAIRE_MESSAGE,
+    MISSING_MANDATORY_MESSAGE,
     CrossQuestionnaireSubmissionError,
     DisallowedMultipleAnswersError,
     MissingMandatoryAnswerError,
@@ -62,7 +64,8 @@ logger = structlog.get_logger(__name__)
 
 
 def _accepts_guests(event: Event) -> bool:
-    return event.can_attend_without_login and event.accept_guest_questionnaires
+    # A guest has no login to complete a profile, so an approval would lead nowhere.
+    return event.can_attend_without_login and event.accept_guest_questionnaires and not event.requires_full_profile
 
 
 def _screening(event: Event) -> list[OrganizationQuestionnaire]:
@@ -84,7 +87,8 @@ def _open_questionnaires(event: Event) -> dict[UUID, OrganizationQuestionnaire]:
     """The questionnaires that a guest can answer, by questionnaire id.
 
     Raises:
-        GuestQuestionnairesClosedError: A switch is off, there is no questionnaire or one asks for a file.
+        GuestQuestionnairesClosedError: A switch is off, the event needs a full profile, there is no
+            questionnaire or one asks for a file.
     """
     if not _accepts_guests(event):
         raise GuestQuestionnairesClosedError()
@@ -126,8 +130,8 @@ def list_for_event(event: Event, *, event_token: EventToken | None) -> schema.Gu
     Returns:
         The questionnaires, those of the event series too. ``open`` is False when there is no questionnaire,
         when one of them asks for a file or after the apply deadline (an invitation link can waive it). With one
-        of the two switches off, it is False and the list is empty: the names are for the guests of an event that
-        accepts their answers.
+        of the two switches off, or on an event that needs a full profile, it is False and the list is empty: the
+        names are for the guests of an event that accepts their answers.
     """
     if not _accepts_guests(event):
         return schema.GuestQuestionnaireListSchema(open=False, questionnaires=[])
@@ -260,6 +264,11 @@ def _confirm(
     lock_account_for_checkout(user)
     if entry.event_token:
         claim_invitation_link(user, event, EventToken.objects.filter(pk=entry.event_token).first())
+    # The event as an account sees it: not a draft, and not with a ban in the organization. An invitation link that
+    # was good at the request still counts.
+    allowed_ids = [event.pk] if entry.event_token else None
+    if not Event.objects.for_user(user, include_past=True, allowed_ids=allowed_ids).filter(pk=event.pk).exists():
+        raise GuestQuestionnairesClosedError()
     if is_apply_deadline_passed_for_user(event, user):
         raise GuestQuestionnaireDeadlineError()
 
@@ -321,9 +330,9 @@ def _submit(
     except HttpError as error:
         detail = str(error.message)
     except CrossQuestionnaireSubmissionError:
-        detail = str(_("You submitted answers refer to a different questionnaire."))
+        detail = str(CROSS_QUESTIONNAIRE_MESSAGE)
     except MissingMandatoryAnswerError:
-        detail = str(_("You are missing mandatory answers."))
+        detail = str(MISSING_MANDATORY_MESSAGE)
     except DisallowedMultipleAnswersError as error:
         detail = format_validation_error(error)
     else:

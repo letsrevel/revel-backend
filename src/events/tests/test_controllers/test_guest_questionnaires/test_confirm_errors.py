@@ -8,11 +8,11 @@ from django.core.cache import cache
 from django.utils import timezone
 
 from accounts.models import RevelUser
-from events.models import Event
+from events.models import Blacklist, Event, EventToken, OrganizationMember
 from events.service.guest import create_guest_rsvp_token, validate_and_decode_guest_token
 from questionnaires.models import FileUploadQuestion, QuestionnaireSubmission
 
-from .conftest import Form, Sent, answers_page, confirm, delete_answers, make_form
+from .conftest import EMAIL, Form, Sent, answers_page, confirm, delete_answers, make_form
 
 pytestmark = pytest.mark.django_db
 
@@ -137,3 +137,43 @@ def test_confirmation_token_is_no_guest_action_and_no_delete_token(
     assert answers_page(sent.token).status_code == 404
     assert delete_answers(sent.token).status_code == 404
     assert confirm(sent.delete_token).json() == {"detail": "Invalid token."}
+
+
+@pytest.mark.parametrize("ban", ["blacklisted", "banned_member"])
+def test_a_person_with_a_ban_in_the_organization(
+    open_event: Event, form: Form, send_answers: t.Callable[..., Sent], ban: str
+) -> None:
+    organization = open_event.organization
+    if ban == "blacklisted":
+        Blacklist.objects.create(organization=organization, email=EMAIL, created_by=organization.owner)
+    else:
+        guest = RevelUser.objects.create_user(username=EMAIL, email=EMAIL, guest=True)
+        OrganizationMember.objects.create(
+            organization=organization, user=guest, status=OrganizationMember.MembershipStatus.BANNED
+        )
+    sent = send_answers(open_event, form.answers())  # the request does not show the ban
+
+    response = confirm(sent.token)
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "guest_questionnaires_closed"
+    assert not QuestionnaireSubmission.objects.exists()
+
+
+def test_an_event_that_is_a_draft_again(open_event: Event, form: Form, send_answers: t.Callable[..., Sent]) -> None:
+    sent = send_answers(open_event, form.answers())
+    Event.objects.filter(pk=open_event.pk).update(status=Event.EventStatus.DRAFT)
+
+    assert confirm(sent.token).json()["code"] == "guest_questionnaires_closed"
+    assert not QuestionnaireSubmission.objects.exists()
+
+
+def test_a_private_event_whose_link_ended_after_the_request(
+    open_event: Event, form: Form, send_answers: t.Callable[..., Sent]
+) -> None:
+    link = EventToken.objects.create(event=open_event, issuer=open_event.organization.owner, grants_invitation=False)
+    Event.objects.filter(pk=open_event.pk).update(visibility=Event.Visibility.PRIVATE)
+    sent = send_answers(open_event, form.answers(), HTTP_X_EVENT_TOKEN=link.pk)
+    link.delete()
+
+    assert confirm(sent.token).status_code == 200
