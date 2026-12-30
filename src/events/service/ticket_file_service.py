@@ -18,6 +18,7 @@ from django.conf import settings
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 
+from events import utils as events_utils
 from events.compliance.enforcement import ticket_fields
 from events.models import HeldSeriesPass, Ticket
 from events.utils.pass_branding import get_pass_brand_colors
@@ -77,6 +78,8 @@ def compute_content_hash(ticket: Ticket) -> str:
     # non-English holder) is regenerated.
     if (language := ticket.user.language) and language != settings.LANGUAGE_CODE:
         parts.append(f"lang={language}")
+    else:
+        parts.append(events_utils.ENGLISH_DATE_FORMAT_VERSION)
     # The printed address depends on the holder's visibility (e.g. members-only), which can flip
     # (membership granted, RSVP added) without bumping any timestamp above.
     parts.append(f"addr={ticket.event.can_user_see_address(ticket.user)}")

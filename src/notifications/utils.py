@@ -137,7 +137,7 @@ def format_datetime(
         Formatted datetime string with timezone
 
     Examples (English; other languages follow their locale's format):
-        full: "Wednesday, 14 November 2025 at 18:30 CET"
+        full: "Friday, 14 November 2025 at 18:30 CET"
         short: "14 Nov 2025 at 18:30"
     """
     # Parse string to datetime if needed
@@ -150,7 +150,7 @@ def format_datetime(
 
     # Use the datetime's timezone; the format is translated for the active language.
     if format_type == "full":
-        # English: "Wednesday, 14 November 2025 at 18:30 CET"
+        # English: "Friday, 14 November 2025 at 18:30 CET"
         return date_format(dt, default_date_format())
     # English: "14 Nov 2025 at 18:30"
     return date_format(dt, _short_datetime_format())

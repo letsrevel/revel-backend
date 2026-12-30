@@ -16,6 +16,7 @@ import structlog
 from django.conf import settings
 from django.core.files.base import ContentFile
 
+from events import utils as events_utils
 from events.models import HeldSeriesPass
 from events.service.ticket_file_service import (
     delete_cached_files,
@@ -60,6 +61,8 @@ def compute_content_hash(held_pass: HeldSeriesPass) -> str:
     # default-language caches stay valid while a language change is regenerated.
     if (language := held_pass.user.language) and language != settings.LANGUAGE_CODE:
         parts.append(f"lang={language}")
+    else:
+        parts.append(events_utils.ENGLISH_DATE_FORMAT_VERSION)
     raw = "|".join(parts)
     return hashlib.sha256(raw.encode()).hexdigest()
 

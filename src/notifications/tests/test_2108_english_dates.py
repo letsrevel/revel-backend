@@ -10,7 +10,7 @@ from django.contrib.admin.widgets import AdminDateWidget, AdminSplitDateTime
 from django.utils import formats, translation
 
 from accounts.models import RevelUser
-from events.utils import default_date_format, format_event_datetime, get_invitation_message
+from events.utils import format_event_datetime, get_invitation_message
 from notifications.enums import NotificationType
 from notifications.models import Notification
 from notifications.service.digest import NotificationDigest
@@ -106,7 +106,6 @@ def test_every_date_format_per_language(language: str) -> None:
             "django_date": formats.date_format(local, "DATE_FORMAT"),
         }
         assert format_datetime(local, "full") == format_event_datetime(MOMENT, event)
-        assert default_date_format()
 
     assert actual == EXPECTED[language]
 
@@ -126,6 +125,16 @@ def test_digest_uses_the_shared_short_format(language: str, user: RevelUser) -> 
 
     assert EXPECTED[language]["short"] in text_body
     assert EXPECTED[language]["short"] in html_body
+
+
+def test_english_other_django_display_formats() -> None:
+    local = MOMENT.astimezone(VIENNA)
+
+    with translation.override("en"):
+        assert formats.time_format(local) == "19:00"
+        assert formats.date_format(local, "MONTH_DAY_FORMAT") == "6 February"
+        assert formats.date_format(local, "SHORT_DATE_FORMAT") == "06/02/2026"
+        assert formats.date_format(local, "SHORT_DATETIME_FORMAT") == "06/02/2026 19:00"
 
 
 def test_english_admin_input_parsing_is_unchanged() -> None:

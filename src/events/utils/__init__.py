@@ -33,6 +33,11 @@ if t.TYPE_CHECKING:
 logger = structlog.get_logger(__name__)
 
 
+# Hashed into cached English ticket and series-pass files: raise it when the English date formats change,
+# so those files are rendered again (#2108).
+ENGLISH_DATE_FORMAT_VERSION = "en-dates=2"
+
+
 def default_date_format() -> str:
     """Return the translated default format for user-facing dates, resolved under the active language.
 
@@ -216,11 +221,12 @@ def get_invitation_message(display_name: str, event: "models.Event") -> str:
         event: The event the invitation is for.
     """
     if event.invitation_message:
+        date_fmt = pgettext("date format", "j F Y")
         values = {
             "user_name": display_name,
             "event_name": event.name,
             "organization_name": event.organization.name,
-            "event_date": format_event_datetime(event.start, event, fmt=pgettext("date format", "j F Y")) if event.start else "",
+            "event_date": format_event_datetime(event.start, event, fmt=date_fmt) if event.start else "",
         }
 
         def _substitute(match: re.Match[str]) -> str:

@@ -15,6 +15,7 @@ from django.utils import timezone
 
 from accounts.models import RevelUser
 from conftest import RevelUserFactory
+from events import utils as events_utils
 from events.models import (
     Event,
     EventSeries,
@@ -582,3 +583,16 @@ class TestPersistAndUpdate:
 
         held_pass.refresh_from_db()
         assert held_pass.file_content_hash == original_hash
+
+
+@pytest.mark.parametrize(("language", "regenerates"), [("en", True), ("de", False)])
+def test_date_format_version_renders_only_english_caches_again(
+    language: str, regenerates: bool, held_pass: HeldSeriesPass, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A new English date format must not leave old cached files in place (#2108)."""
+    held_pass.user.language = language
+    before = series_pass_file_service.compute_content_hash(held_pass)
+
+    monkeypatch.setattr(events_utils, "ENGLISH_DATE_FORMAT_VERSION", "other")
+
+    assert (series_pass_file_service.compute_content_hash(held_pass) != before) is regenerates
