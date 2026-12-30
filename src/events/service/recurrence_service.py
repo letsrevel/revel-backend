@@ -57,6 +57,7 @@ PROPAGATABLE_FIELDS = frozenset(
         "check_in_lead_minutes",
         "accept_invitation_requests",
         "can_attend_without_login",
+        "accept_guest_questionnaires",
         "require_ticket_names",
         "is_open_ended",
         "address",

@@ -84,6 +84,11 @@ class EventEditSchema(CityEditMixin, CheckboxesEditSchema):
         None, description="Deadline for submitting invitation requests or questionnaires"
     )
     can_attend_without_login: bool = False
+    accept_guest_questionnaires: bool = Field(
+        default=False,
+        description="Guests without an account can answer the admission questionnaires. "
+        "Needs `can_attend_without_login`.",
+    )
     # Defaults to True, matching the model, so clients that omit it never
     # silently relax the holder-name requirement on an existing event.
     require_ticket_names: bool = True
@@ -212,6 +217,7 @@ class EventBaseSchema(TaggableSchemaMixin, LogoCoverArtThumbnailMixin):
     accept_rsvp_notes: bool
     apply_before: AwareDatetime | None = None
     can_attend_without_login: bool
+    accept_guest_questionnaires: bool
     require_ticket_names: bool
     is_virtual: bool = False
     # Recurring-series fields. Included in the base schema so list views can

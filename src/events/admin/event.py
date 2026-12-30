@@ -357,6 +357,7 @@ class EventAdmin(CreateOnlyFieldsMixin, ImageSourceAdminMixin, ModelAdmin, Organ
                         "accept_invitation_requests",
                         "accept_rsvp_notes",
                         "can_attend_without_login",
+                        "accept_guest_questionnaires",
                         "require_ticket_names",
                         "requires_full_profile",
                     ),

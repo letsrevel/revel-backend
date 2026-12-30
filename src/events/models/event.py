@@ -415,6 +415,12 @@ class Event(
     can_attend_without_login = models.BooleanField(
         default=True, help_text="Allow users to RSVP or purchase tickets without creating an account"
     )
+    accept_guest_questionnaires = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text="Let guests without an account answer the admission questionnaires of this event. "
+        "Needs can_attend_without_login.",
+    )
     require_ticket_names = models.BooleanField(
         default=True,
         help_text="Require a holder name for every ticket at checkout. "
