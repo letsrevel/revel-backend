@@ -536,15 +536,18 @@ organization's `TicketNumberSequence`, and the sequence lock is held until commi
 any path that also locks tiers must lock them **before** it issues (numbers) tickets, and bulk
 issuers call `day_membership_service.on_tickets_issued` **before** `assign_ticket_numbers`
 (the `post_save` receivers run in that order too).
-Checkout already does (`create_batch` locks tiers, then writes tickets). The series-pass
-paths call `backfill_missing_tickets` (which locks tiers) before activating the pass's
-pending tickets, both in `confirm_held_pass_payment` and in the Stripe
-`checkout.session.completed` handler (`_activate_series_passes` runs before the
-payments loop). Reversing either would let two transactions wait on each other.
+Checkout already does (`create_batch` locks tiers, then writes tickets). The two series-pass
+activations (`confirm_held_pass_payment` and the Stripe `checkout.session.completed` handler) lock
+the tiers and events of the backfill and of the pending tickets together, before the backfill (below).
 
-A path that issues several tickets **one `save()` at a time** (the `checkout.session.completed` handler) first calls
+A path that issues tickets **in several steps** first takes all its tier and event locks with
 `ticket_number_service.lock_parents_before_issue` (#2072): the `TicketTier` rows (`FOR KEY SHARE`), then the `Event`
-rows (`FOR NO KEY UPDATE`), both in pk order and before the `Ticket` locks. There are two reasons:
+rows (`FOR NO KEY UPDATE`), both in pk order, before the `Ticket` locks and before the first number. The two paths are
+the `checkout.session.completed` handler and `confirm_held_pass_payment`. Both call it through
+`series_pass_holder_service.lock_before_activation`, before the backfill of a pass, because the backfill numbers
+tickets. With a pass, that function first locks the `SeriesPass` row (then no link can be added), and it includes the
+tiers and events of the links to backfill. If there are such links, all the tiers are locked `FOR UPDATE`, the mode
+of the backfill, so no tier lock is raised later. There are two reasons for the early locks:
 
 - The receivers keep the order for one ticket only. The second ticket would lock its event for the day membership
   after the first ticket took the sequence.

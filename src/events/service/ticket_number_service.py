@@ -24,7 +24,7 @@ from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
 
-from events.models import Event, Organization, Ticket, TicketNumberSequence, TicketTier
+from events.models import Event, Organization, SeriesPassTierLink, Ticket, TicketNumberSequence, TicketTier
 from events.utils.coverage_lock import lock_rows_key_share
 
 # Not Ticket.ATTENDING_STATUSES on purpose: issuance numbering must not change if attendance does.
@@ -62,21 +62,30 @@ def _lock_sequence(org_id: UUID) -> TicketNumberSequence:
     return TicketNumberSequence.objects.select_for_update().get(organization_id=org_id)
 
 
-def lock_parents_before_issue(ticket_ids: t.Collection[UUID]) -> None:
-    """Lock the tiers, then the events of tickets that the caller issues one at a time (#2072).
+def lock_parents_before_issue(ticket_ids: t.Collection[UUID], links: t.Collection[SeriesPassTierLink] = ()) -> None:
+    """Lock the tiers, then the events of tickets that the caller issues in several steps (#2072).
 
-    Call it before the ``Ticket`` locks. Each ``save()`` to ACTIVE can lock the event (day membership) and then
-    locks the number sequence until the commit, so the second ticket would lock the event after the sequence.
-    An issued ticket is also updated twice (status, then number). Postgres then checks its foreign keys again at
-    the commit, which takes ``KEY SHARE`` on the tier and the event while the sequence is held. A checkout locks
-    these rows in the other direction: tier, event, sequence.
+    Call it before the ``Ticket`` locks and before the first number. Each ``save()`` to ACTIVE can lock the event
+    (day membership) and then locks the number sequence until the commit, so the second ticket would lock the event
+    after the sequence. An issued ticket is also updated twice (status, then number). Postgres then checks its
+    foreign keys again at the commit, which takes ``KEY SHARE`` on the tier and the event while the sequence is
+    held. A checkout locks these rows in the other direction: tier, event, sequence.
 
     Args:
         ticket_ids: The tickets to issue in this transaction.
+        links: The series pass links that this transaction backfills first. The backfill locks their tiers
+            ``FOR UPDATE``, so then every tier takes that mode here: one statement keeps the pk order, and no
+            lock is raised later.
     """
-    parents = list(Ticket.objects.filter(pk__in=ticket_ids).values_list("tier_id", "event_id"))
-    lock_rows_key_share(TicketTier, {tier_id for tier_id, _event_id in parents if tier_id is not None})
-    events = Event.objects.select_for_update(no_key=True).filter(pk__in={event_id for _tier_id, event_id in parents})
+    parents = set(Ticket.objects.filter(pk__in=ticket_ids).values_list("tier_id", "event_id"))
+    parents |= {(link.tier_id, link.event_id) for link in links}
+    tier_ids, event_ids = {tier_id for tier_id, _ in parents}, {event_id for _, event_id in parents}
+    if links:
+        tiers = TicketTier.objects.select_for_update().filter(pk__in=tier_ids)
+        list(tiers.order_by("pk").values_list("pk", flat=True))
+    else:
+        lock_rows_key_share(TicketTier, tier_ids)
+    events = Event.objects.select_for_update(no_key=True).filter(pk__in=event_ids)
     list(events.order_by("pk").values_list("pk", flat=True))
 
 

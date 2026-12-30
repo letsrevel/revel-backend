@@ -33,13 +33,7 @@ from events.models import (
     Ticket,
     TicketTier,
 )
-from events.service import (
-    banned_buyers,
-    discount_code_service,
-    refund_service,
-    reservation_release,
-    ticket_number_service,
-)
+from events.service import banned_buyers, discount_code_service, refund_service, reservation_release
 from events.service.stripe_incidents import record_paid_session_without_payments, record_session_total_mismatch
 from events.service.stripe_webhook_disputes import DisputeHandlersMixin
 from events.service.stripe_webhook_refunds import TicketRefundHandlersMixin, is_refund_failure_delivery
@@ -452,13 +446,9 @@ class StripeEventHandler(SubscriptionWebhookHandlersMixin, TicketRefundHandlersM
         # Tickets of an event that was cancelled meanwhile are released below, so their money is refunded.
         release_ids = reservation_release.lock_for_completed_session(session_id, payments)
 
-        # Series passes first: their backfill locks TicketTier rows, and the ticket
-        # activation below takes Ticket + TicketNumberSequence locks. The canonical lock
-        # order is parent row -> TicketTier (pk) -> Ticket -> TicketNumberSequence
-        # (docs/engineering-notes.md), so tiers must be locked before any numbering.
-        activated_passes = self._activate_series_passes(session_id)
-
-        ticket_number_service.lock_parents_before_issue([p.ticket_id for p in payments])
+        # Series passes first. Their backfill numbers tickets, so every tier and event of the session is
+        # locked before it (docs/engineering-notes.md, "Lock order").
+        activated_passes = self._activate_series_passes(session_id, [p.ticket_id for p in payments])
 
         # Re-read the tickets under a row lock (pk order, after the tier and event locks
         # above): the cancelled-ticket skip below must see the committed status.
@@ -727,7 +717,7 @@ class StripeEventHandler(SubscriptionWebhookHandlersMixin, TicketRefundHandlersM
             )
 
     @staticmethod
-    def _activate_series_passes(session_id: str) -> list[HeldSeriesPass]:
+    def _activate_series_passes(session_id: str, ticket_ids: list[uuid.UUID]) -> list[HeldSeriesPass]:
         """Activate any series pass bought in this session (idempotent) and return the activated ones.
 
         ``.update()`` intentionally skips signals — ids are captured beforehand so
@@ -735,17 +725,20 @@ class StripeEventHandler(SubscriptionWebhookHandlersMixin, TicketRefundHandlersM
         activated pass is then backfilled: the extension task only materializes
         tickets for ACTIVE holders, so without this a mid-checkout buyer would
         miss any extension linked while the pass sat PENDING.
+
+        Locks the tiers and events of ``ticket_ids`` and of the backfill first, also without a pass.
         """
         # Imported here to avoid a cycle (series_pass_service -> events.tasks -> services).
-        from events.service.series_pass_service import backfill_missing_tickets
+        from events.service.series_pass_holder_service import backfill_missing_tickets, lock_before_activation
 
         # Locked (pk order) after the Payment rows: HeldSeriesPass comes right after Payment.
-        activated_pass_ids = list(
+        pending = list(
             HeldSeriesPass.objects.select_for_update(of=("self",))
             .filter(stripe_session_id=session_id, status=HeldSeriesPass.HeldSeriesPassStatus.PENDING)
             .order_by("pk")
-            .values_list("id", flat=True)
         )
+        lock_before_activation(pending, ticket_ids)
+        activated_pass_ids = [held_pass.pk for held_pass in pending]
         if not activated_pass_ids:
             return []
         HeldSeriesPass.objects.filter(id__in=activated_pass_ids).update(
