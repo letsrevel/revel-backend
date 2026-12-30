@@ -209,7 +209,7 @@ class PlatformFeeRecord(TimeStampedModel):
         max_length=255, blank=True, default="", db_default="", help_text="The event, or the membership plan."
     )
     tier_name = models.CharField(max_length=255, blank=True, default="", db_default="")
-    ticket_id = models.UUIDField(null=True, blank=True, help_text="The id of the ticket. Not a link.")
+    ticket_id = models.UUIDField(null=True, blank=True, db_index=True, help_text="The id of the ticket. Not a link.")
     ticket_number = models.CharField(max_length=64, blank=True, default="", db_default="")
     stripe_session_id = models.CharField(max_length=255, blank=True, default="", db_default="")
 

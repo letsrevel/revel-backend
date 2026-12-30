@@ -295,13 +295,15 @@ def _lock_sale_records(tiers: QuerySet[TicketTier], parents: t.Sequence[QuerySet
 
     The delete clears the links to the tier, the event and the organization, one parent row at a time. One Stripe
     payment can have records on several of them, and its refund webhook locks them in pk order (#2099).
+
+    The pks are read first: with subqueries in the ``OR``, Postgres reads the whole table instead of the indexes.
     """
-    linked = Q(tier_id__in=tiers.order_by().values("pk"))
+    linked = Q(tier_id__in=list(tiers.values_list("pk", flat=True)))
     for rows in parents:
         if rows.model is Event:
-            linked |= Q(event_id__in=rows.order_by().values("pk"))
+            linked |= Q(event_id__in=list(rows.values_list("pk", flat=True)))
         elif rows.model is Organization:
-            linked |= Q(organization_id__in=rows.order_by().values("pk"))
+            linked |= Q(organization_id__in=list(rows.values_list("pk", flat=True)))
     _lock_rows(PlatformFeeRecord.objects.filter(linked))
 
 
