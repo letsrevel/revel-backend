@@ -16,6 +16,16 @@ Release authors: a release that the previous release's code cannot run against n
   - A new sheet, "Checkboxes", has the full texts.
   - On a group ticket, only one row of the group has the answers.
   - The file does not change for an event without stored answers.
+- **A note with a ticket purchase** (#2116).
+  - A buyer can send one note to the organizer, with an account or as a guest, for free and paid tickets.
+  - The organizer turns it on for each event with the existing setting for RSVP notes, `accept_rsvp_notes`.
+  - The note has 200 characters at most. The limit of an RSVP note stays at 500.
+  - The organizer sees it in the ticket list and in the notification about the new ticket.
+  - The buyer's privacy export contains it. A deleted account leaves no note on a ticket that stays.
+- **Guests can give their pronouns** with an RSVP or a ticket (#2117).
+  - They are always optional. A new guest account gets them, and an existing one does not change.
+  - The organizer sees them in the ticket list, on the guest's own ticket.
+  - A new name on the ticket removes them from the ticket.
 
 ### Changed
 
@@ -24,6 +34,7 @@ Release authors: a release that the previous release's code cannot run against n
   - This applies to emails, notifications, documents and wallet passes.
   - The other languages do not change, except in the notification digest email.
   - The digest now uses the date format of each language, not one US format for all.
+- A guest can put more tickets in one cart when the names have non-Latin letters or emoji.
 
 ### Fixed
 
