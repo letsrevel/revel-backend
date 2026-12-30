@@ -18,6 +18,7 @@ from notifications.service.notification_helpers import (
     format_event_datetime,
     get_event_location_for_user,
     notify_org_staff,
+    one_line,
 )
 from notifications.signals import notification_requested
 
@@ -141,8 +142,7 @@ def _staff_note_context(ticket: Ticket) -> dict[str, str]:
     Returns:
         ``ticket_note`` on one line, or ``{}`` when there is no note.
     """
-    # One line: a newline in the note must not start a new row in the Markdown or text templates.
-    note = " ".join(ticket.note.split())
+    note = one_line(ticket.note)
     return {"ticket_note": note} if note else {}
 
 

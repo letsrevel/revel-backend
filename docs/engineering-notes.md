@@ -604,8 +604,9 @@ See [Checkboxes](architecture/checkboxes.md).
   a request with a note gets 400 when it is off, and a guest confirmation drops the note.
 - The limit is 200 characters (`TICKET_NOTE_MAX_LENGTH`). An RSVP note has 500.
 - `Ticket.guest_pronouns` is on one ticket at most. No row marks the ticket of the buyer, so
-  `service/guest_pronouns.py` picks it at the request: the first ticket without another person that has no name or
-  the name that the guest typed. If all tickets name other people, no ticket gets the pronouns.
+  `service/guest_pronouns.py` picks it at the request: the first ticket that is not for another person, is not a
+  companion in a group ticket, and has no name or the name that the guest typed. If all tickets
+  name other people, no ticket gets the pronouns.
 - A rename to a different name clears the pronouns on the ticket.
 - Staff read both in the ticket list. They are null on the single-ticket GET, which the door scanner reads, and for
   OAuth app tokens.

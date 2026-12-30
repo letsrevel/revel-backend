@@ -161,6 +161,23 @@ def test_guest_note_is_on_every_ticket_and_the_pronouns_on_one(
     assert RevelUser.objects.get(email=EMAIL).pronouns == TYPED
 
 
+@pytest.mark.parametrize("way", ["free", "online"])
+def test_guest_pronouns_go_on_the_ticket_with_the_typed_name(
+    notes_event: Event,
+    tiers: dict[str, TicketTier],
+    django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
+    way: str,
+) -> None:
+    items = [{"tier_id": str(tiers[way].pk), "tickets": [{"guest_name": "Bo"}, {"guest_name": "Ana Rossi"}]}]
+
+    response, token = _guest_checkout(notes_event, items, django_capture_on_commit_callbacks, pronouns=TYPED)
+    if token:
+        response = _post("confirm_guest_action", {"token": token})
+
+    assert response.status_code == 200, response.content
+    assert dict(Ticket.objects.values_list("guest_name", "guest_pronouns")) == {"Bo": "", "Ana Rossi": TYPED}
+
+
 def test_waitlist_offer_keeps_the_note(
     notes_event: Event, tiers: dict[str, TicketTier], member_client: Client, member_user: RevelUser
 ) -> None:
@@ -225,14 +242,16 @@ def test_note_is_dropped_when_notes_are_switched_off_before_the_click(
 # ---- the guest account ----
 
 
+@pytest.mark.parametrize("stored", ["she/her", ""])
 def test_existing_guest_never_changes(
     notes_event: Event,
     guest_event: Event,
     tiers: dict[str, TicketTier],
     existing_guest_user: RevelUser,
     django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
+    stored: str,
 ) -> None:
-    RevelUser.objects.filter(pk=existing_guest_user.pk).update(pronouns="she/her")
+    RevelUser.objects.filter(pk=existing_guest_user.pk).update(pronouns=stored)
     email = existing_guest_user.email
 
     checkout, _ = _guest_checkout(
@@ -242,7 +261,7 @@ def test_existing_guest_never_changes(
 
     assert (checkout.status_code, rsvp.status_code) == (200, 200)
     existing_guest_user.refresh_from_db()
-    assert existing_guest_user.pronouns == "she/her"
+    assert existing_guest_user.pronouns == stored
     assert Ticket.objects.filter(guest_pronouns=TYPED).count() == 1
 
 

@@ -163,6 +163,8 @@ SENSITIVE_KEYS = {
     "access",
     "access_token",
     "day_member",  # name and email of the other person of a ticket (#2072)
+    "note",  # free text that a person typed (#2116)
+    "pronouns",
 }
 
 

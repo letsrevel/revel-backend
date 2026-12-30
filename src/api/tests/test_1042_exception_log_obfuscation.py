@@ -45,6 +45,12 @@ def test_the_other_person_of_a_ticket_is_masked_in_a_nested_body() -> None:
     assert person["name"] == "Ada Person"  # input untouched
 
 
+def test_the_note_and_the_pronouns_of_a_guest_are_masked() -> None:
+    masked = obfuscate({"note": "I use a wheelchair.", "pronouns": "they/them", "discount_code": "X"})
+
+    assert masked == {"note": "********", "pronouns": "********", "discount_code": "X"}
+
+
 def test_the_error_log_of_a_checkout_holds_no_person(rf: RequestFactory) -> None:
     body = {"tickets": [{"day_member": {"name": "Ada Person", "email": "ada.person@example.org"}}]}
     request = rf.post("/checkout", data=json.dumps(body), content_type="application/json")

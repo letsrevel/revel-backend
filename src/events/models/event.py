@@ -400,7 +400,7 @@ class Event(
     potluck_open = models.BooleanField(default=False)
     accept_rsvp_notes = models.BooleanField(
         default=False,
-        help_text="Allow attendees to attach a short plain-text note to their RSVP.",
+        help_text="Allow attendees to attach a short plain-text note to their RSVP or ticket purchase.",
     )
     accept_invitation_requests = models.BooleanField(default=False)
     apply_before = models.DateTimeField(

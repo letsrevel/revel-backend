@@ -38,7 +38,7 @@ Release authors: a release that the previous release's code cannot run against n
   - The other languages do not change, except in the notification digest email.
   - The digest now uses the date format of each language, not one US format for all.
 - A guest can put more tickets in one cart when the names have non-Latin letters or emoji.
-- Notes are shown exactly as typed in Telegram and in-app messages.
+- Ticket and RSVP notes are shown as plain text on one line in Telegram and in-app messages.
 
 ### Fixed
 

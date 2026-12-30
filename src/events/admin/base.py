@@ -20,6 +20,7 @@ from unfold.contrib.filters.admin import RangeDateFilter
 from unfold.utils import parse_date_str
 from unfold.widgets import UnfoldBooleanWidget
 
+from accounts.utils.profile import normalized_name
 from common.models import SiteSettings
 from events import models
 from events.utils.refund_policy import MAX_CANCELLATION_DEADLINE_MINUTES, effective_cancellation_deadline_minutes
@@ -556,8 +557,21 @@ class EventRSVPInline(TabularInline):  # type: ignore[misc]
     autocomplete_fields = ["user"]
 
 
+def clear_pronouns_after_rename(form: t.Any, ticket: models.Ticket) -> None:
+    """After a rename to a different name, clear the typed pronouns, as ``update_guest_name`` does (#2117)."""
+    if normalized_name(form.initial.get("guest_name", "")) != normalized_name(ticket.guest_name):
+        models.Ticket.objects.filter(pk=ticket.pk).update(guest_pronouns="")
+
+
 class TicketInlineFormSet(SaveEditedFieldsFormSetMixin, forms.BaseInlineFormSet):  # type: ignore[type-arg]
     """Saves an existing ticket with ``update_fields``, so a service write to the status or a check-in is kept."""
+
+    def save_existing(self, form: t.Any, obj: t.Any, commit: bool = True) -> t.Any:
+        """Also clear the pronouns after a rename."""
+        ticket = super().save_existing(form, obj, commit)
+        if commit:
+            clear_pronouns_after_rename(form, ticket)
+        return ticket
 
 
 class TicketInlineForm(EditGuardForm):
@@ -585,6 +599,7 @@ class TicketInline(TabularInline):  # type: ignore[misc]
     # code/held pass in the DB, with one __str__ query per <option>, per ticket row +
     # empty form — thousands of queries on a seated event's change page (#880).
     raw_id_fields = ["venue", "sector", "seat"]
+    exclude = ["note", "guest_pronouns"]  # the buyer's own words (#2116, #2117), for the organizer
     # Financial snapshots stay as written at purchase, same as on TicketAdmin.
     readonly_fields = [
         "id",
