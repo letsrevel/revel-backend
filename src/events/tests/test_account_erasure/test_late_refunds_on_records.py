@@ -8,6 +8,7 @@ from decimal import Decimal
 from unittest.mock import patch
 
 import pytest
+from django.db import transaction
 from django.utils import timezone
 
 from accounts.models import RevelUser
@@ -15,6 +16,8 @@ from accounts.tasks.gdpr import delete_user_account
 from common.models import SiteSettings
 from conftest import RevelUserFactory
 from events.models import (
+    Event,
+    EventSeries,
     MembershipPayment,
     Organization,
     OrganizationStaff,
@@ -26,7 +29,10 @@ from events.models import (
     SaleRecordRefund,
     Ticket,
 )
+from events.service.event_series_service import delete_event_series
+from events.service.organization_service.lifecycle import delete_organization
 from events.service.revenue_aggregation import CurrencySection, ReportScope, build_revenue_report_data
+from events.service.sale_record_refunds import RemovedSales
 from events.tests.test_account_erasure.conftest import make_payment, make_ticket
 from events.tests.test_account_erasure.test_platform_fee_records import _membership_payment, _subscription
 from events.tests.test_account_erasure.test_refund_after_deletion import (
@@ -700,3 +706,54 @@ def test_a_refund_that_waits_for_the_deletion_finds_the_record(
     assert not Payment.objects.exists()
     record = PlatformFeeRecord.objects.get()
     assert _record_state(record)[:3] == (PlatformFeeRecord.Status.REFUNDED, Decimal("10.00"), True)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("deleted", ["series", "organization"])
+def test_a_delete_of_several_events_does_not_deadlock_with_a_refund(organization: Organization, deleted: str) -> None:
+    """The records of one pass payment span two events. The refund locks them in pk order, so the delete must too.
+
+    Django visits the events of a cascade in pk order. So the first event gets the record with the higher pk.
+    """
+    series = EventSeries.objects.create(organization=organization, name="Pass", slug="pass")
+    start = timezone.now() - timedelta(days=300)
+    event_ids = sorted((uuid.uuid4(), uuid.uuid4()))
+    record_ids = sorted((uuid.uuid4(), uuid.uuid4()), reverse=True)
+    for event_id, record_id in zip(event_ids, record_ids, strict=True):
+        event = Event.objects.create(
+            pk=event_id, organization=organization, event_series=series, name=str(event_id), start=start, end=start
+        )
+        PlatformFeeRecord.objects.create(
+            id=record_id,
+            organization=organization,
+            event=event,
+            source=PlatformFeeRecord.Source.TICKET,
+            status=PlatformFeeRecord.Status.SUCCEEDED,
+            sold_at=start,
+            paid_at=start,
+            amount=Decimal("10.00"),
+            platform_fee=Decimal("0.50"),
+            currency="EUR",
+            ticket_id=uuid.uuid4(),
+            stripe_payment_intent_id="pi_pass",
+        )
+    pause = _Pause(lambda sql: "events_platformfeerecord" in sql and "FOR UPDATE" in sql)
+    runner = _Runner()
+
+    @transaction.atomic
+    def refund() -> int:
+        return len(RemovedSales("pi_pass").records)
+
+    if deleted == "series":
+        runner.start("delete", lambda: delete_event_series(series), pause)
+    else:
+        runner.start("delete", lambda: delete_organization(organization), pause)
+    try:
+        assert pause.reached.wait(timeout=10), "the delete never locked a record"
+        _assert_waits_on_lock(runner.start("refund", refund))
+    finally:
+        pause.release.set()
+        runner.join()
+
+    assert runner.outcome == {"delete": ("ok", None), "refund": ("ok", 2)}
+    assert PlatformFeeRecord.objects.filter(event=None).count() == 2

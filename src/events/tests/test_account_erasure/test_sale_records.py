@@ -43,6 +43,7 @@ from events.service.revenue_aggregation import (
     event_financials,
     organization_financials,
 )
+from events.service.ticket_service import delete_tickets
 
 pytestmark = pytest.mark.django_db
 
@@ -547,6 +548,31 @@ def test_a_paid_ticket_of_another_person_follows_a_new_payment_method_as_a_live_
     assert _output(org, [old_event]) == live
     _set_method(ticket, at_deletion)
     assert _output(org, [old_event]) == live
+
+
+@pytest.mark.parametrize(
+    ("at_deletion", "later"), [(Method.OFFLINE, Method.ONLINE), (Method.ONLINE, Method.OFFLINE), (Method.ONLINE,) * 2]
+)
+def test_an_admin_delete_of_the_ticket_leaves_the_record_as_the_tier_was(
+    org: Organization,
+    holder: RevelUser,
+    old_event: Event,
+    revel_user_factory: RevelUserFactory,
+    at_deletion: str,
+    later: str,
+) -> None:
+    """The record is a sale on an ONLINE tier. On an OFFLINE tier the ticket was the sale, and it is deleted."""
+    other = revel_user_factory.create_user(username="other@example.com", email="other@example.com")
+    ticket = _ticket(other, old_event, method=at_deletion, price="103.07")
+    _payment(ticket, "103.07", user=holder)
+    _delete(holder)
+    _set_method(ticket, later)
+    assert _ticket_totals(_output(org)) == (Decimal("103.07"), 0, 1)
+
+    delete_tickets(Ticket.objects.filter(pk=ticket.pk))
+
+    expected = (Decimal("103.07"), 0, 1) if later == Method.ONLINE else (Decimal("0"), Decimal("0"), 0)
+    assert _ticket_totals(_output(org)) == expected
 
 
 def test_the_deletion_of_the_holder_changes_the_data_hash_when_it_changes_the_record(

@@ -139,7 +139,8 @@ class PlatformFeeRecord(TimeStampedModel):
     """A sale that an account deletion removed: its platform fee, and what the organizer's revenue needs.
 
     The platform fee invoice, the referral payout and the operator fee totals count these rows with the
-    payments. The revenue pages and the report count the rows that have ``sold_at``. The ``id`` is the pk of the
+    payments. The revenue pages and the report count the rows that have ``sold_at``; while the ticket of
+    another person still exists, the payment method of its tier decides instead. The ``id`` is the pk of the
     removed payment, or of the removed ticket for an offline sale. A record has no name, email address or user
     id. It keeps the reference to the payment and to the ticket, so Stripe or a kept attendee invoice can still
     link it to a person: treat it as personal data.

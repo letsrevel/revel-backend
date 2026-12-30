@@ -90,7 +90,7 @@ def _payment_record(payment: Payment) -> PlatformFeeRecord:
 
     A pass that was paid online can give a ticket on an offline tier. The report counts that sale through the
     ticket, so the record of its payment gets no ``sold_at``. While the ticket of another person stays, the
-    revenue reads the tier instead of ``sold_at``: see :func:`_settle_records_of_removed_tickets`.
+    revenue reads the tier instead of ``sold_at``: see :func:`settle_records_of_removed_tickets`.
     """
     ticket = payment.ticket
     in_revenue = ticket.tier.payment_method == TicketTier.PaymentMethod.ONLINE
@@ -103,8 +103,8 @@ def _payment_record(payment: Payment) -> PlatformFeeRecord:
     )
 
 
-def _settle_records_of_removed_tickets(tickets: QuerySet[Ticket]) -> None:
-    """Set ``sold_at`` on the records of earlier deletions whose ticket goes now.
+def settle_records_of_removed_tickets(tickets: QuerySet[Ticket]) -> None:
+    """Set ``sold_at`` on the records of earlier deletions whose ticket goes now. Call it before each ticket delete.
 
     The payer of a ticket can delete the account before the holder. The tier can change its payment method
     between the two, and it decides whether the payment or the ticket is the sale. Without the ticket the
@@ -207,7 +207,7 @@ def record_sales(
     Returns:
         The number of sales that were recorded.
     """
-    _settle_records_of_removed_tickets(tickets)
+    settle_records_of_removed_tickets(tickets)
     paid = list(
         payments.filter(status__in=_PAID_STATUSES)
         .select_related("ticket__event__organization", "ticket__tier")
