@@ -96,6 +96,7 @@ Only the buyer answers at checkout. Another person of a [day membership ticket](
 ## Who reads the answers
 
 - Staff with `manage_tickets` on the single ticket, and staff with `invite_to_event` on the single RSVP. The lists have only `has_checkbox_answers`.
+- Staff with `manage_event`, in the [attendee export](exports.md#attendee-export). The export asks for no other permission: it already has the email and the payment status of every attendee.
 - Staff with `manage_members` on the single register entry.
-- OAuth apps never read them: the fields are `null` for an app token. An app with the scope of these routes can see `has_checkbox_answers`.
+- OAuth apps never read them: the fields are `null` for an app token. An app with the scope of these routes can see `has_checkbox_answers`. An app can start the attendee export, but it cannot get the file: `GET /exports/{id}` refuses app tokens.
 - No MCP tool returns answers. The event and tier tools can read and set the checkboxes, because these are organizer text.

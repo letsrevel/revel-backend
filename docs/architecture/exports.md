@@ -51,10 +51,18 @@ The lifecycle helpers live in `common/service/export_service.py`:
 
 **Location:** `events/service/export/attendee_export.py`
 
-Generates a workbook with two sheets:
+Generates a workbook with two sheets, and a third one when there are checkbox answers:
 
 - **Summary** — event metadata, attendee counts (tickets vs. RSVPs, checked-in), pronoun distribution
-- **Attendees** — one row per ticket/RSVP: name, email, pronouns, type, tier, status, seat, payment info
+- **Attendees** — one row per ticket/RSVP: name, email, pronouns, type, tier, status, seat, payment info, and one column for each checkbox
+- **Checkboxes** — the full text of each checkbox column, where it was shown, and notes on the values
+
+The checkbox columns ("Checkbox 1", "Checkbox 2", ...) are the last columns of **Attendees**. The code is in `events/service/export/checkbox_columns.py`.
+
+- The columns come from the stored [answers](checkboxes.md#stored-answers) of the exported rows. Without stored answers the file has no checkbox column and no third sheet.
+- One column is one text in one place (the event, or the ticket tiers). A changed text is a new column. Two tiers with the same text share a column. The same text on the event and on a tier has two columns, because the buyer can answer them differently.
+- The values are "Accepted", "Not accepted" (an optional checkbox) and "No answer" (not asked for this ticket or RSVP, or an optional checkbox that the client did not send).
+- A ticket shows the entries of its event and tier. An RSVP shows its newest answers. A ticket shows the answers of the buyer also when it has the name of another person, and the sheet says that this person did not answer. Exception: on a group ticket only the row of the lead has the answers, and the other rows have "No answer".
 
 A [ticket for another person](member-register.md#day-memberships-for-other-people) has the buyer in its row, with an empty "Guest Name". The export never has the person.
 
@@ -121,7 +129,7 @@ The aggregation logic that feeds these builders is documented in
 
 **Location:** `events/service/export/formatting.py`
 
-Reusable styling utilities applied to all exports: header row styling (white-on-blue), auto-fitted column widths, and summary sheet label formatting.
+Reusable styling utilities applied to all exports: header row styling (white-on-blue), auto-fitted column widths, and summary sheet label formatting. `sanitize_cell` removes the characters that an xlsx cell cannot hold and neutralises formulas. Pass every text of a user or an organizer through it.
 
 ## Download Security
 

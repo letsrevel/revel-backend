@@ -9,6 +9,14 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Added
+
+- The attendee export shows how each attendee answered the checkboxes of the event and of the ticket tier (#2085).
+  - Each different text has its own column, with "Accepted", "Not accepted" or "No answer".
+  - A new sheet, "Checkboxes", has the full texts.
+  - On a group ticket, only one row of the group has the answers.
+  - The file does not change for an event without stored answers.
+
 ### Changed
 
 - English dates and times now show the day before the month and a 24-hour clock (#2108).
@@ -28,6 +36,7 @@ Release authors: a release that the previous release's code cannot run against n
 - Waitlist: a person whose offer notice could not be created gets it at the next hourly run, and never twice (#2045).
 - `GET /my-status` shows a remaining ticket to a person with a waitlist offer only on the tiers that the checkout sells them (#2048).
 - The ticket tier list no longer marks a best-available tier of a standing sector as open to a person with a waitlist offer (#2048).
+- Exports no longer fail when a text contains characters that a spreadsheet cannot store (#2085).
 
 ## [3.39.1] - 2026-12-30
 

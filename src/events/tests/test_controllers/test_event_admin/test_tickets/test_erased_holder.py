@@ -15,6 +15,7 @@ from conftest import RevelUserFactory
 from events.models import Event, Ticket, TicketTier
 from events.schema.staff_view_user import staff_view_user
 from events.service.export.attendee_export import _write_attendees_sheet
+from events.service.export.checkbox_columns import load_checkbox_columns
 from events.service.holder_visibility import annotate_holder_known
 from events.utils import create_ticket_pdf
 
@@ -169,7 +170,7 @@ def test_the_attendee_export_has_the_kept_name_and_email(erased_ticket: Ticket) 
     )
     workbook = Workbook()
 
-    _write_attendees_sheet(workbook, tickets, [])
+    _write_attendees_sheet(workbook, tickets, [], load_checkbox_columns(tickets, []))
 
     rows = list(workbook["Attendees"].iter_rows(values_only=True))
     assert rows[1][:2] == ("Grace Hopper", HOLDER_EMAIL)

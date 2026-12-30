@@ -111,7 +111,7 @@ A group is one ticket at the door. There are no partial arrivals.
 - `ticket.sold` counts tickets in `quantity` and `lines[].quantity`: a group is 1. It has a `places` field: the people admitted. The companion rows are dropped from the event.
 - `ticket.cancelled` is sent once per group, from the lead. It carries `group_size` (`null` for a single ticket), not `group_id`.
 - The organization summary counts a group once in `tickets_sold`. `attending` still counts every person.
-- The attendee export keeps a Group column: the first 8 characters of `group_id`. The export is per person.
+- The attendee export keeps a Group column: the first 8 characters of `group_id`. The export is per person. The checkbox answers are on the row of the lead only.
 
 ## v1 limits
 

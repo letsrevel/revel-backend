@@ -110,7 +110,7 @@ def _build_submission_queryset(
 def _question_header(question_text: str | None, prefix: str) -> str:
     """Build a column header from a question's text."""
     text = question_text or ""
-    return f"[{prefix}] {text[:80]}"
+    return t.cast(str, sanitize_cell(f"[{prefix}] {text[:80]}"))
 
 
 def _load_question_columns(questionnaire_id: UUID) -> tuple[list[QuestionColumn], dict[UUID, str]]:
@@ -213,7 +213,7 @@ def _write_summary_sheet(
         ws.append((label, value))
 
     for pronouns, count in sorted_pronouns:
-        ws.append((f"  {pronouns}", count))
+        ws.append((sanitize_cell(f"  {pronouns}"), count))
 
     style_summary_sheet(ws)
 
