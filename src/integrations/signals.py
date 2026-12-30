@@ -127,11 +127,19 @@ def _on_venue_saving(
     update_fields: frozenset[str] | None = None,
     **kwargs: t.Any,
 ) -> None:
-    if raw or instance._state.adding or (update_fields is not None and "capacity" not in update_fields):
-        return
     # ``update_venue`` and the admin save every field, so compare with the stored value.
-    if not Venue.objects.filter(pk=instance.pk, capacity=instance.capacity).exists():
-        _schedule_venue_pushes(instance)  # the push runs after commit and reads the new value
+    instance._capacity_changed = (  # type: ignore[attr-defined]
+        not raw
+        and not instance._state.adding
+        and (update_fields is None or "capacity" in update_fields)
+        and not Venue.objects.filter(pk=instance.pk, capacity=instance.capacity).exists()
+    )
+
+
+@receiver(post_save, sender=Venue, dispatch_uid="integrations_venue_saved")
+def _on_venue_saved(sender: type[Venue], instance: Venue, **kwargs: t.Any) -> None:
+    if instance._capacity_changed:  # type: ignore[attr-defined]
+        _schedule_venue_pushes(instance)  # after the write: without a transaction the task is queued at once
 
 
 @receiver(pre_delete, sender=Venue, dispatch_uid="integrations_venue_deleting")
