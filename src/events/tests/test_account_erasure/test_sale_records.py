@@ -576,7 +576,7 @@ def test_a_deletion_between_the_two_reads_loses_no_sale(
 
         return wrapped
 
-    patched = {name: then_delete(getattr(revenue_aggregation, name)) for name in readers}
+    patched: dict[str, t.Any] = {name: then_delete(getattr(revenue_aggregation, name)) for name in readers}
     with patch.multiple(revenue_aggregation, **patched):
         during = organization_financials(ReportScope(org, None, *_YEAR), currency=None, sort="revenue", order="desc")
 

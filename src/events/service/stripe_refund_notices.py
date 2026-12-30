@@ -142,14 +142,15 @@ def report_failed_refunds(failures: list[FailedRefundRow], payment_intent_id: st
 
     for refund_id, group in staff_groups.items():
         first = group[0]
+        # The refund can also cover tickets that were removed with an account: their money and their events count too.
+        on_records = sale_record_refunds.refund_rows_on_records(refund_id, payment_intent_id)
         ticket = tickets[first.payment.ticket_id]
         send_refund_failed(
             organization=ticket.event.organization,
             refund_id=refund_id,
             payment_intent_id=payment_intent_id,
             refund_amount=sum((f.row.amount for f in group), Decimal("0"))
-            # One refund can also cover tickets that were removed with an account.
-            + sale_record_refunds.amount_on_records(refund_id, payment_intent_id),
+            + sum((row.amount for row in on_records), Decimal("0")),
             currency=first.row.currency,
             failure_reason=first.row.failure_reason,
             holder_name=staff_holder_name(ticket),
@@ -157,7 +158,8 @@ def report_failed_refunds(failures: list[FailedRefundRow], payment_intent_id: st
             ticket=ticket,
             credit_note_numbers=sorted({n for f in group for n in credit_notes.get(f.row.pk, [])}),
             # One refund of a series-pass charge can span several events (#1913).
-            event_ids={tickets[f.payment.ticket_id].event_id for f in group},
+            event_ids={tickets[f.payment.ticket_id].event_id for f in group}
+            | {row.record.event_id for row in on_records if row.record.event_id},
         )
 
 

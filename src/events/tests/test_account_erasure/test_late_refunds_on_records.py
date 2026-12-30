@@ -17,7 +17,10 @@ from conftest import RevelUserFactory
 from events.models import (
     MembershipPayment,
     Organization,
+    OrganizationStaff,
     Payment,
+    PermissionMap,
+    PermissionsSchema,
     PlatformFeeRecord,
     Refund,
     SaleRecordRefund,
@@ -288,6 +291,34 @@ def test_the_notice_of_a_failed_shared_refund_names_the_whole_amount(mixed_purch
     assert _record_rows(record) == [(Decimal("7.00"), Refund.RefundStatus.FAILED)]
     (notification,) = _failures()
     assert notification.context["refund_amount"] == "17.00"
+
+
+def test_the_notice_of_a_failed_shared_refund_needs_the_permission_on_every_event(
+    mixed_purchase: MixedPurchase,
+    ended_event_factory: Factory,
+    connected_organization: Organization,
+    django_user_model: type[RevelUser],
+) -> None:
+    """The permission rule for a notice about several events (#1913) also counts the event of a removed ticket."""
+    _kept, record, intent = _mixed_amounts(mixed_purchase)
+    other_event = ended_event_factory(-timedelta(days=9))
+    PlatformFeeRecord.objects.filter(pk=record.pk).update(event=other_event)
+    allowed = django_user_model.objects.create_user(username="allowed@example.com", email="allowed@example.com")
+    denied = django_user_model.objects.create_user(username="denied@example.com", email="denied@example.com")
+    OrganizationStaff.objects.create(organization=connected_organization, user=allowed)
+    OrganizationStaff.objects.create(
+        organization=connected_organization,
+        user=denied,
+        permissions=PermissionsSchema(
+            default=PermissionMap(manage_tickets=True),
+            event_overrides={other_event.pk: PermissionMap(manage_tickets=False)},
+        ).model_dump(mode="json"),
+    )
+    _post_webhook("charge.refunded", _charge(_dashboard_refund(intent, 1700)), "evt_all")
+
+    _post_webhook("refund.failed", _dashboard_refund(intent, 1700, status="failed"), "evt_failed")
+
+    assert {n.user_id for n in _failures()} == {connected_organization.owner_id, allowed.pk}
 
 
 def test_a_new_refund_after_a_failed_one_reaches_the_record(

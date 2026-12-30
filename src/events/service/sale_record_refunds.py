@@ -83,12 +83,15 @@ def is_refund_of_record(refund: dict[str, t.Any], payment_intent_id: str) -> boo
     return SaleRecordRefund.objects.filter(_known_rows_q(refund), record__in=records).exists()
 
 
-def amount_on_records(refund_id: str, payment_intent_id: str) -> Decimal:
-    """The part of a Stripe refund that is on sale records: one refund can cover kept and removed tickets."""
+def refund_rows_on_records(refund_id: str, payment_intent_id: str) -> list[SaleRecordRefund]:
+    """The rows of a Stripe refund on sale records: one refund can cover kept and removed tickets."""
     if not refund_id:
-        return _ZERO
-    rows = SaleRecordRefund.objects.filter(stripe_refund_id=refund_id, record__in=_ticket_records(payment_intent_id))
-    return sum((row.amount for row in rows), _ZERO)
+        return []
+    return list(
+        SaleRecordRefund.objects.select_related("record").filter(
+            stripe_refund_id=refund_id, record__in=_ticket_records(payment_intent_id)
+        )
+    )
 
 
 class RemovedSales:
