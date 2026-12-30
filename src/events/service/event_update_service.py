@@ -39,6 +39,7 @@ from events import models
 from events.exceptions import EventRefundsStartedError
 from events.schema import EventCreateSchema, EventEditSchema, SeriesPassLinkInputSchema
 from events.service import (
+    day_member_cancellation,
     day_membership_service,
     event_series_service,
     org_visibility,
@@ -334,12 +335,13 @@ def _run_waitlist_when_opened(event: models.Event, old_status: str) -> None:
 
 
 def end_open_claims(event_id: UUID, *, refund_tickets: bool) -> None:
-    """End what people still hold open on a cancelled event: waitlist offers and unpaid reservations.
+    """End what people still hold open on a cancelled event: waitlist offers, unpaid reservations and day members.
 
     Runs on every CANCELLED call, also on an event that is already cancelled. With ``refund_tickets`` the refund
     sweep releases the reservations.
     """
     end_all_pending_offers(event_id)
+    day_member_cancellation.queue_for_event(event_id)  # with or without refunds: ACTIVE tickets can stay (#2072)
     if not refund_tickets:
         queue_release_of_unpaid_reservations(event_id)
 

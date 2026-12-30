@@ -138,6 +138,7 @@ KNOWN_400_COMPONENTS = {
     "AuthorizationErrorResponse",
     "CheckboxErrorSchema",
     "CheckInWindowErrorSchema",
+    "DayMemberErrorSchema",
     "EmailChangeErrorSchema",
     "InvitationRequiredErrorSchema",
     "ErrorDetail",
@@ -233,11 +234,9 @@ def test_every_declared_400_resolves_to_a_known_component() -> None:
 def test_eligibility_endpoints_also_declare_the_detail_shape() -> None:
     """RSVP/checkout reject with a plain ``HttpError`` as well as an eligibility payload."""
     declared = _declared_400_schemas()
-    for path in (
-        "/api/events/{event_id}/rsvp/{answer}",
-        "/api/events/{event_id}/checkout",
-    ):
-        assert declared[(path, "post")] == {"EventUserEligibility", "ErrorDetail", "CheckboxErrorSchema"}, path
+    common = {"EventUserEligibility", "ErrorDetail", "CheckboxErrorSchema"}
+    assert declared[("/api/events/{event_id}/rsvp/{answer}", "post")] == common
+    assert declared[("/api/events/{event_id}/checkout", "post")] == common | {"DayMemberErrorSchema"}
 
 
 def test_update_event_status_declares_field_errors_and_detail_at_400() -> None:
@@ -277,16 +276,9 @@ def test_guest_endpoints_declare_the_coded_error_shape() -> None:
     schema covers both so the generated client narrows ``code`` to the enum.
     """
     declared = _declared_400_schemas()
-    for path in (
-        "/api/events/{event_id}/rsvp/{answer}/public",
-        "/api/events/{event_id}/checkout/public",
-    ):
-        assert declared[(path, "post")] == {
-            "EventUserEligibility",
-            "ErrorDetail",
-            "GuestActionErrorSchema",
-            "CheckboxErrorSchema",
-        }, path
+    common = {"EventUserEligibility", "ErrorDetail", "GuestActionErrorSchema", "CheckboxErrorSchema"}
+    assert declared[("/api/events/{event_id}/rsvp/{answer}/public", "post")] == common
+    assert declared[("/api/events/{event_id}/checkout/public", "post")] == common | {"DayMemberErrorSchema"}
 
 
 def test_wallet_endpoints_declare_both_503_shapes() -> None:

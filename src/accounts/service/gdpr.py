@@ -223,11 +223,16 @@ def _is_other_name(name: str, user: RevelUser) -> bool:
 def _serialize_tickets(user: RevelUser) -> list[dict[str, t.Any]]:
     """Tickets the user holds; ``guest_name`` stays only when it is one of the user's own names.
 
-    A buyer types a name for each ticket, so it can be the name of another person.
+    A buyer types a name for each ticket, so it can be the name of another person. For a ticket that another
+    person will use (#2072), only ``day_member_state`` is added: the rest of that row is the person's data.
     """
+    from events.service import day_member_view
+
     rows = []
-    for ticket in user.tickets.all():
+    for ticket in user.tickets.select_related("day_member"):
         row = _dump(ticket)
+        if day_member := day_member_view.for_buyer(ticket):  # not the stored state, which would show a ban
+            row["day_member_state"] = day_member.state.value
         if _is_other_name(ticket.guest_name, user):
             del row["guest_name"]
         rows.append(row)
@@ -610,6 +615,8 @@ EXPORT_RULES: dict[str, ExportRule] = {
     "payments": ExportRule(include=True),
     "rsvps": ExportRule(include=True),
     "checkbox_acceptances": ExportRule(include=True, exclude_fields=("user",)),
+    # The organizer notices that the user confirmed for a ticket tier (#2072).
+    "day_member_notice_confirmations": ExportRule(include=True, exclude_fields=("user",)),
     "invitations": ExportRule(include=True),
     "event_questionnaire_submissions": ExportRule(include=True),
     "event_bookmarks": ExportRule(include=True),

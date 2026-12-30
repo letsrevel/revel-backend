@@ -28,7 +28,7 @@ Release authors: a release that the previous release's code cannot run against n
     - For a tier that is already listed there, this counts from the next push to the platform.
   - An event with a required checkbox cannot be on sale on other platforms, and a live sale there stops.
   - The buyer's data export has the answers.
-- Day memberships for other people: one buyer can buy for up to 10 people (#2072).
+- **Day memberships for other people**: one buyer can buy for up to 10 people (#2072).
   - The organizer sets a limit of 1 to 10 on a tier that grants a day membership.
   - A limit above 1 needs a confirmed organizer notice and a verified contact email.
   - A cart item takes `day_member: {full_name, email}`, with an account or as a guest.

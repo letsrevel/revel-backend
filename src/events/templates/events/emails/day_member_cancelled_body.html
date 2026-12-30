@@ -1,0 +1,10 @@
+{% extends "emails/base.html" %}
+
+{% block preheader %}{{ intro }}{% endblock %}
+
+{% block content %}
+<p>{{ intro_html }}</p>
+<p>{{ no_member }}</p>
+<p>{{ deleted }}</p>
+<p style="font-size:14px;color:#666;">{{ contact }}</p>
+{% endblock %}

@@ -325,6 +325,16 @@ def test_erase_due_keeps_a_tier_with_a_later_check_in_closing(
     assert service.erase_due(now + timedelta(hours=3)) == [row.pk]
 
 
+def test_erase_due_never_runs_before_the_end_of_the_event(row: TicketDayMember, event: Event, settings: t.Any) -> None:
+    """A retention shorter than the margin must not move the deletion before the end of the event."""
+    settings.DAY_MEMBER_RETENTION_HOURS, settings.DAY_MEMBER_RETENTION_MARGIN_HOURS = 1, 2
+    now = timezone.now()
+    Event.objects.filter(pk=event.pk).update(start=now - timedelta(hours=3), end=now + timedelta(minutes=30))
+
+    assert service.erase_due(now) == []
+    assert service.erase_due(now + timedelta(minutes=31)) == [row.pk]
+
+
 def test_erase_due_follows_a_moved_event_date(row: TicketDayMember, event: Event) -> None:
     now = timezone.now()
     _end_event(event, 47, now)

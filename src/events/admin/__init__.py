@@ -11,6 +11,7 @@ from events.admin.attendee_invoice import AttendeeInvoiceAdmin, AttendeeInvoiceC
 from events.admin.blacklist import BlacklistAdmin, WhitelistRequestAdmin
 from events.admin.bookmark import EventBookmarkAdmin
 from events.admin.checkbox import CheckboxAcceptanceAdmin
+from events.admin.day_member import DayMemberNoticeConfirmationAdmin, TicketDayMemberAdmin
 from events.admin.discount_code import DiscountCodeAdmin
 from events.admin.dispute import DisputeAdmin
 from events.admin.event import (
@@ -83,6 +84,9 @@ __all__ = [
     "AnnouncementAdmin",
     # Checkboxes
     "CheckboxAcceptanceAdmin",
+    # Day memberships for other people
+    "DayMemberNoticeConfirmationAdmin",
+    "TicketDayMemberAdmin",
     # Organization
     "OrganizationAdmin",
     "OrganizationQuestionnaireAdmin",
