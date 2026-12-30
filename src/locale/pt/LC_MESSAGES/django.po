@@ -6728,12 +6728,17 @@ msgid "This questionnaire is used by one or more membership tiers. Remove it fro
 msgstr "Este questionário é usado por um ou mais níveis de adesão. Remove-o desses níveis antes de alterares o seu tipo."
 
 #: events/utils/__init__.py
+msgctxt "date format"
+msgid "j F Y"
+msgstr "F j, Y"
+
+#: events/utils/__init__.py
 msgctxt "datetime format"
-msgid "l, F j, Y \\a\\t g:i A T"
+msgid "l, j F Y \\a\\t H:i T"
 msgstr "l, j \\d\\e F \\d\\e Y, H:i T"
 
 msgctxt "short datetime format"
-msgid "M j, Y \\a\\t g:i A"
+msgid "j M Y \\a\\t H:i"
 msgstr "j M Y, H:i"
 
 #: wallet/apple/generator.py
@@ -6826,17 +6831,17 @@ msgstr "Os reembolsos serão processados de acordo com a política de reembolso 
 
 #: wallet/apple/formatting.py
 msgctxt "wallet compact datetime format"
-msgid "M j, H:i"
+msgid "j M, H:i"
 msgstr "j M, H:i"
 
 #: wallet/apple/formatting.py
 msgctxt "wallet date format"
-msgid "M j, Y"
+msgid "j M Y"
 msgstr "j M Y"
 
 #: wallet/apple/formatting.py
 msgctxt "wallet full datetime format"
-msgid "M d, Y h:i A"
+msgid "j M Y, H:i"
 msgstr "j M Y, H:i"
 
 #, python-format
