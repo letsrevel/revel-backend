@@ -9,9 +9,11 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+## [3.39.0] - 2026-12-30
+
 ### Added
 
-- Checkboxes on events and ticket tiers, for example to accept house rules (#2071).
+- **Checkboxes on events and ticket tiers**, for example to accept house rules (#2071).
   - An organizer can add up to 3 to an event and up to 3 to each ticket tier, as markdown text.
   - Each checkbox is required or optional.
   - The buyer answers them at checkout or with a "yes" to the event, with an account or as a guest.
