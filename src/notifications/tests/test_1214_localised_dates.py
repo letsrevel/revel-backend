@@ -16,7 +16,7 @@ pytestmark = pytest.mark.django_db
 
 # 2026-10-26 is a Monday; Vienna is on CET (+1) after DST ends on 25 Oct.
 START = datetime(2026, 10, 26, 12, 20, tzinfo=UTC)
-EN_START = "Monday, October 26, 2026 at 1:20 PM CET"
+EN_START = "Monday, 26 October 2026 at 13:20 CET"
 DE_START = "Montag, 26. Oktober 2026, 13:20 CET"
 
 
@@ -56,8 +56,8 @@ def test_format_event_datetime_english_and_german(vienna_event: Event) -> None:
 
 def test_format_datetime_localised() -> None:
     with translation.override("en"):
-        assert format_datetime(START.isoformat(), "full") == "Monday, October 26, 2026 at 12:20 PM UTC"
-        assert format_datetime(START.isoformat(), "short") == "Oct 26, 2026 at 12:20 PM"
+        assert format_datetime(START.isoformat(), "full") == "Monday, 26 October 2026 at 12:20 UTC"
+        assert format_datetime(START.isoformat(), "short") == "26 Oct 2026 at 12:20"
     with translation.override("de"):
         assert format_datetime(START.isoformat(), "full") == "Montag, 26. Oktober 2026, 12:20 UTC"
         assert format_datetime(START.isoformat(), "short") == "26. Okt 2026, 12:20"
@@ -67,7 +67,7 @@ def test_enrichment_overrides_english_prebaked_dates(vienna_event: Event) -> Non
     ctx = _ctx(
         vienna_event,
         event_start_formatted=EN_START,
-        event_end_formatted="Monday, October 26, 2026 at 4:20 PM CET",
+        event_end_formatted="Monday, 26 October 2026 at 16:20 CET",
     )
 
     enriched = get_formatted_context_for_template(ctx, user_language="de")
@@ -101,7 +101,7 @@ def test_enrichment_localises_waitlist_expiry(vienna_event: Event) -> None:
     ctx = _ctx(
         vienna_event,
         expires_at=expires.isoformat(),
-        expires_at_formatted="Monday, October 26, 2026 at 1:20 PM CET",
+        expires_at_formatted="Monday, 26 October 2026 at 13:20 CET",
         time_remaining_formatted="2 hours from now",
     )
 

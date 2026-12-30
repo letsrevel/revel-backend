@@ -137,8 +137,8 @@ def format_datetime(
         Formatted datetime string with timezone
 
     Examples (English; other languages follow their locale's format):
-        full: "Wednesday, November 14, 2025 at 6:30 PM CET"
-        short: "Nov 14, 2025 at 6:30 PM"
+        full: "Friday, 14 November 2025 at 18:30 CET"
+        short: "14 Nov 2025 at 18:30"
     """
     # Parse string to datetime if needed
     if isinstance(dt, str):
@@ -150,15 +150,15 @@ def format_datetime(
 
     # Use the datetime's timezone; the format is translated for the active language.
     if format_type == "full":
-        # English: "Wednesday, November 14, 2025 at 6:30 PM CET"
+        # English: "Friday, 14 November 2025 at 18:30 CET"
         return date_format(dt, default_date_format())
-    # English: "Nov 14, 2025 at 6:30 PM"
+    # English: "14 Nov 2025 at 18:30"
     return date_format(dt, _short_datetime_format())
 
 
 def _short_datetime_format() -> str:
-    """The translated short datetime format (English: "Nov 14, 2025 at 6:30 PM")."""
-    return pgettext("short datetime format", "M j, Y \\a\\t g:i A")
+    """The translated short datetime format (English: "14 Nov 2025 at 18:30")."""
+    return pgettext("short datetime format", "j M Y \\a\\t H:i")
 
 
 def _resolve_base_url(base_url: str | None) -> str:

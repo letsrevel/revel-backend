@@ -114,7 +114,7 @@ def test_email_content(
     assert message.extra_headers["List-Unsubscribe"] == f"<{url}>"
     for part in (message.body, _html(message)):
         assert url in part
-        assert "Friday, March 5, 2027 at 7:00 PM UTC, Teststrasse 1" in part
+        assert "Friday, 5 March 2027 at 19:00 UTC, Teststrasse 1" in part
         assert "Org (board@club.example.org) is responsible for your data." in part
         assert "which we received from Bruno Baker" in part
         assert "deleted within 48 hours after the event ends, or after check-in closes" in part
@@ -305,7 +305,7 @@ def test_place_follows_the_address_visibility(
 
     assert ("Teststrasse" in message.body) is shown
     assert ("Teststrasse" in _html(message)) is shown
-    assert ("7:00 PM UTC)" in message.body) is not shown
+    assert ("19:00 UTC)" in message.body) is not shown
 
 
 def test_tenant_domain_and_buyer_language(
