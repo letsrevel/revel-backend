@@ -243,7 +243,7 @@ def test_the_stored_link_is_in_no_response_or_export_and_goes_with_the_answers(
     sent = send_answers(open_event, form.answers(correct=False), HTTP_X_EVENT_TOKEN=link.pk)
     assert click(sent.token).status_code == 200
     row = EventQuestionnaireSubmission.objects.get()
-    assert row.guest_link_id == link.pk
+    assert row.guest_link == link.pk
     kwargs = {"org_questionnaire_id": form.link.pk}
 
     detail_url = reverse("api:get_submission_detail", kwargs={**kwargs, "submission_id": row.submission_id})
@@ -259,7 +259,7 @@ def test_the_stored_link_is_in_no_response_or_export_and_goes_with_the_answers(
     assert link.pk not in raw
 
     assert delete_answers(sent.delete_token).status_code == 204
-    assert not EventQuestionnaireSubmission.objects.filter(guest_link__isnull=False).exists()
+    assert not EventQuestionnaireSubmission.objects.exclude(guest_link="").exists()
     assert organization_owner_client.get(detail_url).json()["answers_deleted"] is True
     assert organization_owner_client.get(list_url).json()["results"][0]["answers_deleted"] is True
 
@@ -299,19 +299,23 @@ def test_the_invitation_notice_goes_out_once_at_the_click(open_event: Event, lin
 
 
 @pytest.mark.parametrize("answer", ["no", "maybe"])
-@pytest.mark.parametrize("change", ["banned", "link_ended_and_banned"])
+@pytest.mark.parametrize("change", ["banned", "link_ended_and_banned", "view_link_ended"])
 def test_a_yes_can_always_be_changed_at_the_click(
     open_event: Event, link: EventToken, answer: t.Literal["no", "maybe"], change: str
 ) -> None:
     OrganizationQuestionnaire.objects.all().delete()
     EventToken.objects.filter(pk=link.pk).update(max_uses=0)
+    if change == "view_link_ended":  # it opens the page, and it makes no invitation
+        Event.objects.filter(pk=open_event.pk).update(event_type=Event.EventType.PUBLIC)
+        EventToken.objects.filter(pk=link.pk).update(grants_invitation=False)
     assert guest_rsvp(EMAIL, open_event, link=link.pk).status_code == 200
     assert confirm_from_email(EMAIL).status_code == 200
     mail.outbox.clear()
     assert guest_rsvp(EMAIL, open_event, answer, link=link.pk).status_code == 200
     organization = open_event.organization
-    Blacklist.objects.create(organization=organization, email=EMAIL, created_by=organization.owner)
-    if change == "link_ended_and_banned":
+    if change != "view_link_ended":
+        Blacklist.objects.create(organization=organization, email=EMAIL, created_by=organization.owner)
+    if change != "banned":
         EventToken.objects.filter(pk=link.pk).update(expires_at=timezone.now() - timedelta(minutes=1))
 
     response = confirm_from_email(EMAIL)
@@ -333,22 +337,39 @@ def test_a_banned_person_gets_the_reason_at_the_click(open_event: Event, link: E
     assert not EventRSVP.objects.exists()
 
 
-def test_the_database_does_not_check_the_stored_link(
+def test_a_row_whose_link_is_gone_can_still_be_saved(
     open_event: Event,
     form: Form,
     link: EventToken,
     send_answers: t.Callable[..., Sent],
     click: t.Callable[[str], t.Any],
 ) -> None:
-    """Staff can delete the link while the guest confirms: the row then names a link that is gone."""
     sent = send_answers(open_event, form.answers(), HTTP_X_EVENT_TOKEN=link.pk)
     assert click(sent.token).status_code == 200
-    EventQuestionnaireSubmission.objects.update(guest_link_id="gone")
+    link.delete()
 
+    EventQuestionnaireSubmission.objects.get().save()
     connection.check_constraints()
 
     for body in _result_email(RevelUser.objects.get(email=EMAIL)):
         assert "?et=" not in body
+
+
+def test_a_tier_that_staff_took_from_the_link(open_event: Event, link: EventToken) -> None:
+    OrganizationQuestionnaire.objects.all().delete()
+    Event.objects.filter(pk=open_event.pk).update(event_type=Event.EventType.PUBLIC)
+    _prepare(open_event, "free_ticket")
+    tier = TicketTier.objects.get(name="Free")
+    TicketTier.objects.filter(pk=tier.pk).update(
+        visibility=TicketTier.Visibility.PRIVATE, restrict_visibility_to_linked_invitations=True
+    )
+    link.ticket_tiers.add(tier)
+    EventToken.objects.filter(pk=link.pk).update(max_uses=0)
+    assert _attend(open_event, "free_ticket", EMAIL, link.pk).status_code == 200
+    link.ticket_tiers.clear()
+
+    assert confirm_from_email(EMAIL).status_code == 404
+    assert not Ticket.objects.exists()
 
 
 @pytest.mark.parametrize("path", ["rsvp", "private_tier"])

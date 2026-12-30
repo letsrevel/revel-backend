@@ -343,7 +343,7 @@ def _submit(
         detail = format_validation_error(error)
     else:
         if link is not None and link.event_id == event.pk:
-            EventQuestionnaireSubmission.objects.filter(submission=submission).update(guest_link=link)
+            EventQuestionnaireSubmission.objects.filter(submission=submission).update(guest_link=link.pk)
         queue_evaluation(submission, org_questionnaire, service.questionnaire)
         return
     raise GuestQuestionnaireRefusedError(
@@ -519,7 +519,7 @@ def _blank(submissions: list[QuestionnaireSubmission]) -> None:
     QuestionnaireEvaluation.objects.filter(submission__in=submissions).update(
         score=None, comments=None, raw_evaluation_data=None, proposed_status=None
     )
-    EventQuestionnaireSubmission.objects.filter(submission__in=submissions).update(guest_link=None)
+    EventQuestionnaireSubmission.objects.filter(submission__in=submissions).update(guest_link="")
     for submission in submissions:
         submission.metadata = {**(submission.metadata or {}), "answers_deleted": True}
     QuestionnaireSubmission.objects.bulk_update(submissions, ["metadata"])

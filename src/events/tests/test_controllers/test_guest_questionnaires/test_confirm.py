@@ -12,7 +12,7 @@ from events.service.guest_answers_store import load
 from events.service.guest_answers_tokens import decode_confirm_token
 from questionnaires.models import Questionnaire, QuestionnaireEvaluation, QuestionnaireSubmission
 
-from .conftest import EMAIL, Form, Sent, confirm, make_form
+from .conftest import EMAIL, FIRST_NAME, Form, Sent, confirm, make_form
 
 pytestmark = pytest.mark.django_db
 
@@ -40,7 +40,7 @@ def test_click_submits_and_evaluates(
         "questionnaires": [{"questionnaire_id": form.id, "name": "Admission", "requires_evaluation": True}],
     }
     user = RevelUser.objects.get(email=EMAIL)
-    assert (user.guest, user.first_name, user.language) == (True, "Sam", "en")
+    assert (user.guest, user.first_name, user.language) == (True, FIRST_NAME, "en")
     submission = QuestionnaireSubmission.objects.get(user=user)
     batch = decode_confirm_token(sent.token)[0].batch
     assert (submission.metadata or {})["guest_batch"] == batch

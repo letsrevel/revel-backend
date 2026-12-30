@@ -644,7 +644,7 @@ A guest can answer the admission questionnaires of an event without an account w
   does with them: `DEFER` (the click checks them), `IGNORE` (the person counts as not answered) or `READ`. A cart with an
   online tier is `IGNORE`: a paid online cart has no email click, and the check does not wait for the total. Every new anonymous caller of `EventManager` must choose one.
 - **The result email of an approved guest carries the invitation link**, so a private event or tier opens. `EventQuestionnaireSubmission.guest_link` keeps the
-  link of the request. The email adds it as `?et=` while it is valid, when the email is made (no database constraint: staff can delete it at any moment). It is a secret: it is in no
+  link of the request. The email adds it as `?et=` while it is valid, when the email is made (plain text, no foreign key: staff can delete the link at any moment). It is a secret: it is in no
   API response, export, log or notification context, and the delete link removes it too.
 - **A guest RSVP or checkout on such an event only tries the claim of the link** in an `atomic()` block that it rolls back
   (a manual savepoint would keep the queued notice). The

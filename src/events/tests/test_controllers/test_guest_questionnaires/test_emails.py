@@ -14,7 +14,7 @@ from notifications.models import Notification
 from notifications.service.templates.registry import get_template
 from questionnaires.models import QuestionnaireSubmission
 
-from .conftest import EMAIL, Form, Sent, post_request
+from .conftest import EMAIL, FIRST_NAME, LAST_NAME, Form, Sent, post_request
 
 pytestmark = pytest.mark.django_db
 
@@ -46,12 +46,12 @@ def test_confirmation_email_has_no_typed_name(
     mail.outbox.clear()
 
     with django_capture_on_commit_callbacks(execute=True):
-        assert post_request(open_event, [form.answers()]).status_code == 200  # typed as "Sam Doe"
+        assert post_request(open_event, [form.answers()]).status_code == 200
 
     assert len(mail.outbox) == 1
     for part in _parts(mail.outbox[0]):
-        assert "Sam" not in part
-        assert "Doe" not in part
+        assert FIRST_NAME not in part
+        assert LAST_NAME not in part
 
 
 def _result_notice() -> Notification:

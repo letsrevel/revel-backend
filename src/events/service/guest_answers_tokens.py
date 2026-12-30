@@ -140,11 +140,9 @@ def invitation_link_for_submission(submission_id: UUID) -> str | None:
         The token, or None when the guest had no link or it has ended.
     """
     row = (
-        EventQuestionnaireSubmission.objects.filter(submission_id=submission_id, guest_link__isnull=False)
-        .only("guest_link_id", "event_id")
-        .first()
+        EventQuestionnaireSubmission.objects.only("guest_link", "event_id").filter(submission_id=submission_id).first()
     )
-    link = get_event_token(row.guest_link_id) if row is not None and row.guest_link_id else None
+    link = get_event_token(row.guest_link) if row is not None and row.guest_link else None
     return link.pk if link is not None and row is not None and link.event_id == row.event_id else None
 
 

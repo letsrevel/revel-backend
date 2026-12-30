@@ -179,15 +179,14 @@ class EventQuestionnaireSubmission(TimeStampedModel):
         db_index=True,
     )
     # A secret: no API response, export, admin form, log or notification context has it (not editable: no export).
-    guest_link = models.ForeignKey(
-        "events.EventToken",
-        on_delete=models.SET_NULL,
-        null=True,
+    # Text, no foreign key: staff can delete the link while a guest confirms, and neither of them must fail.
+    guest_link = models.CharField(
+        max_length=32,
         blank=True,
+        default="",
+        db_default="",
         editable=False,
-        db_constraint=False,  # staff can delete the link while a guest confirms: neither of them must fail
-        related_name="+",
-        help_text="The invitation link that a guest sent the answers with. The result email uses it (#2118).",
+        help_text="The id of the invitation link that a guest sent the answers with. The result email uses it (#2118).",
     )
 
     class Meta:

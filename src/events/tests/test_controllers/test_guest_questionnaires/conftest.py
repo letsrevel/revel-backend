@@ -12,6 +12,8 @@ from events.models import Event, OrganizationQuestionnaire
 from events.tasks import send_guest_questionnaire_confirmation
 from questionnaires.models import MultipleChoiceOption, MultipleChoiceQuestion, Questionnaire
 
+# The accents keep them out of every random token.
+FIRST_NAME, LAST_NAME = "Sämi", "Döe"
 EMAIL = "guest@example.com"
 
 
@@ -80,7 +82,7 @@ def request_url(event: Event) -> str:
 
 
 def post_request(event: Event, submissions: list[dict[str, t.Any]], email: str = EMAIL, **headers: t.Any) -> t.Any:
-    body = {"email": email, "first_name": "Sam", "last_name": "Doe", "submissions": submissions}
+    body = {"email": email, "first_name": FIRST_NAME, "last_name": LAST_NAME, "submissions": submissions}
     return Client().post(request_url(event), data=body, content_type="application/json", **headers)
 
 

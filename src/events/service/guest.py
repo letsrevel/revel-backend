@@ -36,6 +36,7 @@ from events.service.guest_tokens import create_guest_rsvp_token as create_guest_
 from events.service.guest_tokens import create_guest_ticket_token as create_guest_ticket_token
 from events.service.guest_tokens import validate_and_decode_guest_token as validate_and_decode_guest_token
 from events.service.tokens import TOKEN_GONE_MESSAGES, get_event_token, get_token_rejection_reason
+from events.utils.visibility import is_shut_out
 
 if t.TYPE_CHECKING:
     from events.models import TicketAttribution
@@ -185,7 +186,7 @@ def _claim_carried_link(
 
     The request only tried the claim and took it back. So a click that is refused, or a guest who has yet to answer
     the questionnaire, does not use up the link. The link may have ended since the request. Then the guest must see
-    the event and the tiers without it, as at a request.
+    the event and the tiers without it, as at a request. The same holds for a tier that staff took from the link.
 
     Args:
         user: The guest account.
@@ -199,14 +200,16 @@ def _claim_carried_link(
     """
     if not event_token_id:
         return
+    rejection = get_token_rejection_reason(event_token_id)  # before the claim, which can take the last use
     claim_invitation_link(user, event, models.EventToken.objects.filter(pk=event_token_id).first())
-    if get_event_token(event_token_id) is not None:
-        return  # still valid, as at the request: the other rules decide
-    visible = models.Event.objects.for_user(user, include_past=True)
+    if is_shut_out(user, event.organization):
+        return  # the eligibility check refuses with the reason
+    link = get_event_token(event_token_id)
+    allowed_ids = [event.pk] if link is not None and link.event_id == event.pk else None
+    visible = models.Event.objects.for_user(user, include_past=True, allowed_ids=allowed_ids)
     seen_tiers = models.TicketTier.objects.for_visible_event(event, user).filter(pk__in=tier_ids)
     if visible.filter(pk=event.pk).exists() and set(tier_ids) <= set(seen_tiers.values_list("pk", flat=True)):
         return
-    rejection = get_token_rejection_reason(event_token_id)
     if rejection is None:
         raise Http404()
     raise HttpError(410, str(TOKEN_GONE_MESSAGES[rejection.reason]))
@@ -778,10 +781,7 @@ def confirm_guest_action(
     if isinstance(payload, schema.GuestRSVPJWTPayloadSchema):
         # Handle RSVP confirmation
         event = get_object_or_404(models.Event, id=payload.event_id)
-        said_yes = models.EventRSVP.objects.filter(event=event, user=user, status=models.EventRSVP.RsvpStatus.YES)
-        # A person who said yes can always change the answer, also when the link has ended.
-        if payload.answer == "yes" or not said_yes.exists():
-            _claim_carried_link(user, event, payload.event_token_id)
+        _claim_carried_link(user, event, payload.event_token_id)
 
         # Re-check eligibility (event state may have changed)
         manager = EventManager(user, event)
