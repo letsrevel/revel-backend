@@ -359,9 +359,10 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - behaviour: box office sales and comps, staff RSVPs and pass tickets issued after the purchase have no answers and are never refused for a required box. An optional box that the client does not send passes and is not stored.
 - behaviour: a repeated "yes" with an account needs no answers when the newest stored ones accept every box required now. A guest "yes" is always asked.
 - behaviour: OAuth apps with the scope of the route see `has_checkbox_answers` on tickets and RSVPs. The answers are `null` for them.
+- behaviour: the attendee export has the checkbox answers for everyone who can export (`manage_event`), also without `manage_tickets` or `invite_to_event` (owner decision 2026-12-30). An OAuth app can start the export but cannot read its result.
 - behaviour: register copies of the answers stay after the ticket, the event or the account is deleted, like the other acceptance evidence.
 - behaviour: a required checkbox that is added to a tier with a live outside listing counts from the next push. With auto-sync off, the class stays on sale until the organizer pushes, as for the other tier-level listing rules. A required checkbox on the event stops the sale at once.
-- boundary: a self-service path that issues a ticket or saves a "yes" past a required box, a stored text that comes from the request, an answer that changes after it is stored, or an answer in a list, an app token response or an MCP tool is a valid finding.
+- boundary: a self-service path that issues a ticket or saves a "yes" past a required box, a stored text that comes from the request, an answer that changes after it is stored, or an answer in an API list, an app token response or an MCP tool is a valid finding.
 - reference: `docs/architecture/checkboxes.md`.
 
 ## Day memberships for other people: the ban rule

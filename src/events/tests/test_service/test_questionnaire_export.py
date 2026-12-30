@@ -630,3 +630,25 @@ class TestQuestionnaireExportMultipleSubmissions:
         ws_subs = wb["Submissions"]
         data_rows = list(ws_subs.iter_rows(min_row=2, values_only=True))
         assert len(data_rows) == 3
+
+
+def test_unstorable_characters_do_not_fail_the_export(
+    export_user: RevelUser,
+    questionnaire: Questionnaire,
+    ft_question: FreeTextQuestion,
+    submission_with_answers: QuestionnaireSubmission,
+    submitter: RevelUser,
+) -> None:
+    """A name, a pronoun, a question and an answer with such a character still give a readable file."""
+    RevelUser.objects.filter(pk=submitter.pk).update(first_name="A\x0bB", last_name="", pronouns="A\x0bB")
+    FreeTextQuestion.objects.filter(pk=ft_question.pk).update(question="Q\x0bQ")
+    FreeTextAnswer.objects.filter(submission=submission_with_answers).update(answer="T\x0bT")
+    export = _create_export(export_user, questionnaire)
+
+    generate_questionnaire_export(export.id)
+
+    wb = _load_workbook_from_export(export)
+    headers, row = wb["Submissions"].iter_rows(values_only=True)
+    assert row[1] == "AB"
+    assert dict(zip(headers, row, strict=True))["[FT] QQ"] == "TT"
+    assert dict(wb["Summary"].iter_rows(values_only=True))["  AB"] == 1

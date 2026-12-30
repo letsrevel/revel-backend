@@ -13,6 +13,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
+from django.core.files.base import ContentFile
 from django.test import Client
 from django.urls import reverse
 from ninja_jwt.tokens import RefreshToken
@@ -24,6 +25,9 @@ from events.models import (
     Organization,
     OrganizationQuestionnaire,
 )
+from mcp_server.tests.conftest import make_token
+from oauth.models import OAuthApplication
+from oauth.tests.conftest import oauth_app, oauth_provider, rsa_private_key_pem  # noqa: F401  (fixtures)
 from questionnaires.models import Questionnaire
 
 pytestmark = pytest.mark.django_db
@@ -219,7 +223,6 @@ class TestGetExportStatusEndpoint:
         export_owner: RevelUser,
     ) -> None:
         """When export is READY, response should include a download_url."""
-        from django.core.files.base import ContentFile
         from django.utils import timezone
 
         export = FileExport.objects.create(
@@ -238,6 +241,26 @@ class TestGetExportStatusEndpoint:
         assert data["status"] == "READY"
         assert data["download_url"] is not None
         assert "sig=" in data["download_url"]
+
+    @pytest.mark.usefixtures("oauth_provider")
+    def test_refuses_the_app_token_of_the_requester(
+        self,
+        export_owner_client: Client,
+        export_owner: RevelUser,
+        oauth_app: OAuthApplication,  # noqa: F811
+    ) -> None:
+        """The file can hold personal data, so only the user's own session reads it (#2085)."""
+        export = FileExport.objects.create(
+            requested_by=export_owner,
+            export_type=FileExport.ExportType.ATTENDEE_LIST,
+            status=FileExport.ExportStatus.READY,
+        )
+        export.file.save("test.xlsx", ContentFile(b"data"), save=True)
+        url = reverse("api:get_export_status", kwargs={"export_id": export.id})
+        token = make_token(export_owner, oauth_app, "org:read", resource=[])
+
+        assert Client(HTTP_AUTHORIZATION=f"Bearer {token}").get(url).status_code == 401
+        assert export_owner_client.get(url).status_code == 200
 
     def test_returns_failed_status_with_error(
         self,

@@ -555,6 +555,33 @@ class TestAttendeeExportCellSanitisation:
         assert sanitize_cell("") == ""
         assert sanitize_cell(3) == 3
         assert sanitize_cell(None) is None
+        assert sanitize_cell("two\nlines\tand a tab") == "two\nlines\tand a tab"
+
+    @pytest.mark.parametrize("character", ["\x00", "\x08", "\x0b", "\x0c", "\x0e", "\x1f", "\ufffe", "\uffff"])
+    def test_sanitize_cell_removes_unstorable_characters(self, character: str) -> None:
+        assert sanitize_cell(f"A{character}B") == "AB"
+        assert sanitize_cell(character) == ""
+        assert sanitize_cell(f"{character}=1+1") == "'=1+1"
+
+    @pytest.mark.parametrize("character", ["\x0b", "\uffff"])
+    def test_unstorable_characters_do_not_fail_the_export(
+        self, export_user: RevelUser, att_event: Event, active_ticket: Ticket, free_tier: TicketTier, character: str
+    ) -> None:
+        dirty = f"A{character}B"
+        Ticket.objects.filter(pk=active_ticket.pk).update(guest_name=dirty)
+        TicketTier.objects.filter(pk=free_tier.pk).update(name=dirty)
+        RevelUser.objects.filter(pk=active_ticket.user_id).update(first_name=dirty, last_name="", pronouns=dirty)
+        Event.objects.filter(pk=att_event.pk).update(name=dirty)
+        export = _create_attendee_export(export_user, att_event)
+
+        generate_attendee_export(export.id)
+
+        wb = _load_workbook_from_export(export)
+        row = next(wb["Attendees"].iter_rows(min_row=2, values_only=True))
+        assert (row[0], row[2], row[5], row[9]) == ("AB", "AB", "AB", "AB")
+        summary = {r[0]: r[1] for r in wb["Summary"].iter_rows(values_only=True)}
+        assert summary["Event"] == "AB"
+        assert summary["  AB"] == 1
 
     def test_seat_label_is_sanitised(
         self, export_user: RevelUser, att_event: Event, venue: Venue, active_ticket: Ticket

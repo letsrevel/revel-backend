@@ -402,3 +402,12 @@ def test_membership_and_skipped_sheets_neutralise_formula_cells(
     assert wb["Documents to issue yourself"]["F2"].value == "'@SUM(A1)"
     assert wb["Documents to issue yourself"]["H2"].value == "'=HYPERLINK(1)"
     assert wb["Documents to issue yourself"]["S2"].value == "'+cmd|calc"
+
+
+def test_unstorable_characters_do_not_fail_the_xlsx(report_data: svc.RevenueReportData) -> None:
+    Event.objects.update(name="A\x0bB")
+    TicketTier.objects.filter(name="GA").update(name="C\x0bD")
+
+    wb = load_workbook(io.BytesIO(svc.build_xlsx(svc.build_revenue_report_data(report_data.scope))))
+
+    assert [cell.value for cell in wb["Transactions"][2]][2:4] == ["AB", "CD"]
