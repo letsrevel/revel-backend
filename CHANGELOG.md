@@ -15,7 +15,7 @@ Release authors: a release that the previous release's code cannot run against n
   - For example: "Friday, 6 February 2026 at 19:00 CET".
   - This applies to emails, notifications, documents and wallet passes.
   - The other languages do not change, except in the notification digest email.
-  - The digest used one US format for all languages. It now uses the format of each language.
+  - The digest now uses the date format of each language, not one US format for all.
 
 ### Fixed
 
