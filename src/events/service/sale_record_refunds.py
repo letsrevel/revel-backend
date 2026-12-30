@@ -199,7 +199,10 @@ def apply_membership_refunds(record: PlatformFeeRecord, succeeded_cents: int, *,
     if refunded == before or (refunded < before and not may_reopen):
         return
     record.refund_amount = refunded or None
-    record.refunded_at = timezone.now() if refunded else None
+    if refunded > before:
+        record.refunded_at = timezone.now()
+    elif not refunded:
+        record.refunded_at = None  # a part that is left keeps its date: no money moved
     covered = refunded >= record.amount > 0
     record.status = PlatformFeeRecord.Status.REFUNDED if covered else PlatformFeeRecord.Status.SUCCEEDED
     record.save(update_fields=["refund_amount", "refunded_at", "status", "updated_at"])

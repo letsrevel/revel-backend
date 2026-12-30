@@ -15,6 +15,7 @@ from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.core import mail
 from django.db import transaction
 from django.test import TestCase
 from django.test.client import Client
@@ -28,7 +29,9 @@ from events.models import (
     Payment,
     PermissionMap,
     PermissionsSchema,
+    PlatformFeeRecord,
     Refund,
+    SaleRecordRefund,
     Ticket,
 )
 from events.service import refund_service
@@ -222,24 +225,57 @@ def test_only_staff_with_org_wide_manage_tickets_are_told(
     assert {n.user_id for n in _failures()} == {connected_organization.owner_id, allowed.pk}
 
 
+def _record_state(record: PlatformFeeRecord) -> tuple[t.Any, ...]:
+    """The status, the refunded amount, whether there is a refund date, and the statuses of the refund rows."""
+    record.refresh_from_db()
+    return (
+        record.status,
+        record.refund_amount,
+        record.refunded_at is not None,
+        [row.status for row in record.refunds.all()],
+    )
+
+
+_REFUNDED = (PlatformFeeRecord.Status.REFUNDED, Decimal("10.00"), True, [Refund.RefundStatus.SUCCEEDED])
+
+
 @pytest.mark.parametrize("event_type", ["refund.updated", "charge.refunded"])
-def test_a_succeeded_refund_of_a_removed_ticket_changes_nothing(
+def test_a_succeeded_refund_of_a_removed_ticket_updates_only_its_record(
     removed_refund: dict[str, t.Any], event_type: str
 ) -> None:
     succeeded = _settled(removed_refund, "succeeded")
+    notifications = Notification.objects.count()
+    mail.outbox.clear()
 
     _post_webhook(event_type, _charge(succeeded) if event_type == "charge.refunded" else succeeded, "evt_ok")
 
+    assert _record_state(PlatformFeeRecord.objects.get()) == _REFUNDED
+    assert SaleRecordRefund.objects.get().stripe_refund_id == "re_removed"
     assert not _failures()
     assert _unmatched() == 0
+    assert Notification.objects.count() == notifications
+    assert mail.outbox == []
     assert not Refund.objects.exists()
     assert not Payment.objects.exists()
 
 
-def test_a_failed_refund_without_revel_metadata_tells_nobody(removed_refund: dict[str, t.Any]) -> None:
+def test_a_failed_refund_without_revel_metadata_is_known_by_its_stripe_id(
+    removed_refund: dict[str, t.Any], connected_organization: Organization
+) -> None:
     _post_webhook("refund.failed", {**_settled(removed_refund, "failed"), "metadata": {}}, "evt_failed")
 
+    (notification,) = _failures()
+    assert notification.user_id == connected_organization.owner_id
+    assert notification.context["refund_id"] == "re_removed"
+
+
+def test_an_unknown_failed_refund_without_revel_metadata_tells_nobody(removed_refund: dict[str, t.Any]) -> None:
+    unknown = {**_settled(removed_refund, "failed"), "id": "re_unknown", "metadata": {}}
+
+    _post_webhook("refund.failed", unknown, "evt_failed")
+
     assert not _failures()
+    assert SaleRecordRefund.objects.get().status == Refund.RefundStatus.PENDING
 
 
 def test_a_failed_refund_of_an_account_of_no_organization_is_only_logged(
@@ -327,6 +363,25 @@ def test_a_refund_of_a_removed_ticket_leaves_the_kept_payment_alone(
     settled = _settled(refund, status)
     before = _refund_state(kept)
 
+    _post_webhook(event_type, _charge(settled) if event_type == "charge.refunded" else settled, "evt_ok")
+
+    pending = (PlatformFeeRecord.Status.SUCCEEDED, None, False, [Refund.RefundStatus.PENDING])
+    assert _record_state(PlatformFeeRecord.objects.get()) == (_REFUNDED if status == "succeeded" else pending)
+    assert _refund_state(kept) == before
+    assert not _failures()
+    assert _unmatched() == 0
+
+
+@pytest.mark.parametrize("status", ["succeeded", "pending"])
+@pytest.mark.parametrize("event_type", ["refund.updated", "charge.refunded"])
+def test_a_refund_of_a_removed_ticket_without_a_record_is_skipped(
+    mixed_purchase: MixedPurchase, event_type: str, status: str
+) -> None:
+    (kept,), refund = mixed_purchase()
+    PlatformFeeRecord.objects.all().delete()
+    settled = _settled(refund, status)
+    before = _refund_state(kept)
+
     with patch("events.service.stripe_webhook_refunds.logger") as log:
         _post_webhook(event_type, _charge(settled) if event_type == "charge.refunded" else settled, "evt_ok")
 
@@ -380,21 +435,37 @@ def test_a_refund_of_a_removed_ticket_raises_no_unmatched_notice(mixed_purchase:
     assert [_refund_state(payment) for payment in payments] == before
 
 
-@pytest.mark.parametrize(
-    "metadata",
-    [
-        {},
-        {"ticket_id": str(uuid.uuid4()), "refund_id": str(uuid.uuid4()), "source": "another_system"},
-        {"ticket_id": "42", "refund_id": "43", "source": "user_cancellation"},
-    ],
-)
-def test_a_refund_without_revel_metadata_is_matched_to_the_kept_payment(
+_FOREIGN_METADATA: list[dict[str, str]] = [
+    {},
+    {"ticket_id": str(uuid.uuid4()), "refund_id": str(uuid.uuid4()), "source": "another_system"},
+    {"ticket_id": "42", "refund_id": "43", "source": "user_cancellation"},
+]
+
+
+@pytest.mark.parametrize("metadata", _FOREIGN_METADATA)
+def test_a_known_refund_without_revel_metadata_goes_to_the_record(
     mixed_purchase: MixedPurchase, metadata: dict[str, str]
 ) -> None:
     (kept,), refund = mixed_purchase()
+    before = _refund_state(kept)
 
     _post_webhook("refund.updated", {**_settled(refund, "succeeded"), "metadata": metadata}, "evt_ok")
+
+    assert _record_state(PlatformFeeRecord.objects.get()) == _REFUNDED
+    assert _refund_state(kept) == before
+
+
+@pytest.mark.parametrize("metadata", _FOREIGN_METADATA)
+def test_an_unknown_refund_of_all_that_remains_is_matched_to_the_kept_payment(
+    mixed_purchase: MixedPurchase, metadata: dict[str, str]
+) -> None:
+    (kept,), refund = mixed_purchase()
+    unknown = {**_settled(refund, "succeeded"), "id": "re_dashboard", "metadata": metadata}
+
+    _post_webhook("refund.updated", unknown, "evt_ok")
 
     kept.refresh_from_db()
     assert kept.status == Payment.PaymentStatus.REFUNDED
     assert kept.refund_amount == Decimal("10.00")
+    record = PlatformFeeRecord.objects.get()
+    assert _record_state(record) == (PlatformFeeRecord.Status.SUCCEEDED, None, False, [Refund.RefundStatus.PENDING])
