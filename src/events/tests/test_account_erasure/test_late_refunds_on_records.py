@@ -28,11 +28,14 @@ from events.models import (
     Refund,
     SaleRecordRefund,
     Ticket,
+    TicketTier,
 )
 from events.service.event_series_service import delete_event_series
 from events.service.organization_service.lifecycle import delete_organization
+from events.service.pending_checkout import lock_for_bulk_delete
 from events.service.revenue_aggregation import CurrencySection, ReportScope, build_revenue_report_data
 from events.service.sale_record_refunds import RemovedSales
+from events.service.ticket_tier_deletion_service import delete_ticket_tier
 from events.tests.test_account_erasure.conftest import make_payment, make_ticket
 from events.tests.test_account_erasure.test_platform_fee_records import _membership_payment, _subscription
 from events.tests.test_account_erasure.test_refund_after_deletion import (
@@ -709,24 +712,28 @@ def test_a_refund_that_waits_for_the_deletion_finds_the_record(
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("deleted", ["series", "organization"])
-def test_a_delete_of_several_events_does_not_deadlock_with_a_refund(organization: Organization, deleted: str) -> None:
-    """The records of one pass payment span two events. The refund locks them in pk order, so the delete must too.
+@pytest.mark.parametrize("deleted", ["series", "organization", "organization_after_an_event", "tiers"])
+def test_a_delete_of_several_rows_does_not_deadlock_with_a_refund(organization: Organization, deleted: str) -> None:
+    """The records of one payment span two events and two tiers. The refund and the delete lock them in pk order.
 
-    Django visits the events of a cascade in pk order. So the first event gets the record with the higher pk.
+    Django visits the events of a cascade in pk order. So the first event gets the record with the higher pk. When
+    that second event is already gone, its record is linked to the organization only.
     """
     series = EventSeries.objects.create(organization=organization, name="Pass", slug="pass")
     start = timezone.now() - timedelta(days=300)
     event_ids = sorted((uuid.uuid4(), uuid.uuid4()))
     record_ids = sorted((uuid.uuid4(), uuid.uuid4()), reverse=True)
+    tiers: list[TicketTier] = []
     for event_id, record_id in zip(event_ids, record_ids, strict=True):
         event = Event.objects.create(
             pk=event_id, organization=organization, event_series=series, name=str(event_id), start=start, end=start
         )
+        tiers.append(TicketTier.objects.create(event=event, name="Paid", price=Decimal("10.00")))
         PlatformFeeRecord.objects.create(
             id=record_id,
             organization=organization,
             event=event,
+            tier=tiers[-1],
             source=PlatformFeeRecord.Source.TICKET,
             status=PlatformFeeRecord.Status.SUCCEEDED,
             sold_at=start,
@@ -737,17 +744,30 @@ def test_a_delete_of_several_events_does_not_deadlock_with_a_refund(organization
             ticket_id=uuid.uuid4(),
             stripe_payment_intent_id="pi_pass",
         )
-    pause = _Pause(lambda sql: "events_platformfeerecord" in sql and "FOR UPDATE" in sql)
+    pause = _Pause(
+        lambda sql: '"events_platformfeerecord"' in sql and ("FOR UPDATE" in sql or sql.startswith("UPDATE"))
+    )
     runner = _Runner()
 
     @transaction.atomic
     def refund() -> int:
         return len(RemovedSales("pi_pass").records)
 
-    if deleted == "series":
-        runner.start("delete", lambda: delete_event_series(series), pause)
-    else:
-        runner.start("delete", lambda: delete_organization(organization), pause)
+    @transaction.atomic
+    def delete_tiers() -> None:
+        """The bulk delete of the admin."""
+        rows = TicketTier.objects.filter(pk__in=[tier.pk for tier in tiers])
+        lock_for_bulk_delete(Ticket.objects.filter(tier__in=rows), tiers=rows)
+        for tier in tiers:
+            delete_ticket_tier(tier)
+
+    if deleted == "organization_after_an_event":
+        Event.objects.get(pk=event_ids[1]).delete()
+    deletes: dict[str, t.Callable[[], None]] = {
+        "series": lambda: delete_event_series(series),
+        "tiers": delete_tiers,
+    }
+    runner.start("delete", deletes.get(deleted, lambda: delete_organization(organization)), pause)
     try:
         assert pause.reached.wait(timeout=10), "the delete never locked a record"
         _assert_waits_on_lock(runner.start("refund", refund))
@@ -756,4 +776,4 @@ def test_a_delete_of_several_events_does_not_deadlock_with_a_refund(organization
         runner.join()
 
     assert runner.outcome == {"delete": ("ok", None), "refund": ("ok", 2)}
-    assert PlatformFeeRecord.objects.filter(event=None).count() == 2
+    assert PlatformFeeRecord.objects.filter(tier=None).count() == 2

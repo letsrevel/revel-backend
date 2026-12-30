@@ -290,15 +290,19 @@ def _lock_delete_scope(
     _lock_rows(tiers)
 
 
-def _lock_sale_records(parents: t.Sequence[QuerySet[t.Any]]) -> None:
-    """Lock the sale records of the events in ``parents``, in one pass in pk order, after the Payment rows.
+def _lock_sale_records(tiers: QuerySet[TicketTier], parents: t.Sequence[QuerySet[t.Any]]) -> None:
+    """Lock every sale record that a delete of these rows writes, in one pass in pk order, after the Payment rows.
 
-    The delete writes them for each event (``keep_event_end``, then ``SET_NULL``). One Stripe payment can have
-    records on several events, and its refund webhook locks them in pk order (#2099).
+    The delete clears the links to the tier, the event and the organization, one parent row at a time. One Stripe
+    payment can have records on several of them, and its refund webhook locks them in pk order (#2099).
     """
-    for events in parents:
-        if events.model is Event:
-            _lock_rows(PlatformFeeRecord.objects.filter(event_id__in=events.order_by().values("pk")))
+    linked = Q(tier_id__in=tiers.order_by().values("pk"))
+    for rows in parents:
+        if rows.model is Event:
+            linked |= Q(event_id__in=rows.order_by().values("pk"))
+        elif rows.model is Organization:
+            linked |= Q(organization_id__in=rows.order_by().values("pk"))
+    _lock_rows(PlatformFeeRecord.objects.filter(linked))
 
 
 def lock_for_bulk_delete(
@@ -322,7 +326,7 @@ def lock_for_bulk_delete(
     _lock_delete_scope(passes, tiers, parents)
     # Step 4 for the whole selection: the rows that a reservation committed before the tier lock.
     _lock_rows(Payment.objects.filter(ticket__in=tickets))
-    _lock_sale_records(parents)
+    _lock_sale_records(tiers, parents)
 
 
 def lock_for_cascade_delete(
@@ -351,7 +355,7 @@ def lock_for_cascade_delete(
        committed in between. A reservation locks its tier before it inserts, so after this no new Payment
        row can appear for these tiers;
     4. the Payment rows again, for the rows that a reservation committed between steps 1 and 3, then the sale
-       records of the events in ``parents`` (pk order);
+       records of ``tiers`` and ``parents`` (pk order);
     5. the Ticket and DiscountCode rows (``release_uses_of_pending_tickets``) to give back the discount uses. With
        ``lock_tickets``, every row of ``tickets`` is locked first (pk order), so the caller can read their
        statuses under the lock and the tickets are locked in one pass, before the DiscountCode rows.
@@ -387,7 +391,7 @@ def lock_for_cascade_delete(
         _lock_delete_scope(passes, tiers, parents)
         for account_id, session_ids in _lock_unfinished_sessions(tickets).items():
             sessions_by_account[account_id] |= session_ids
-        _lock_sale_records(parents)
+        _lock_sale_records(tiers, parents)
     if lock_tickets:
         _lock_rows(tickets)
     code_ids = list(codes.values_list("pk", flat=True)) if codes is not None else []
