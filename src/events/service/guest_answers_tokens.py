@@ -25,7 +25,7 @@ from common.keys import (
     unsubscribe_verification_keys,
     verification_keys,
 )
-from events.models import Event, EventQuestionnaireSubmission, Organization
+from events.models import EventQuestionnaireSubmission, Organization
 from events.service.guest_answers_store import GUEST_ANSWERS_LIFETIME
 from events.service.tokens import get_event_token
 from events.utils.frontend_urls import frontend_base_url_for
@@ -131,17 +131,16 @@ def delete_url(organization: Organization, token: str) -> str:
 
 
 def invitation_link_for_submission(submission_id: UUID) -> str | None:
-    """The token of the invitation link that opens the event of a guest's submission.
+    """The token of the invitation link that a guest sent a submission with.
 
     Args:
         submission_id: The submission.
 
     Returns:
-        The token, or None when everybody can see the event, or when the guest had no link or it has ended.
+        The token, or None when the guest had no link or it has ended.
     """
     row = (
         EventQuestionnaireSubmission.objects.filter(submission_id=submission_id, guest_link__isnull=False)
-        .exclude(event__visibility__in=Event.Visibility.publicly_accessible())
         .only("guest_link_id", "event_id")
         .first()
     )

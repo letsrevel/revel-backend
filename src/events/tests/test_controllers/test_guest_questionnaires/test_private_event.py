@@ -1,10 +1,12 @@
 """A guest answers, is approved and attends with one invitation link that has one use (#2118)."""
 
+import re
 import typing as t
 from datetime import timedelta
 
 import pytest
 from django.core import mail
+from django.db import connection
 from django.urls import reverse
 from django.utils import timezone
 
@@ -12,6 +14,7 @@ from accounts.models import RevelUser
 from api.tests.helpers.access import confirm_from_email, guest_buy, guest_rsvp
 from api.tests.helpers.http import export_via_api, send_mail_to_real_addresses
 from events.models import (
+    Blacklist,
     Event,
     EventInvitation,
     EventQuestionnaireSubmission,
@@ -198,9 +201,7 @@ def _result_email(user: RevelUser) -> tuple[str, str]:
     return template.get_email_text_body(notice), html
 
 
-@pytest.mark.parametrize(
-    "case", ["private", "public", "used_up", "expired", "deleted", "rejected", "account", "without_link"]
-)
+@pytest.mark.parametrize("case", ["private", "used_up", "expired", "deleted", "rejected", "account", "without_link"])
 def test_the_result_email_opens_a_private_event_for_an_approved_guest(
     open_event: Event,
     form: Form,
@@ -209,7 +210,7 @@ def test_the_result_email_opens_a_private_event_for_an_approved_guest(
     click: t.Callable[[str], t.Any],
     case: str,
 ) -> None:
-    if case in ("public", "without_link"):
+    if case == "without_link":
         Event.objects.filter(pk=open_event.pk).update(visibility=Event.Visibility.PUBLIC)
     headers = {} if case == "without_link" else {"HTTP_X_EVENT_TOKEN": link.pk}
     sent = send_answers(open_event, form.answers(correct=case != "rejected"), **headers)
@@ -295,3 +296,83 @@ def test_the_invitation_notice_goes_out_once_at_the_click(open_event: Event, lin
 
     assert confirm_from_email(EMAIL).status_code == 200
     assert notices.count() == 1
+
+
+@pytest.mark.parametrize("answer", ["no", "maybe"])
+@pytest.mark.parametrize("change", ["banned", "link_ended_and_banned"])
+def test_a_yes_can_always_be_changed_at_the_click(
+    open_event: Event, link: EventToken, answer: t.Literal["no", "maybe"], change: str
+) -> None:
+    OrganizationQuestionnaire.objects.all().delete()
+    EventToken.objects.filter(pk=link.pk).update(max_uses=0)
+    assert guest_rsvp(EMAIL, open_event, link=link.pk).status_code == 200
+    assert confirm_from_email(EMAIL).status_code == 200
+    mail.outbox.clear()
+    assert guest_rsvp(EMAIL, open_event, answer, link=link.pk).status_code == 200
+    organization = open_event.organization
+    Blacklist.objects.create(organization=organization, email=EMAIL, created_by=organization.owner)
+    if change == "link_ended_and_banned":
+        EventToken.objects.filter(pk=link.pk).update(expires_at=timezone.now() - timedelta(minutes=1))
+
+    response = confirm_from_email(EMAIL)
+
+    assert response.status_code == 200, response.content
+    assert EventRSVP.objects.get(event=open_event).status == answer
+
+
+def test_a_banned_person_gets_the_reason_at_the_click(open_event: Event, link: EventToken) -> None:
+    OrganizationQuestionnaire.objects.all().delete()
+    assert guest_rsvp(EMAIL, open_event, link=link.pk).status_code == 200
+    organization = open_event.organization
+    Blacklist.objects.create(organization=organization, email=EMAIL, created_by=organization.owner)
+
+    response = confirm_from_email(EMAIL)
+
+    assert response.status_code == 400
+    assert response.json()["allowed"] is False
+    assert not EventRSVP.objects.exists()
+
+
+def test_the_database_does_not_check_the_stored_link(
+    open_event: Event,
+    form: Form,
+    link: EventToken,
+    send_answers: t.Callable[..., Sent],
+    click: t.Callable[[str], t.Any],
+) -> None:
+    """Staff can delete the link while the guest confirms: the row then names a link that is gone."""
+    sent = send_answers(open_event, form.answers(), HTTP_X_EVENT_TOKEN=link.pk)
+    assert click(sent.token).status_code == 200
+    EventQuestionnaireSubmission.objects.update(guest_link_id="gone")
+
+    connection.check_constraints()
+
+    for body in _result_email(RevelUser.objects.get(email=EMAIL)):
+        assert "?et=" not in body
+
+
+@pytest.mark.parametrize("path", ["rsvp", "private_tier"])
+def test_the_link_in_the_result_email_gives_the_place_on_a_public_page(
+    open_event: Event,
+    form: Form,
+    link: EventToken,
+    send_answers: t.Callable[..., Sent],
+    click: t.Callable[[str], t.Any],
+    path: str,
+) -> None:
+    """Everybody can open the page, but the RSVP needs the invitation, or the tier does."""
+    event_type = Event.EventType.PRIVATE if path == "rsvp" else Event.EventType.PUBLIC
+    Event.objects.filter(pk=open_event.pk).update(visibility=Event.Visibility.PUBLIC, event_type=event_type)
+    if path == "private_tier":
+        _prepare(open_event, "free_ticket")
+        TicketTier.objects.filter(name="Free").update(visibility=TicketTier.Visibility.PRIVATE)
+    open_event.refresh_from_db()
+    sent = send_answers(open_event, form.answers(), HTTP_X_EVENT_TOKEN=link.pk)
+    assert click(sent.token).status_code == 200
+
+    text, _html = _result_email(RevelUser.objects.get(email=EMAIL))
+    found = re.search(r"\?et=([\w-]+)", text)
+    assert found is not None
+    mail.outbox.clear()
+    assert _attend(open_event, path, EMAIL, found[1]).status_code == 200
+    assert confirm_from_email(EMAIL).status_code == 200

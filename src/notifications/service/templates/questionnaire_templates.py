@@ -64,7 +64,7 @@ class QuestionnaireEvaluationTemplate(NotificationTemplate):
         delete_url = delete_url_for_submission(submission_id) if submission_id else None
         template_context = {**self._get_template_context(notification), "delete_answers_url": delete_url}
         context = template_context["context"]
-        # An approved guest has no account that opens a private event: the email link carries the invitation.
+        # An approved guest has no account that holds the invitation: the email link carries it.
         if notification.user.guest and context.get("evaluation_status") == "APPROVED" and context.get("event_url"):
             link = invitation_link_for_submission(UUID(str(submission_id))) if submission_id else None
             if link:

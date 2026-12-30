@@ -185,6 +185,7 @@ class EventQuestionnaireSubmission(TimeStampedModel):
         null=True,
         blank=True,
         editable=False,
+        db_constraint=False,  # staff can delete the link while a guest confirms: neither of them must fail
         related_name="+",
         help_text="The invitation link that a guest sent the answers with. The result email uses it (#2118).",
     )

@@ -200,9 +200,9 @@ def _claim_carried_link(
     if not event_token_id:
         return
     claim_invitation_link(user, event, models.EventToken.objects.filter(pk=event_token_id).first())
-    link = get_event_token(event_token_id)
-    allowed_ids = [event.pk] if link is not None and link.event_id == event.pk else None
-    visible = models.Event.objects.for_user(user, include_past=True, allowed_ids=allowed_ids)
+    if get_event_token(event_token_id) is not None:
+        return  # still valid, as at the request: the other rules decide
+    visible = models.Event.objects.for_user(user, include_past=True)
     seen_tiers = models.TicketTier.objects.for_visible_event(event, user).filter(pk__in=tier_ids)
     if visible.filter(pk=event.pk).exists() and set(tier_ids) <= set(seen_tiers.values_list("pk", flat=True)):
         return
@@ -778,7 +778,10 @@ def confirm_guest_action(
     if isinstance(payload, schema.GuestRSVPJWTPayloadSchema):
         # Handle RSVP confirmation
         event = get_object_or_404(models.Event, id=payload.event_id)
-        _claim_carried_link(user, event, payload.event_token_id)
+        said_yes = models.EventRSVP.objects.filter(event=event, user=user, status=models.EventRSVP.RsvpStatus.YES)
+        # A person who said yes can always change the answer, also when the link has ended.
+        if payload.answer == "yes" or not said_yes.exists():
+            _claim_carried_link(user, event, payload.event_token_id)
 
         # Re-check eligibility (event state may have changed)
         manager = EventManager(user, event)
