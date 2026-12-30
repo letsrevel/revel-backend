@@ -45,6 +45,7 @@ from events.exceptions import (
     EventHasTicketsError,
     EventRefundsStartedError,
     GuestActionError,
+    GuestQuestionnaireError,
     InvalidPeriodError,
     InvalidResourceStateError,
     InvalidStripeWebhookSignatureError,
@@ -87,6 +88,7 @@ from events.schema import (
     CheckboxErrorSchema,
     CheckInWindowErrorSchema,
     GuestActionErrorSchema,
+    GuestQuestionnaireErrorSchema,
     InvitationRequiredErrorSchema,
     MembershipApprovalRefusedSchema,
     MembershipPaymentEditRefusedSchema,
@@ -191,6 +193,29 @@ def handle_guest_action_error(request: HttpRequest, exc: Exception | t.Type[Exce
         status=400,
         data=GuestActionErrorSchema(detail=str(error.message), code=error.code).model_dump(mode="json"),
     )
+
+
+def handle_guest_questionnaire_error(request: HttpRequest, exc: Exception | t.Type[Exception]) -> Response:
+    """Render a refusal of the questionnaire answers of a guest with its ``code`` (#2118).
+
+    Args:
+        request: The current HTTP request (unused; required by the handler signature).
+        exc: The raised ``GuestQuestionnaireError`` subclass.
+
+    Returns:
+        Response: A 400 response shaped like ``GuestQuestionnaireErrorSchema``.
+    """
+    error = t.cast(GuestQuestionnaireError, exc)
+    body = GuestQuestionnaireErrorSchema(
+        detail=error.detail if error.detail is not None else str(error.message),
+        code=error.code,
+        questionnaire_id=error.questionnaire_id,
+        questionnaire_name=error.questionnaire_name,
+        event_name=error.event_name,
+        event_slug=error.event_slug,
+        organization_slug=error.organization_slug,
+    )
+    return Response(status=400, data=body.model_dump(mode="json"))
 
 
 def handle_checkbox_error(request: HttpRequest, exc: Exception | t.Type[Exception]) -> Response:
@@ -467,6 +492,8 @@ HANDLERS: dict[type[Exception], ExceptionHandler] = {
     # Guest refusals the FE renders as CTAs → 400 with a stable ``code`` (#905).
     # MRO covers GuestAccountExistsError and GuestCartTooLargeError.
     GuestActionError: handle_guest_action_error,
+    # The answers of a guest to admission questionnaires (#2118). MRO covers the subclasses.
+    GuestQuestionnaireError: handle_guest_questionnaire_error,
     # The person of a ticket (#2072). MRO: the specific classes win over the 400 of the base class.
     DayMemberError: make_day_member_handler(400),
     DayMemberLimitError: make_day_member_handler(429),

@@ -33,7 +33,8 @@ class EventPublicGuestQuestionnaireController(EventPublicBaseController):
         ``open`` tells you if a guest can send answers now. An unknown or hidden event gives 404.
         An invitation link that has ended gives 410.
         """
-        return guest_questionnaires.list_for_event(self.get_one(event_id))
+        event = self.get_one(event_id)
+        return guest_questionnaires.list_for_event(event, event_token=self.get_event_token())
 
     @route.post(
         "/{uuid:event_id}/questionnaires/public",

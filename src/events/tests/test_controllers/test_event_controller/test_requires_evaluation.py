@@ -44,7 +44,7 @@ def no_eval_questionnaire(organization: Organization, public_event: Event) -> Qu
     return q
 
 
-@patch("events.controllers.event_public.attendance.evaluate_questionnaire_submission.delay")
+@patch("events.service.event_questionnaire_service.evaluate_questionnaire_submission.delay")
 def test_submit_no_eval_questionnaire_skips_evaluation_task(
     mock_evaluate_task: MagicMock,
     nonmember_client: Client,

@@ -342,12 +342,37 @@ class SubmissionService:
         ]
         FreeTextAnswer.objects.bulk_create(ft_answers)
 
+    def validate(
+        self, submission_schema: QuestionnaireSubmissionSchema
+    ) -> tuple[
+        dict[UUID, MultipleChoiceQuestion],
+        dict[UUID, FreeTextQuestion],
+        dict[UUID, FileUploadQuestion],
+    ]:
+        """Check the answers against the questionnaire. It writes nothing.
+
+        Args:
+            submission_schema: The submission data.
+
+        Returns:
+            The multiple-choice, free-text and file-upload questions by id.
+
+        Raises:
+            CrossQuestionnaireSubmissionError: If answers reference questions from another questionnaire.
+            DisallowedMultipleAnswersError: If a single-answer question gets more than one option.
+            MissingMandatoryAnswerError: If mandatory applicable questions are not answered (READY only).
+        """
+        mc_questions, ft_questions, fu_questions = self._collect_all_questions()
+        self._validate_submission(submission_schema, mc_questions, ft_questions, fu_questions)
+        return mc_questions, ft_questions, fu_questions
+
     @transaction.atomic
     def submit(
         self,
         user: RevelUser,
         submission_schema: QuestionnaireSubmissionSchema,
         source_event: SubmissionSourceEventMetadata | None = None,
+        guest_batch: str | None = None,
     ) -> QuestionnaireSubmission:
         """Perform a questionnaire submission.
 
@@ -355,14 +380,16 @@ class SubmissionService:
             user: The user submitting the questionnaire.
             submission_schema: The submission data.
             source_event: Optional event context metadata (stored in submission.metadata).
+            guest_batch: Id of the request of a guest that sent these answers (stored in submission.metadata).
         """
-        mc_questions, ft_questions, fu_questions = self._collect_all_questions()
-        self._validate_submission(submission_schema, mc_questions, ft_questions, fu_questions)
+        mc_questions, ft_questions, fu_questions = self.validate(submission_schema)
 
         # Build metadata dict if source_event is provided
-        metadata: dict[str, SubmissionSourceEventMetadata] | None = None
+        metadata: dict[str, t.Any] | None = None
         if source_event:
             metadata = {"source_event": source_event}
+        if guest_batch:
+            metadata = {**(metadata or {}), "guest_batch": guest_batch}
 
         status = submission_schema.status
 
@@ -505,7 +532,12 @@ class SubmissionService:
         self, submission_id: UUID, payload: EvaluationCreateSchema, evaluator: RevelUser
     ) -> QuestionnaireEvaluation:
         """Create or update an evaluation for a submission."""
-        submission = get_object_or_404(QuestionnaireSubmission, id=submission_id, questionnaire=self.questionnaire)
+        # The row lock: a delete of the answers runs before or after this write, not during it.
+        submission = get_object_or_404(
+            QuestionnaireSubmission.objects.select_for_update(of=("self",)),
+            id=submission_id,
+            questionnaire=self.questionnaire,
+        )
 
         evaluation, created = QuestionnaireEvaluation.objects.update_or_create(
             submission=submission,

@@ -267,6 +267,67 @@ class GuestCartTooLargeError(GuestActionError):
     message = _("Your cart is too large for guest checkout. Please log in or split your purchase.")
 
 
+class GuestQuestionnaireErrorCode(str, enum.Enum):
+    """Stable codes for a refusal. The frontend uses the code, not the translated ``detail``."""
+
+    CLOSED = "guest_questionnaires_closed"
+    DEADLINE = "guest_questionnaires_deadline_passed"
+    EXPIRED = "guest_questionnaires_expired"
+    REFUSED = "guest_questionnaire_refused"
+
+
+class GuestQuestionnaireError(Exception):
+    """Base for a refusal of the questionnaire answers of a guest (#2118)."""
+
+    code: t.ClassVar[GuestQuestionnaireErrorCode]
+    message: t.ClassVar["StrPromise"]
+
+    def __init__(
+        self,
+        detail: str | None = None,
+        *,
+        questionnaire_id: UUID | None = None,
+        questionnaire_name: str | None = None,
+    ) -> None:
+        """Carry an own translated text and the questionnaire that the refusal is about."""
+        self.detail = detail
+        self.questionnaire_id = questionnaire_id
+        self.questionnaire_name = questionnaire_name
+        # The confirm route sets these, so the page can link back to the event.
+        self.event_name: str | None = None
+        self.event_slug: str | None = None
+        self.organization_slug: str | None = None
+        super().__init__()
+
+
+class GuestQuestionnairesClosedError(GuestQuestionnaireError):
+    """The event does not take the answers of guests now."""
+
+    code = GuestQuestionnaireErrorCode.CLOSED
+    message = _("Guests cannot answer the questionnaires of this event at this time.")
+
+
+class GuestQuestionnaireDeadlineError(GuestQuestionnaireError):
+    """The application deadline of the event has passed."""
+
+    code = GuestQuestionnaireErrorCode.DEADLINE
+    message = _("The application deadline has passed.")
+
+
+class GuestQuestionnaireExpiredError(GuestQuestionnaireError):
+    """The answers behind a confirmation link are gone."""
+
+    code = GuestQuestionnaireErrorCode.EXPIRED
+    message = _("This link has expired. Please send your answers again.")
+
+
+class GuestQuestionnaireRefusedError(GuestQuestionnaireError):
+    """One questionnaire does not take these answers. ``detail`` says why."""
+
+    code = GuestQuestionnaireErrorCode.REFUSED
+    message = _("Questionnaire not found for this event.")
+
+
 class CheckboxErrorCode(str, enum.Enum):
     """Stable discriminators for refused checkbox answers (#2071). Renaming a value is a breaking change."""
 

@@ -1,5 +1,6 @@
 """Schemas for the admission questionnaires that guests answer without an account (#2118)."""
 
+import typing as t
 from collections import Counter
 from enum import Enum
 from uuid import UUID
@@ -8,6 +9,7 @@ from ninja import Schema
 from pydantic import Field, model_validator
 from pydantic_core import PydanticCustomError
 
+from events.exceptions import GuestQuestionnaireErrorCode as GuestQuestionnaireErrorCode
 from questionnaires.schema import QuestionnaireAnswersSchema
 
 from .guest_checkout import GuestUserDataSchema
@@ -15,6 +17,13 @@ from .guest_checkout import GuestUserDataSchema
 
 class GuestQuestionnaireAnswersSchema(QuestionnaireAnswersSchema):
     """The answers of a guest to one questionnaire. Guests cannot send files."""
+
+    @model_validator(mode="after")
+    def ensure_unique_options(self) -> t.Self:
+        """Each option of a question comes only once."""
+        if any(len(answer.options_id) != len(set(answer.options_id)) for answer in self.multiple_choice_answers):
+            raise PydanticCustomError("duplicate_options", "Each option must be sent only once.")
+        return self
 
 
 class GuestQuestionnaireRequestSchema(GuestUserDataSchema):
@@ -45,21 +54,16 @@ class GuestQuestionnaireListSchema(Schema):
     questionnaires: list[GuestQuestionnaireItemSchema]
 
 
-class GuestQuestionnaireErrorCode(str, Enum):
-    """Stable codes for a refusal. The frontend uses the code, not the translated ``detail``."""
-
-    CLOSED = "guest_questionnaires_closed"
-    DEADLINE = "guest_questionnaires_deadline_passed"
-    EXPIRED = "guest_questionnaires_expired"
-    REFUSED = "guest_questionnaire_refused"
-
-
 class GuestQuestionnaireErrorSchema(Schema):
     """Refusal body with a stable ``code``."""
 
     detail: str
     code: GuestQuestionnaireErrorCode
     questionnaire_id: UUID | None = None
+    event_name: str | None = None
+    event_slug: str | None = None
+    organization_slug: str | None = None
+    questionnaire_name: str | None = None
 
 
 class GuestTokenSchema(Schema):

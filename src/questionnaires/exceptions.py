@@ -31,6 +31,10 @@ class QuestionIntegrityError(QuestionnaireException):
     """Raised when a question's integrity is compromised."""
 
 
+class SubmissionDeletedError(QuestionnaireException):
+    """Raised when a submission or its answers are deleted before its evaluation is written."""
+
+
 class SubmissionInDraftError(QuestionnaireException):
     """Raised when a submission is in draft mode and an evaluation is triggered."""
 

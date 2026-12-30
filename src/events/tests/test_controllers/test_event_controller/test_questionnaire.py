@@ -68,7 +68,7 @@ def test_get_nonexistent_questionnaire_fails(nonmember_client: Client, public_ev
 
 
 @pytest.mark.django_db(transaction=True)
-@patch("events.controllers.event_public.attendance.evaluate_questionnaire_submission.delay")
+@patch("events.service.event_questionnaire_service.evaluate_questionnaire_submission.delay")
 def test_submit_questionnaire_success_no_auto_eval(
     mock_evaluate_task: MagicMock,
     nonmember_client: Client,
@@ -106,7 +106,7 @@ def test_submit_questionnaire_success_no_auto_eval(
 
 
 @pytest.mark.django_db(transaction=True)
-@patch("events.controllers.event_public.attendance.evaluate_questionnaire_submission.delay")
+@patch("events.service.event_questionnaire_service.evaluate_questionnaire_submission.delay")
 def test_submit_questionnaire_success_with_auto_eval(
     mock_evaluate_task: MagicMock,
     nonmember_client: Client,
@@ -289,7 +289,7 @@ def test_submit_questionnaire_after_deadline_with_token_claimed_waiver(
     assert QuestionnaireSubmission.objects.count() == 1
 
 
-@patch("events.controllers.event_public.attendance.evaluate_questionnaire_submission.delay")
+@patch("events.service.event_questionnaire_service.evaluate_questionnaire_submission.delay")
 def test_submit_questionnaire_succeeds_before_deadline(
     mock_evaluate_task: MagicMock,
     nonmember_client: Client,
@@ -318,7 +318,7 @@ def test_submit_questionnaire_succeeds_before_deadline(
     assert QuestionnaireSubmission.objects.count() == 1
 
 
-@patch("events.controllers.event_public.attendance.evaluate_questionnaire_submission.delay")
+@patch("events.service.event_questionnaire_service.evaluate_questionnaire_submission.delay")
 def test_submit_questionnaire_succeeds_without_deadline_when_event_in_future(
     mock_evaluate_task: MagicMock,
     nonmember_client: Client,
@@ -346,7 +346,7 @@ def test_submit_questionnaire_succeeds_without_deadline_when_event_in_future(
     assert QuestionnaireSubmission.objects.count() == 1
 
 
-@patch("events.controllers.event_public.attendance.evaluate_questionnaire_submission.delay")
+@patch("events.service.event_questionnaire_service.evaluate_questionnaire_submission.delay")
 def test_submit_questionnaire_fails_when_event_start_passed(
     mock_evaluate_task: MagicMock,
     nonmember_client: Client,
