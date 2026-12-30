@@ -14,7 +14,7 @@ Release authors: a release that the previous release's code cannot run against n
 - The attendee export shows how each attendee answered the checkboxes of the event and of the ticket tier (#2085).
   - Each different text has its own column, with "Accepted", "Not accepted" or "No answer".
   - A new sheet, "Checkboxes", has the full texts.
-  - On a group ticket, only the row of the buyer has the answers.
+  - On a group ticket, only one row of the group has the answers.
   - The file does not change for an event without stored answers.
 
 ### Changed
