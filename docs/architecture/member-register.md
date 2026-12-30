@@ -243,7 +243,7 @@ The row stays after a deletion, without name and email. It marks the ticket as "
 1. **Checkout.** A cart item can have `day_member: {full_name, email}`. The item cannot have `guest_name` too (422). The person's name satisfies `require_ticket_names`.
 2. **One own ticket.** The buyer can hold at most one ticket without a person on the tier. Series pass tickets do not count.
 3. **Email.** The task `events.send_day_member_email` sends it when the ticket is ACTIVE. That is after the online payment, after staff confirm an offline payment, or after a guest confirms. A PENDING ticket sends nothing.
-4. **Frozen texts.** The queueing step stores the required boxes of the event and the tier. A later edit changes nothing for this person. If a lost email is queued again, the step stores the current boxes again. The page and the register use the texts of the last email. Optional boxes are not shown and not recorded.
+4. **Frozen texts.** The queueing step stores the required boxes of the event and the tier. A later edit changes nothing for this person. If a lost email is queued again, the step stores the current boxes again. The page shows them at once, and the new email has the same texts. The check-in writes no membership before that email is sent, so the register gets the texts of the last email for that ticket. Optional boxes are not shown and not recorded.
    - The email and the page name the buyer. A guest without a name is named by their email address, but not in the subject. It is read from the account each time and not stored on the row. An account without a name, or an erased account, is "the person who bought the ticket".
    - The PDF, the passes and the cancellation email do not name the buyer.
 5. **Page.** The email links to `/day-member-pass?token=`. `GET /day-member-pass` shows the QR code, the data and the texts. It changes nothing, so a mail scanner can open it. The page and the files show an address for attendees only while the ticket is ACTIVE or CHECKED_IN.
@@ -252,7 +252,7 @@ The row stays after a deletion, without name and email. It marks the ticket as "
 
 The record has `acceptance_method`, `accepted_at` (the check-in time) and a copy of the frozen texts. The register shows **no questionnaire answers** for the other people. Only the buyer answers a questionnaire. Use a required checkbox if the persons must accept something.
 
-Two tickets for other people with the same address, event and tier give one register entry. The entry of a ticket that the person bought does not count, because a cancellation can still revoke it.
+Two tickets for other people with the same address, event and tier give one register entry. It keeps the texts of the ticket that was checked in first. The entry of a ticket that the person bought does not count, because a cancellation can still revoke it.
 
 **No change of person.** The person of a ticket cannot be changed or corrected. After a deletion the ticket has no person. With a wrong address, the buyer's copy and the name check at the door still work.
 
