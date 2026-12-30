@@ -16,7 +16,7 @@ from common.utils import render_plain_text
 from notifications.enums import MANDATORY_TYPES, TRANSACTIONAL_TYPES, DeliveryChannel, NotificationType
 from notifications.models import Notification, NotificationPreference
 from notifications.service.preferences import get_or_create_preferences
-from notifications.utils import drop_gfm_tilde_escape, map_outside_code_spans
+from notifications.utils import drop_gfm_tilde_escape, format_datetime, map_outside_code_spans
 
 logger = structlog.get_logger(__name__)
 
@@ -30,7 +30,7 @@ class DigestNotification(t.TypedDict):
     title: str
     body: str
     notification_type: str
-    created_at: datetime
+    created_at_formatted: str
     context: dict[str, t.Any]
     url: str
 
@@ -152,7 +152,7 @@ class NotificationDigest:
                     "title": display_title,
                     "body": notif.body or "",
                     "notification_type": notif_type,
-                    "created_at": notif.created_at,
+                    "created_at_formatted": format_datetime(timezone.localtime(notif.created_at), "short"),
                     "context": notif.context,
                     "url": _build_notification_url(notif.context, frontend_base_url),
                 }

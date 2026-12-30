@@ -36,10 +36,10 @@ logger = structlog.get_logger(__name__)
 def default_date_format() -> str:
     """Return the translated default format for user-facing dates, resolved under the active language.
 
-    English: "Friday, February 6, 2026 at 7:00 PM CET". Locales translate the msgid to their own
-    word order and 24h clock (Django date-format characters).
+    English: "Friday, 6 February 2026 at 19:00 CET". Locales translate the msgid to their own
+    word order (Django date-format characters).
     """
-    return pgettext("datetime format", "l, F j, Y \\a\\t g:i A T")
+    return pgettext("datetime format", "l, j F Y \\a\\t H:i T")
 
 
 def get_user_timezone(user: "RevelUser") -> ZoneInfo | None:
@@ -220,7 +220,7 @@ def get_invitation_message(display_name: str, event: "models.Event") -> str:
             "user_name": display_name,
             "event_name": event.name,
             "organization_name": event.organization.name,
-            "event_date": format_event_datetime(event.start, event, fmt="F j, Y") if event.start else "",
+            "event_date": format_event_datetime(event.start, event, fmt=pgettext("date format", "j F Y")) if event.start else "",
         }
 
         def _substitute(match: re.Match[str]) -> str:

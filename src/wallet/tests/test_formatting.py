@@ -143,74 +143,74 @@ class TestFormatDateCompact:
         """Should format date with time but without year."""
         dt = datetime(2025, 1, 3, 19, 0, 0)
         result = format_date_compact(dt)
-        assert result == "Jan 3, 19:00"
+        assert result == "3 Jan, 19:00"
 
     def test_format_single_digit_day(self) -> None:
         """Should not pad single-digit days."""
         dt = datetime(2025, 12, 5, 8, 30, 0)
         result = format_date_compact(dt)
-        assert result == "Dec 5, 08:30"
+        assert result == "5 Dec, 08:30"
 
     def test_format_double_digit_day(self) -> None:
         """Should handle double-digit days."""
         dt = datetime(2025, 7, 25, 20, 45, 0)
         result = format_date_compact(dt)
-        assert result == "Jul 25, 20:45"
+        assert result == "25 Jul, 20:45"
 
     def test_converts_to_timezone(self) -> None:
         """Should convert UTC datetime to event timezone."""
         dt = datetime(2025, 1, 3, 18, 0, 0, tzinfo=ZoneInfo("UTC"))
         result = format_date_compact(dt, tz=ZoneInfo("Europe/Vienna"))
         # 18:00 UTC = 19:00 CET
-        assert result == "Jan 3, 19:00"
+        assert result == "3 Jan, 19:00"
 
     def test_no_conversion_without_tz(self) -> None:
         """Should not convert when tz is None."""
         dt = datetime(2025, 1, 3, 18, 0, 0, tzinfo=ZoneInfo("UTC"))
         result = format_date_compact(dt)
-        assert result == "Jan 3, 18:00"
+        assert result == "3 Jan, 18:00"
 
 
 class TestFormatDateFull:
     """Tests for format_date_full function."""
 
     def test_format_am(self) -> None:
-        """Should format morning times with AM."""
+        """Should format morning times with a 24-hour clock."""
         dt = datetime(2025, 1, 3, 7, 0, 0)
         result = format_date_full(dt)
-        assert result == "Jan 03, 2025 07:00 AM"
+        assert result == "3 Jan 2025, 07:00"
 
     def test_format_pm(self) -> None:
-        """Should format afternoon times with PM."""
+        """Should format afternoon times in the evening."""
         dt = datetime(2025, 1, 3, 19, 0, 0)
         result = format_date_full(dt)
-        assert result == "Jan 03, 2025 07:00 PM"
+        assert result == "3 Jan 2025, 19:00"
 
     def test_format_noon(self) -> None:
         """Should format noon correctly."""
         dt = datetime(2025, 6, 15, 12, 0, 0)
         result = format_date_full(dt)
-        assert result == "Jun 15, 2025 12:00 PM"
+        assert result == "15 Jun 2025, 12:00"
 
     def test_format_midnight(self) -> None:
         """Should format midnight correctly."""
         dt = datetime(2025, 6, 15, 0, 0, 0)
         result = format_date_full(dt)
-        assert result == "Jun 15, 2025 12:00 AM"
+        assert result == "15 Jun 2025, 00:00"
 
     def test_converts_to_timezone(self) -> None:
         """Should convert UTC datetime to event timezone."""
         dt = datetime(2025, 1, 3, 18, 0, 0, tzinfo=ZoneInfo("UTC"))
         result = format_date_full(dt, tz=ZoneInfo("Europe/Vienna"))
         # 18:00 UTC = 19:00 CET
-        assert result == "Jan 03, 2025 07:00 PM"
+        assert result == "3 Jan 2025, 19:00"
 
     def test_negative_offset_timezone(self) -> None:
         """Should handle negative offset timezones correctly."""
         dt = datetime(2025, 1, 3, 18, 0, 0, tzinfo=ZoneInfo("UTC"))
         result = format_date_full(dt, tz=ZoneInfo("America/New_York"))
         # 18:00 UTC = 13:00 EST
-        assert result == "Jan 03, 2025 01:00 PM"
+        assert result == "3 Jan 2025, 13:00"
 
 
 class TestFormatPrice:
