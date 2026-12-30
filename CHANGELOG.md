@@ -37,6 +37,11 @@ Release authors: a release that the previous release's code cannot run against n
 - `GET /my-status` shows a remaining ticket to a person with a waitlist offer only on the tiers that the checkout sells them (#2048).
 - The ticket tier list no longer marks a best-available tier of a standing sector as open to a person with a waitlist offer (#2048).
 - Exports no longer fail when a text contains characters that a spreadsheet cannot store (#2085).
+- A listing on an outside platform now uses the venue capacity (#2042).
+  - A ticket type without its own quantity gets the lower of the event maximum and the venue capacity.
+  - An event with a venue capacity and no maximum can now list such a ticket type.
+- A resume of an outside listing no longer puts a ticket type on sale that Revel does not list there (#2086).
+- The AI assistant preview for an event change mentions notifications only for changes that send them (#2016).
 
 ## [3.39.1] - 2026-12-30
 
