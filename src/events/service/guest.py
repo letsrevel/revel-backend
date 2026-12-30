@@ -22,7 +22,12 @@ from events.models.checkbox import CheckboxAnswer
 from events.schema.checkbox import CheckboxAnswerInput
 from events.service import checkbox_service, guest_checkbox_service, guest_pronouns
 from events.service import day_member_guest_store as person_store
-from events.service.event_manager import EventManager, UserIsIneligibleError, assert_event_takes_rsvps
+from events.service.event_manager import (
+    EventManager,
+    StoredAnswers,
+    UserIsIneligibleError,
+    assert_event_takes_rsvps,
+)
 
 # ``X as X``: explicit re-exports, for the callers that reach the token functions through this module.
 from events.service.guest_tokens import create_guest_rsvp_token as create_guest_rsvp_token
@@ -53,19 +58,14 @@ def _request_language() -> str:
     return str(settings.LANGUAGE_CODE)
 
 
-def get_or_create_guest_user(email: str, first_name: str = "", last_name: str = "", pronouns: str = "") -> RevelUser:
-    """Get existing guest user or create a new one.
+def assert_guest_address_allowed(email: str) -> RevelUser | None:
+    """Check that a guest action can use this address. It writes nothing.
 
     Args:
         email: User's email address
-        first_name: User's first name
-        last_name: User's last name
-        pronouns: User's pronouns. Only a new guest gets them.
 
     Returns:
-        Guest user instance. A new guest's ``language`` is the request's active language so the
-        Celery confirmation email (which has no request) renders in it; an existing guest's is
-        never overwritten (anonymous endpoint).
+        The guest account of the address, or None when the address has no account.
 
     Raises:
         GuestAccountExistsError: 400 with ``code`` if a non-guest user with this email exists.
@@ -86,6 +86,44 @@ def get_or_create_guest_user(email: str, first_name: str = "", last_name: str = 
     existing_user = RevelUser.objects.filter(email__iexact=email).first()
 
     if existing_user is None:
+        return None
+
+    if not existing_user.guest:
+        # Non-guest user exists, reject
+        logger.warning("guest_user_creation_blocked_existing_account", user_id=str(existing_user.id))
+        raise GuestAccountExistsError()
+
+    # A deactivated (e.g. banned) guest must not get a fresh confirmation link or a hold.
+    if not existing_user.is_active:
+        logger.warning("guest_user_creation_blocked_inactive_account", user_id=str(existing_user.id))
+        raise HttpError(403, str(BAN_ERROR_MESSAGE))
+
+    return existing_user
+
+
+def get_or_create_guest_user(email: str, first_name: str = "", last_name: str = "", pronouns: str = "") -> RevelUser:
+    """Get existing guest user or create a new one.
+
+    Args:
+        email: User's email address
+        first_name: User's first name
+        last_name: User's last name
+        pronouns: User's pronouns. Only a new guest gets them.
+
+    Returns:
+        Guest user instance. A new guest's ``language`` is the request's active language so the
+        Celery confirmation email (which has no request) renders in it; an existing guest's is
+        never overwritten (anonymous endpoint).
+
+    Raises:
+        GuestAccountExistsError: 400 with ``code`` if a non-guest user with this email exists.
+        HttpError: 403 if the email is globally banned or the existing guest account is inactive.
+    """
+    existing_user = assert_guest_address_allowed(email)
+
+    if existing_user is None:
+        # Normalize email to lowercase for case-insensitive matching
+        email = email.lower()
         user = RevelUser.objects.create(
             username=email,
             email=email,
@@ -100,16 +138,6 @@ def get_or_create_guest_user(email: str, first_name: str = "", last_name: str = 
         )
         logger.info("guest_user_created", user_id=str(user.id))
         return user
-
-    if not existing_user.guest:
-        # Non-guest user exists, reject
-        logger.warning("guest_user_creation_blocked_existing_account", user_id=str(existing_user.id))
-        raise GuestAccountExistsError()
-
-    # A deactivated (e.g. banned) guest must not get a fresh confirmation link or a hold.
-    if not existing_user.is_active:
-        logger.warning("guest_user_creation_blocked_inactive_account", user_id=str(existing_user.id))
-        raise HttpError(403, str(BAN_ERROR_MESSAGE))
 
     # Guest user already exists — keep existing names, pronouns (and language) to prevent overwrite by
     # third parties: these endpoints are anonymous, anyone can submit a guest's email.
@@ -274,8 +302,14 @@ def handle_guest_rsvp(
             user = get_or_create_guest_user(email, first_name, last_name, pronouns)
             claim_invitation_link(user, event, event_token)
 
-            # Check eligibility (without creating RSVP yet), for every address alike.
-            manager = EventManager(user, event)
+            # Check eligibility (without creating RSVP yet), for every address alike. The response does not depend on
+            # the stored questionnaire answers. For a "yes" the click on the email link checks them. A "no" or "maybe"
+            # reads them now: its response is always the same, and the email goes out only when it can be saved.
+            if not event.accept_guest_questionnaires:
+                stored = StoredAnswers.IGNORE
+            else:
+                stored = StoredAnswers.DEFER if says_yes else StoredAnswers.READ
+            manager = EventManager(user, event, stored_answers=stored)
             manager.check_eligibility(raise_on_false=True, skip_availability=not says_yes)
             if says_yes:  # also for a repeated "yes": the answer must not show who said yes
                 scope = checkbox_service.CheckboxScope.for_event(event)
@@ -494,8 +528,13 @@ def _check_out_as_guest(
     user = get_or_create_guest_user(email, first_name, last_name, pronouns)
     claim_invitation_link(user, event, event_token)
 
-    # Check eligibility (before validating PWYC/discount to prevent information leakage)
-    manager = EventManager(user, event)
+    # Check eligibility (before validating PWYC/discount to prevent information leakage). The answer does not depend
+    # on the stored questionnaire answers. A cart that is not online checks them at the click on the email link. An
+    # online cart has no such step, so it counts as not answered. Any online tier counts: the cart shape check is later.
+    defers = event.accept_guest_questionnaires and not any(
+        group.tier.payment_method == models.TicketTier.PaymentMethod.ONLINE for group in groups
+    )
+    manager = EventManager(user, event, stored_answers=StoredAnswers.DEFER if defers else StoredAnswers.IGNORE)
     manager.check_eligibility(raise_on_false=True)
 
     # Enforce each tier's purchasable_by rule HERE, so it answers before the discount

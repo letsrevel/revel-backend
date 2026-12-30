@@ -28,7 +28,7 @@ from events.utils.membership_access import is_eligible_status
 from events.utils.waitlist import turn_position
 from questionnaires.models import QuestionnaireSubmission
 
-from .enums import NextStep, Reasons
+from .enums import NextStep, Reasons, StoredAnswers
 from .questionnaire_requirements import QuestionnaireRequirementCheck
 from .types import EventUserEligibility
 
@@ -388,6 +388,9 @@ class QuestionnaireGate(BaseEligibilityGate):
 
     def check(self) -> EventUserEligibility | None:
         """Check if the questionnaires are in order."""
+        # A later check applies these rules; ApplyDeadlineGate asks this gate, so it skips them too.
+        if self.handler.stored_answers is StoredAnswers.DEFER:
+            return None
         # Invitation can waive all questionnaire requirements
         if getattr(self.handler.invitation, "waives_questionnaire", False):
             return None
