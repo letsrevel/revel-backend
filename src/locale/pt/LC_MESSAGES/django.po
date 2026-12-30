@@ -5850,6 +5850,10 @@ msgstr "Este é o último aviso — a lista de espera foi aberta a toda a gente.
 msgid "You've been selected from the waitlist."
 msgstr "Foste selecionado a partir da lista de espera."
 
+msgid "The spot is not reserved for you: the first person to take it gets it."
+msgstr ""
+"A vaga não está reservada para ti: fica com ela a primeira pessoa que a ocupar."
+
 msgid "Claim your spot before"
 msgstr "Garante o teu lugar antes de"
 

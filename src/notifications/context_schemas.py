@@ -602,15 +602,14 @@ class SystemAnnouncementContext(BaseNotificationContext):
 class WaitlistSpotAvailableContext(BaseNotificationContext):
     """Context for WAITLIST_SPOT_AVAILABLE notification.
 
-    Sent when a user is selected in a waitlist batch (Advanced Waitlist
-    Management, issue #2). One notification per offer; the user has until
-    ``expires_at`` to claim their spot via the normal registration flow.
+    Sent in two cases:
 
-    The legacy ``event_location``/``spots_available`` fields are retained as
-    optional for backwards compatibility with the older signal-based
-    dispatcher in ``notifications.signals.waitlist`` (which still emits the
-    full-to-non-full broadcast). New offer-based dispatches populate the
-    per-user fields below instead.
+    - A user gets a waitlist offer. One notification per offer; the user has until
+      ``expires_at`` to claim their spot via the normal registration flow.
+    - A full event gets a free place and Revel makes no offers (``notifications.signals.waitlist``).
+      Everybody on the waitlist who can attend gets it, and the place is not reserved.
+
+    The templates tell the two cases apart by ``offer_id``: only the first one has it.
     """
 
     event_id: str
@@ -620,12 +619,13 @@ class WaitlistSpotAvailableContext(BaseNotificationContext):
     event_url: str
     organization_id: str
     organization_name: str
+    # Only for an offer
     offer_id: t.NotRequired[str]
     expires_at: t.NotRequired[str]  # ISO format, in event TZ
     expires_at_formatted: t.NotRequired[str]  # User-friendly, in event TZ
     time_remaining_formatted: t.NotRequired[str]  # e.g. "in 23 hours"
     is_cutoff_batch: t.NotRequired[bool]
-    # Legacy fields from the broadcast (full → non-full) dispatcher
+    # Only for a free place without an offer
     event_location: t.NotRequired[str]
     spots_available: t.NotRequired[int]
 

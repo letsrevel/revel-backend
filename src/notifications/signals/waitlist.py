@@ -1,6 +1,7 @@
 """Signal handlers for waitlist notifications."""
 
 import typing as t
+from collections import Counter
 
 import structlog
 from django.db import transaction
@@ -95,12 +96,16 @@ def _notify_waitlist(event: Event, spots_available: int) -> None:
     )
 
 
-def _check_and_notify_waitlist(event_id: t.Any, old_count: int | None = None) -> None:
+def _check_and_notify_waitlist(
+    event_id: t.Any, old_count: int | None = None, *, freed: int = 0, freed_tickets: bool = False
+) -> None:
     """Check if event went from full to non-full and notify waitlist.
 
     Args:
         event_id: ID of the event to check
-        old_count: Previous attendee count (before the change)
+        old_count: Previous attendee count (before the change). None after a delete: the current count plus ``freed``.
+        freed: Number of tickets or "yes" answers that a delete removed
+        freed_tickets: Whether these were tickets
     """
     event = Event.objects.select_related("organization", "venue").filter(pk=event_id).first()
 
@@ -129,22 +134,40 @@ def _check_and_notify_waitlist(event_id: t.Any, old_count: int | None = None) ->
     # Calculate current attendee count
     current_count = _calculate_attendee_count(event)
 
-    # If we have old count, check if we went from full to non-full
-    if old_count is not None:
-        was_full = old_count >= capacity
-        is_now_full = current_count >= capacity
+    if old_count is None:
+        # A ticket event counts tickets, another event counts "yes" answers: the other kind of row took no place.
+        old_count = current_count + (freed if freed_tickets == event.requires_ticket else 0)
 
-        # Only notify if we went from full to non-full
-        if was_full and not is_now_full:
-            spots_available = capacity - current_count
-            _notify_waitlist(event, spots_available)
-    else:
-        # If no old count (deletion case), just check if there are spots available now
-        if current_count < capacity:
-            spots_available = capacity - current_count
-            # Only notify if there are actually people on the waitlist
-            if EventWaitList.objects.filter(event=event).exists():
-                _notify_waitlist(event, spots_available)
+    # Only notify if we went from full to non-full
+    if old_count >= capacity > current_count:
+        _notify_waitlist(event, capacity - current_count)
+
+
+def _notify_after_delete(instance: Ticket | EventRSVP, origin: t.Any, failure_event: str, **log_ids: str) -> None:
+    """After commit, notify the waitlist of the event if a delete gave back a place of a full event.
+
+    Django passes the same ``origin`` for each row of one delete (a queryset, or an object whose rows cascade), so
+    the places are counted there: one check and at most one notice for each event, and no query in the delete itself.
+
+    Args:
+        instance: The deleted ticket or RSVP. It took a place.
+        origin: The object or queryset that the delete started from.
+        failure_event: The log event name for a failure.
+        **log_ids: The ids to log with a failure.
+    """
+    # ponytail: separate delete() calls in one transaction are separate checks, each against the final count, so
+    # together they can miss the notice. No code path does that; count per transaction if one is added.
+    holder = instance if origin is None else origin  # no truth test: it would run the query of a queryset
+    freed: Counter[tuple[type, t.Any]] = holder.__dict__.setdefault("_waitlist_places_freed", Counter())
+    key = (type(instance), instance.event_id)
+    freed[key] += 1
+
+    def process_waitlist() -> None:
+        # The first callback takes the total. Each row has one, so a retry after a rollback has one too.
+        if count := freed.pop(key, 0):
+            _check_and_notify_waitlist(instance.event_id, freed=count, freed_tickets=isinstance(instance, Ticket))
+
+    on_commit_independent(process_waitlist, failure_event, **log_ids)
 
 
 def remove_user_from_waitlist(event_id: t.Any, user_id: t.Any) -> None:
@@ -224,15 +247,15 @@ def handle_ticket_waitlist_logic(sender: type[Ticket], instance: Ticket, created
 
 @receiver(post_delete, sender=Ticket)
 def handle_ticket_deletion_waitlist(sender: type[Ticket], instance: Ticket, **kwargs: t.Any) -> None:
-    """Notify waitlist when ticket is deleted and spot becomes available."""
-
-    def process_waitlist() -> None:
-        # For deletions, we don't have the old count, so just check if spots are available
-        _check_and_notify_waitlist(instance.event_id)
-
-    on_commit_independent(
-        process_waitlist, "ticket_waitlist_logic_failed", ticket_id=str(instance.pk), event_id=str(instance.event_id)
-    )
+    """Notify the waitlist when a deleted ticket gave back a place of a full event."""
+    if instance.status != Ticket.TicketStatus.CANCELLED:
+        _notify_after_delete(
+            instance,
+            kwargs.get("origin"),
+            "ticket_waitlist_logic_failed",
+            ticket_id=str(instance.pk),
+            event_id=str(instance.event_id),
+        )
 
 
 # ===== RSVP Signal Handlers =====
@@ -277,12 +300,12 @@ def handle_rsvp_waitlist_logic(sender: type[EventRSVP], instance: EventRSVP, cre
 
 @receiver(post_delete, sender=EventRSVP)
 def handle_rsvp_deletion_waitlist(sender: type[EventRSVP], instance: EventRSVP, **kwargs: t.Any) -> None:
-    """Notify waitlist when RSVP is deleted and spot becomes available."""
-
-    def process_waitlist() -> None:
-        # For deletions, we don't have the old count, so just check if spots are available
-        _check_and_notify_waitlist(instance.event_id)
-
-    on_commit_independent(
-        process_waitlist, "rsvp_waitlist_logic_failed", rsvp_id=str(instance.pk), event_id=str(instance.event_id)
-    )
+    """Notify the waitlist when a deleted "yes" gave back a place of a full event."""
+    if instance.status == EventRSVP.RsvpStatus.YES:
+        _notify_after_delete(
+            instance,
+            kwargs.get("origin"),
+            "rsvp_waitlist_logic_failed",
+            rsvp_id=str(instance.pk),
+            event_id=str(instance.event_id),
+        )

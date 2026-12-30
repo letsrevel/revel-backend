@@ -75,7 +75,7 @@ def test_failing_visibility_dispatch_on_ticket_delete_does_not_skip_the_waitlist
         with django_capture_on_commit_callbacks(execute=True):
             ticket.delete()
 
-    waitlist_check.assert_called_once_with(event_id)
+    waitlist_check.assert_called_once_with(event_id, freed=1, freed_tickets=True)
     assert [c.args[0] for c in log.error.call_args_list] == ["visibility_flags_dispatch_failed"]
 
 
@@ -121,7 +121,7 @@ def test_one_failed_offer_notification_does_not_skip_the_other_offers(
     ):
         notify_task.delay.side_effect = [RuntimeError("broker down"), None]
         with django_capture_on_commit_callbacks(execute=True):
-            waitlist_service._dispatch_offer_notifications([first, second])
+            waitlist_service.dispatch_offer_notifications([first, second])
             notify_task.delay.assert_not_called()  # only after commit
 
     assert [c.args[0] for c in notify_task.delay.call_args_list] == [str(first), str(second)]
