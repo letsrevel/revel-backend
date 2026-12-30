@@ -414,3 +414,21 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - behaviour: the attendee export has the note of a ticket purchase, the note of an RSVP and the pronouns that a guest typed for a ticket. Everyone who can export (`manage_event`) sees them, also without `manage_tickets` or `invite_to_event` (owner decision 2026-12-30, the same rule as for the checkbox answers). An OAuth app can start the export but cannot read its result.
 - boundary: the profile pronouns of an unknown or erased holder in the export, or a note or typed pronouns in an app token response, a webhook, an MCP tool, the ticket PDF or the check-in, is still a bug.
 - reference: `events/service/export/attendee_export.py`, `docs/architecture/exports.md`; #2116, #2117.
+
+## Questionnaire answers of guests: the same answer for every address
+- behaviour: `POST /events/{event_id}/questionnaires/public` answers "check your email" for every address that can use a guest action, also when the person answered before, is approved or rejected, or got 3 emails in 24 h (then no email goes out). A full account gets `guest_account_exists` and a banned address 403, as in the other guest routes (owner decisions 2026-12-30).
+- behaviour: with the event setting on, an anonymous RSVP "yes" or a cart that is not online gets the same answer for every address, and the click on the email link checks the questionnaire. An online cart is refused with "questionnaire missing", also for an approved guest, until the confirmation before a payment exists.
+- behaviour: after the deadline every address is refused, also one whose invitation by email waives the deadline. Only the waiver of the invitation link in the request counts.
+- boundary: any response, status or error of an anonymous request that depends on the stored answers of the address is a bug. So is an online cart that passes on an approval.
+- reference: `events/service/guest_questionnaires.py`, `StoredAnswers` in `events/service/event_manager/enums.py`; #2118.
+
+## Questionnaire answers of guests: the delete link
+- behaviour: the link has no expiry and also works after the guest becomes an account or the event is deleted. It deletes all answers of the person to the questionnaires of that request, later ones too. With `per_event=False` the approval ends on every event. Tickets, RSVPs and member register entries stay.
+- behaviour: a rejected submission keeps its row and verdict without any content, so the attempt limit and the waiting time still count (owner decision 2026-12-30). An approved or pending one is deleted, and the person can answer again.
+- boundary: a GET that deletes, a link that reaches the answers of another person or of another questionnaire, or content that stays on a rejected submission is still a bug.
+- reference: `events/service/guest_questionnaires.py` (`delete_answers`); #2118.
+
+## The questionnaire result always goes to a guest by email
+- behaviour: for a guest, `QUESTIONNAIRE_EVALUATION_RESULT` ignores silence, the email switch, a disabled type and the digest (owner decision 2026-12-30). A guest cannot see the result anywhere else. A suppressed address still gets nothing.
+- boundary: an account that gets it against its settings, or another type that ignores the settings of a guest, is a bug.
+- reference: `GUEST_REQUIRED_EMAIL_TYPES` in `notifications/enums.py`; #2118.
