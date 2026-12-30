@@ -677,6 +677,9 @@ class TicketTier(TimeStampedModel, VisibilityMixin):
         return f"{self.name} for event {self.event.name}"
 
 
+TICKET_NOTE_MAX_LENGTH = 200  # shorter than an RSVP note: the emailed link of a guest cart carries it
+
+
 class Ticket(PreserveTicketNumberMixin, TimeStampedModel):
     """A ticket for a specific user to a specific event."""
 
@@ -707,6 +710,20 @@ class Ticket(PreserveTicketNumberMixin, TimeStampedModel):
         max_length=255,
         blank=True,
         help_text="Name of the ticket holder (may differ from purchasing user).",
+    )
+    guest_pronouns = models.CharField(
+        max_length=100,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="Pronouns that a guest typed at the checkout. Only on the buyer's own ticket (#2117).",
+    )
+    note = models.CharField(
+        max_length=TICKET_NOTE_MAX_LENGTH,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="The buyer's note to the organizer (#2116). The same on every ticket of the purchase.",
     )
     # Snapshot, not input (as MembershipRecord.email): not an EmailField, so full_clean never rejects it.
     holder_email = models.CharField(max_length=254, blank=True, default="", db_default="", editable=False)

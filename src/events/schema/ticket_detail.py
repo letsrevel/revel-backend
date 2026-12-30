@@ -146,6 +146,9 @@ class AdminTicketSchema(ModelSchema):
 
     Venue and sector info comes from tier (tier.venue, tier.sector).
     Only seat is included at ticket level for assigned seating.
+
+    Read ``note`` and ``guest_pronouns`` from the ticket list. They are ``null`` for OAuth app tokens, and on
+    ``GET .../tickets/{ticket_id}``: the door scanner reads that route, and the door does not show them.
     """
 
     user: StaffViewUserSchema
@@ -176,6 +179,10 @@ class AdminTicketSchema(ModelSchema):
     has_checkbox_answers: bool
     # The other person who will use this ticket (#2072); null for the buyer's own ticket and for OAuth app tokens.
     day_member: TicketDayMemberSummarySchema | None = None
+    # The buyer's note, the same on every ticket of the purchase (#2116); "" when there is none.
+    note: str | None = None
+    # As the guest typed them, on the buyer's own ticket only (#2117). The profile is in ``user``, masked as before.
+    guest_pronouns: str | None = None
 
     class Meta:
         model = Ticket
@@ -202,6 +209,16 @@ class AdminTicketSchema(ModelSchema):
         from events.service import day_member_view
 
         return day_member_view.for_staff_list(obj)
+
+    @staticmethod
+    def resolve_note(obj: t.Any, context: t.Any) -> str | None:
+        """Null for OAuth app tokens."""
+        return None if request_uses_app_token((context or {}).get("request")) else obj.note
+
+    @staticmethod
+    def resolve_guest_pronouns(obj: t.Any, context: t.Any) -> str | None:
+        """Null for OAuth app tokens."""
+        return None if request_uses_app_token((context or {}).get("request")) else obj.guest_pronouns
 
     @staticmethod
     def resolve_has_checkbox_answers(obj: t.Any) -> bool:
@@ -276,6 +293,16 @@ class AdminTicketDetailSchema(AdminTicketSchema):
     checkbox_answered_at: AwareDatetime | None = None
     # For the door (#2072): attached by the detail route, null for OAuth app tokens.
     day_member: DoorDayMemberSchema | None = None
+
+    @staticmethod
+    def resolve_note(obj: t.Any) -> None:  # type: ignore[override]
+        """Always null: the door scanner reads this route."""
+        return None
+
+    @staticmethod
+    def resolve_guest_pronouns(obj: t.Any) -> None:  # type: ignore[override]
+        """Always null: the door scanner reads this route."""
+        return None
 
     @staticmethod
     def resolve_day_member(obj: t.Any) -> DoorDayMemberSchema | None:  # type: ignore[override]
