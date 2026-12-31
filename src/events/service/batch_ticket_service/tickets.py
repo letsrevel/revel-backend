@@ -111,7 +111,8 @@ class TicketWriterMixin(BatchTicketContext):
                 unconfirmed_guest=self.unconfirmed_guest,
                 checkbox_acceptance=acceptance,
                 note=self.note,
-                guest_pronouns=pronouns.text if pronouns and pronouns.position == index else "",
+                # ``is_lead`` again: the group size can change between the emailed link and the click.
+                guest_pronouns=pronouns.text if pronouns and is_lead and pronouns.position == index else "",
             )
             if size > 1:
                 if is_lead:

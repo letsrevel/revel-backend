@@ -239,6 +239,22 @@ def test_note_is_dropped_when_notes_are_switched_off_before_the_click(
     assert Ticket.objects.filter(guest_pronouns=TYPED).count() == 1
 
 
+@pytest.mark.parametrize("field", ["note", "pronouns", "first_name", "last_name"])
+def test_a_nul_character_is_refused_before_a_write(
+    notes_event: Event,
+    tiers: dict[str, TicketTier],
+    django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks,
+    field: str,
+) -> None:
+    """PostgreSQL cannot store the character, so without the check the insert fails with a 500."""
+    items = _items(tiers, "online")
+
+    response, _ = _guest_checkout(notes_event, items, django_capture_on_commit_callbacks, **{field: "a\x00b"})
+
+    assert response.status_code == 422, response.content
+    assert not RevelUser.objects.filter(email=EMAIL).exists()
+
+
 # ---- the guest account ----
 
 
@@ -326,6 +342,38 @@ def test_rename_to_another_name_clears_the_pronouns(
 
     ticket.refresh_from_db()
     assert (ticket.guest_name, ticket.guest_pronouns, ticket.note) == (name, kept, NOTE)
+
+
+def test_rename_to_the_same_name_in_another_unicode_form_keeps_the_pronouns(
+    notes_event: Event, free_tier: TicketTier, existing_guest_user: RevelUser
+) -> None:
+    """The two spellings are canonically equal, but case folding splits them when it comes first."""
+    ticket = Ticket.objects.create(
+        event=notes_event,
+        tier=free_tier,
+        user=existing_guest_user,
+        guest_name="\u03b1\u0345\u0301",
+        guest_pronouns=TYPED,
+    )
+
+    ticket_guest_name_service.update_guest_name(ticket, "\u1fb4")
+
+    ticket.refresh_from_db()
+    assert ticket.guest_pronouns == TYPED
+
+
+def test_a_ticket_that_became_a_companion_before_the_click_gets_no_pronouns(
+    notes_event: Event, tiers: dict[str, TicketTier], django_capture_on_commit_callbacks: DjangoCaptureOnCommitCallbacks
+) -> None:
+    """The organizer can change the group size before the first sale, so the position in the link can be old."""
+    items = [{"tier_id": str(tiers["free"].pk), "tickets": [{"guest_name": "Bo"}, {}]}]
+    _, token = _guest_checkout(notes_event, items, django_capture_on_commit_callbacks, pronouns=TYPED)
+    TicketTier.objects.filter(pk=tiers["free"].pk).update(people_per_ticket=2)
+
+    response = _post("confirm_guest_action", {"token": token})
+
+    assert response.status_code == 200, response.content
+    assert sorted(Ticket.objects.values_list("guest_name", "guest_pronouns")) == [("", ""), ("Bo", "")]
 
 
 # ---- the token ----

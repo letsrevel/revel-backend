@@ -9,7 +9,8 @@ if t.TYPE_CHECKING:
 
 def normalized_name(name: str) -> str:
     """The form in which two names are compared: case, spacing and Unicode form do not count."""
-    return unicodedata.normalize("NFC", " ".join(name.split()).casefold())
+    composed = unicodedata.normalize("NFC", " ".join(name.split()))  # first: case folding can split a letter
+    return unicodedata.normalize("NFC", composed.casefold())
 
 
 def missing_profile_fields(user: "RevelUser") -> list[str]:

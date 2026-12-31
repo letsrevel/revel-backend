@@ -12,9 +12,9 @@ from pydantic import EmailStr, Field, StringConstraints, field_validator, model_
 # StripeOnboardingLinkSchema and StripeAccountStatusSchema live in common.schema
 # (shared with accounts/referral). Re-exported here for backwards compatibility.
 from common.country import normalize_country_code
+from common.schema import NoNul, StrippedString, validate_country_code
 from common.schema import StripeAccountStatusSchema as StripeAccountStatusSchema  # noqa: F401, E402
 from common.schema import StripeOnboardingLinkSchema as StripeOnboardingLinkSchema  # noqa: F401, E402
-from common.schema import StrippedString, validate_country_code
 from events.models.ticket import TICKET_NOTE_MAX_LENGTH
 
 from .attribution import AttributionPayloadMixin
@@ -119,7 +119,7 @@ class CheckoutGroupSchema(Schema):
     checkboxes: CheckboxAnswers = []  # the boxes of this tier
 
 
-TicketNoteField = t.Annotated[str, StringConstraints(strip_whitespace=True, max_length=TICKET_NOTE_MAX_LENGTH)]
+TicketNoteField = t.Annotated[str, StringConstraints(strip_whitespace=True, max_length=TICKET_NOTE_MAX_LENGTH), NoNul]
 
 
 class MultiTierCheckoutPayload(AttributionPayloadMixin):

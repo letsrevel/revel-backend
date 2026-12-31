@@ -16,7 +16,7 @@ Release authors: a release that the previous release's code cannot run against n
   - A new sheet, "Checkboxes", has the full texts.
   - On a group ticket, only one row of the group has the answers.
   - The file does not change for an event without stored answers.
-- **A note with a ticket purchase** (#2116).
+- **Ticket notes**: a buyer can add a note to a ticket purchase (#2116).
   - A buyer can send one note to the organizer, with an account or as a guest, for free and paid tickets.
   - The organizer turns it on for each event with the existing setting for RSVP notes, `accept_rsvp_notes`.
   - The note has 200 characters at most.
@@ -24,7 +24,7 @@ Release authors: a release that the previous release's code cannot run against n
   - The organizer sees it in the ticket list, in the notification about the new ticket and in the attendee export.
   - The buyer's privacy export contains it.
   - A deleted account leaves no note on a ticket that stays.
-- **Guests can give their pronouns** with an RSVP or a ticket (#2117).
+- **Guest pronouns**: a guest can give pronouns with an RSVP or a ticket (#2117).
   - They are always optional.
   - A new guest account gets them, and an existing one does not change.
   - The organizer sees them in the ticket list and in the attendee export, on the guest's own ticket.
@@ -37,9 +37,9 @@ Release authors: a release that the previous release's code cannot run against n
   - This applies to emails, notifications, documents and wallet passes.
   - The other languages do not change, except in the notification digest email.
   - The digest now uses the date format of each language, not one US format for all.
-- A guest can put more tickets in one cart when the names have non-Latin letters or emoji.
+- A guest can put more tickets in one cart when the names have non-Latin letters or emoji (#2116).
 - The attendee export has a "Note" column, also for the notes of RSVPs (#2116).
-- Ticket and RSVP notes are shown as plain text on one line in Telegram and in-app messages.
+- Ticket and RSVP notes are shown as plain text on one line in Telegram and in-app messages (#2116).
 
 ### Fixed
 
@@ -59,6 +59,7 @@ Release authors: a release that the previous release's code cannot run against n
   - A new venue capacity, or a delete of the venue, now updates an auto-synced listing of an event that has not ended.
 - A resume of an outside listing no longer puts a ticket type on sale that Revel does not list there (#2086).
 - The AI assistant preview for an event change mentions notifications only for changes that send them (#2016).
+- The name or the pronouns of a guest, or a ticket note, with a NUL character now give `422`, not a server error (#2116).
 
 ## [3.39.1] - 2026-12-30
 

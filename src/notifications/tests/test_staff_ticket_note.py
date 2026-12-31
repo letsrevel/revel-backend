@@ -182,6 +182,26 @@ def test_online_note_survives_a_cancelled_first_ticket(
     assert _notes(owner) == ["Row 1 please"]
 
 
+def test_online_note_survives_a_first_ticket_that_staff_confirmed(
+    note_event: Event,
+    member_user: RevelUser,
+    owner: RevelUser,
+    django_capture_on_commit_callbacks: t.Any,
+) -> None:
+    """A ticket that is active already sends no notification at the payment, so another one carries the note."""
+    tier = _tier(note_event, TicketTier.PaymentMethod.ONLINE, size=1)
+    _buy_online(note_event, tier, member_user, 2, "Row 1 please")
+    TicketTier.objects.filter(pk=tier.pk).update(payment_method=TicketTier.PaymentMethod.OFFLINE)
+    # The webhook takes the payments in pk order: confirm the ticket of the first one.
+    first = Payment.objects.filter(stripe_session_id=SESSION_ID).order_by("pk")[0]
+    with django_capture_on_commit_callbacks(execute=True):
+        ticket_service.confirm_ticket_payment(Ticket.objects.select_related("tier").get(pk=first.ticket_id))
+
+    _pay(django_capture_on_commit_callbacks)
+
+    assert sorted(_notes(owner), key=str) == [None, "Row 1 please"]
+
+
 def test_online_note_is_not_put_on_a_group_companion(
     note_event: Event,
     member_user: RevelUser,

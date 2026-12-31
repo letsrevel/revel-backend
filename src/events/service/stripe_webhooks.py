@@ -345,8 +345,9 @@ class StripeEventHandler(SubscriptionWebhookHandlersMixin, TicketRefundHandlersM
             payment.stripe_payment_intent_id = payment_intent_id
             payment.raw_response = stripe_payload_to_store(payment, raw_response)
             payment.save(update_fields=["status", "stripe_payment_intent_id", "raw_response"])
+            notifies = ticket.status == Ticket.TicketStatus.PENDING and not ticket.is_group_companion
             ticket.status = Ticket.TicketStatus.ACTIVE
-            if not note_marked and not ticket.is_group_companion:
+            if notifies and not note_marked:
                 # Transient: the staff notification of this one ticket carries the buyer's note (#2116).
                 ticket._carries_purchase_note = True  # type: ignore[attr-defined]
                 note_marked = True

@@ -469,7 +469,7 @@ def _handle_ticket_status_change(ticket: Ticket, old_status: str | None) -> None
                 **_build_ticket_created_context(ticket, for_staff=True),
                 "ticket_holder_name": staff_holder_name(ticket),
                 "ticket_holder_email": holder_email(ticket),
-                # Set by the Stripe webhook. A manual confirmation does not repeat the note.
+                # Set by the Stripe webhook. A manual confirmation does not carry the note.
                 **(_staff_note_context(ticket) if getattr(ticket, "_carries_purchase_note", False) else {}),
             }
             notify_org_staff(
