@@ -30,13 +30,16 @@ Release authors: a release that the previous release's code cannot run against n
   - The organizer sees them in the ticket list and in the attendee export, on the guest's own ticket.
   - A new name on the ticket removes them from the ticket.
 - **Guests can answer the questionnaires of an event without an account** (#2118).
-  - The organizer turns it on for each event with `accept_guest_questionnaires`. It is off by default.
-  - The guest confirms the answers with a link in an email within 24 hours. The organizer does not see them before that.
+  - The organizer turns it on for each event with `accept_guest_questionnaires`.
+  - It is off by default.
+  - The guest confirms the answers with a link in an email within 24 hours.
+  - The organizer does not see the answers before that click.
   - Several questionnaires of an event are confirmed with one click.
   - The result always comes by email.
   - A guest who needs a questionnaire for a paid ticket confirms the order with a link in an email, and pays after the click.
-  - No place is reserved before that click.
-  - The emails about the answers have a link to delete them. An approval that depends on them then ends, and tickets stay.
+  - No place is reserved before the click on the order link.
+  - The emails about the answers have a link to delete them.
+  - An approval that depends on deleted answers then ends, and tickets stay.
   - Questionnaires with a file question are not open to guests.
 
 ### Changed
