@@ -434,7 +434,7 @@ class TestLateFailureOfASucceededRefund:
             _refund("re_batch", 16000, "failed", intent="pi_batch", failure_reason="lost_or_stolen_card"),
             "evt_s2",
         )
-        with patch("events.service.stripe_webhook_refunds.send_refund_failed") as send_failed:
+        with patch("events.service.stripe_refund_notices.send_refund_failed") as send_failed:
             _deliver(failed, django_capture_on_commit_callbacks)
 
         send_failed.assert_called_once()

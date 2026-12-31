@@ -17,7 +17,7 @@ def resolve_ticket_price(ticket: Ticket) -> tuple[Decimal, str]:
 
     Step 3 is the same helper the refund ceiling
     (``ticket_service._resolve_offline_refund_amount``) and the revenue report
-    (``revenue_aggregation._process_ticket``) use, so the number on the attendee's
+    (``revenue_sales.sale_of_offline_ticket``) use, so the number on the attendee's
     phone cannot disagree with the number they get refunded (#754). It matters for
     exactly one shape: a ticket with no ``price_paid`` and no payment row on a tier
     that is *now* category-priced — reachable when a flat tier opted into category

@@ -18,8 +18,8 @@ from django.db import transaction
 from django.utils import timezone
 
 from events.models import MembershipPayment, MembershipSubscription, Refund
-from events.service import stripe_incidents
-from events.service.stripe_webhook_refunds import _stripe_refund_outcome
+from events.service import sale_record_refunds, stripe_incidents
+from events.service.stripe_webhook_refunds import _stripe_refund_outcome, is_refund_failure_delivery
 from events.service.subscription import refunds as subscription_refunds
 from events.service.subscription.stripe import checkout as subscription_stripe_checkout
 from events.service.subscription.stripe import sync as subscription_stripe_sync
@@ -500,16 +500,14 @@ class SubscriptionWebhookHandlersMixin:
             .filter(stripe_payment_intent_id=payment_intent_id)
             .first()
         )
-        if membership_payment is None:  # pragma: no cover - the caller probed it, a delete raced
+        if membership_payment is None:  # removed with its account
+            self._handle_removed_membership_refund(event, payment_intent_id)
             return
         # Fetched under the row lock, like the charge.refunded path: a failure that commits meanwhile
         # waits for the lock, so the list is current when it is applied. The cost is one Stripe call
         # while one MembershipPayment row is locked (the accepted single-row trade, as in the refund paths).
         charge_id = refund.get("charge")
-        by_id: dict[str, dict[str, t.Any]] = {}
-        if charge_id:
-            for listed in self._resolve_refunds({"id": charge_id}):
-                by_id[str(listed.get("id"))] = listed
+        by_id = self._refunds_by_id({"id": charge_id}) if charge_id else {}
         # The list is current, the payload may be a late retry: the payload only fills a gap.
         effective = by_id.setdefault(str(refund.get("id")), dict(refund))
         refunds = list(by_id.values())
@@ -526,6 +524,58 @@ class SubscriptionWebhookHandlersMixin:
         # One alert per failure: refund.failed and refund.updated both fire for it.
         if (event.type, effective.get("status")) in (("refund.failed", "failed"), ("refund.updated", "canceled")):
             self._report_failed_subscription_refund(membership_payment, effective, previous_status, payment_intent_id)
+
+    def _refunds_by_id(self, charge: dict[str, t.Any]) -> dict[str, dict[str, t.Any]]:
+        """The refunds of ``charge`` by their Stripe id, newest first."""
+        return {str(listed.get("id")): listed for listed in self._resolve_refunds(charge)}
+
+    def _handle_removed_membership_refund(self, event: stripe.Event, payment_intent_id: str) -> bool:
+        """Apply a refund event to the record of a membership payment that an account deletion removed.
+
+        Call it after the lock on the live payment found no row. Only the record changes. When the refund
+        failed, the staff get the same notice as for a live payment, without the member.
+
+        Returns:
+            Whether there is such a record.
+        """
+        record = sale_record_refunds.lock_membership_record(payment_intent_id)
+        if record is None:
+            return False
+        obj = event.data.object
+        is_charge = event.type == "charge.refunded"
+        # Only the id, so the list comes from Stripe: a charge with its own list (an endpoint without a pinned
+        # version) can be older than a failure that is already on the record.
+        charge = {"id": obj.get("id") if is_charge else obj.get("charge")}
+        # Under the lock of one record, as for a live payment: see _handle_subscription_refund_object.
+        by_id = self._refunds_by_id(charge) if charge.get("id") else {}
+        failed = False
+        if not is_charge:
+            effective = by_id.setdefault(str(obj.get("id")), dict(obj))
+            failed = _stripe_refund_outcome(effective) == Refund.RefundStatus.FAILED
+        succeeded_cents = self._succeeded_refund_cents(list(by_id.values()))
+        if is_charge and not by_id:
+            succeeded_cents = int(obj.get("amount_refunded") or 0)
+        sale_record_refunds.apply_membership_refunds(record, succeeded_cents, may_reopen=failed)
+        logger.info("stripe_removed_membership_refund_processed", record_id=str(record.pk), failed=failed)
+        if failed and record.organization is not None and is_refund_failure_delivery(event):
+            logger.error(
+                "removed_membership_refund_failed",
+                record_id=str(record.pk),
+                organization_id=str(record.organization_id),
+                refund_id=obj.get("id"),
+            )
+            send_refund_failed(
+                organization=record.organization,
+                refund_id=str(obj.get("id") or ""),
+                payment_intent_id=payment_intent_id,
+                refund_amount=from_stripe_amount(int(obj.get("amount") or 0), record.currency),
+                currency=record.currency,
+                failure_reason=str(obj.get("failure_reason") or ""),
+                holder_name="",
+                holder_email="",
+                plan_name=record.item_name,
+            )
+        return True
 
     @staticmethod
     def _report_failed_subscription_refund(

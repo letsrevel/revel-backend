@@ -9,6 +9,32 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Changed
+
+- **An account deletion no longer changes the organizer's revenue** (#2099).
+  - Each ticket and membership that was paid stays in the revenue pages and in the revenue & VAT report.
+  - Revel keeps the date, amount, tax, country, refunds, ticket number, payment references and what was sold.
+  - The record has no name and no email address.
+  - In the membership sheet of the report, the name and the email address of a deleted member are empty.
+  - A refund that Stripe reports after the deletion is in the revenue too.
+  - Revel deletes these records after 10 years.
+  - The time starts at the end of the year of the sale, of the event or of the last refund, whichever is later.
+  - When the event of such a sale is deleted later, the sale stays in the totals of the organization and in the report.
+    - It is not in the list by event, so that list can sum to less than the totals.
+  - Sales of accounts that were deleted before this release do not come back.
+- Platform fee invoices: a ticket without a platform fee stays in the ticket count and the ticket revenue after its buyer deletes the account (#2099).
+  - No fee changes.
+- Refunds made in the Stripe Dashboard for a purchase of several tickets, when some of them were removed with the account (#2099):
+  - Revel records a refund of the whole remaining amount on all of the tickets.
+  - For a part refund, Revel tells the organizer and does not guess the ticket.
+
+### Deployment
+
+- Migration `events/0190_sale_records` adds columns and one table, and changes no data.
+- Migration `events/0191_delete_expired_sale_records_periodic_task` adds the daily task that deletes old records.
+- After a rollback to the previous release, a deletion keeps only the platform fee of a sale.
+  - Those sales do not come back.
+
 ## [3.41.0] - 2026-12-31
 
 ### Added

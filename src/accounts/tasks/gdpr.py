@@ -438,8 +438,8 @@ def _delete_or_erase(  # noqa: C901
         # Entry-origin subscriptions (and their payments) go back to the register entry before any cascade (#1874).
         # Both paths need it: the erase-in-place path also deletes the rows that cascade from the account.
         member_register_subscriptions.hand_back_for_erased_account(user)
-        # The monthly platform fee invoice still counts the fees of the payments that go with the account.
-        platform_fee_record_service.record_fees_of_removed_payments(user, kept)
+        # The revenue and the monthly platform fee invoice still count the sales that go with the account.
+        platform_fee_record_service.record_removed_sales(user, kept)
         # Read the file names before the cascade removes their rows. Kept holdings keep their files.
         delete_related_files_after_commit(user, kept)
         if kept:

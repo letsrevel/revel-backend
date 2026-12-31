@@ -11,7 +11,7 @@ from django.db.models.signals import post_save, pre_save
 from django.dispatch import receiver
 
 from common.models import SiteSettings
-from events.models import Dispute, Event, Organization, Payment, Ticket
+from events.models import Dispute, Event, Organization, Payment, PlatformFeeRecord, Ticket
 from events.utils import format_organization_datetime
 from events.utils.currency import format_major_amount
 from events.utils.erased_holder import holder_email
@@ -197,6 +197,7 @@ def send_refund_unmatched(
     currency: str,
     reason: str,
     candidates: list[Payment],
+    removed: t.Sequence[PlatformFeeRecord] = (),
 ) -> None:
     """Notify org staff that an inbound refund could not be matched to a ticket.
 
@@ -218,6 +219,8 @@ def send_refund_unmatched(
         currency: ISO currency code of the refund.
         reason: ``non_uniform`` or ``ambiguous`` — why the match was declined.
         candidates: The unrefunded Payments the refund could have applied to.
+        removed: The unrefunded sales on the intent whose tickets were removed with an account. They are listed
+            without a buyer.
     """
     amount_by_ticket = {p.ticket_id: p.amount for p in candidates}
     tickets = list(
@@ -225,19 +228,16 @@ def send_refund_unmatched(
         .select_related("event__organization", "seat", "user")
         .order_by("event__name", "seat__label")
     )
-    if not tickets:  # pragma: no cover - candidates always carry a ticket (OneToOne, cascade)
+    organization = tickets[0].event.organization if tickets else removed[0].organization if removed else None
+    if organization is None:  # the organization of the removed sales is gone too
         return
-
-    organization = tickets[0].event.organization
     # Deep-link to the event's ticket admin filtered to the buyer (#744). Every Payment on
     # one intent belongs to one buyer, so their email narrows the list to exactly the
     # candidates below. `?search=` is already read by that page and `list_tickets`' search
     # covers `user__email` — no new surface invented for a notification.
-    resolve_url = (
-        f"{SiteSettings.get_solo().frontend_base_url}"
-        f"/org/{organization.slug}/admin/events/{tickets[0].event_id}/tickets"
-        f"?search={quote(tickets[0].user.email)}"
-    )
+    resolve_url = f"{SiteSettings.get_solo().frontend_base_url}/org/{organization.slug}/admin/events"
+    if tickets:
+        resolve_url += f"/{tickets[0].event_id}/tickets?search={quote(tickets[0].user.email)}"
     candidate_contexts: list[RefundUnmatchedCandidate] = [
         {
             "ticket_id": str(ticket.id),
@@ -247,6 +247,16 @@ def send_refund_unmatched(
             "holder_email": holder_email(ticket),
         }
         for ticket in tickets
+    ]
+    candidate_contexts += [
+        {
+            "ticket_id": str(record.ticket_id),
+            "event_name": record.item_name,
+            "seat_label": "",
+            "amount": str(record.amount),
+            "holder_email": "",
+        }
+        for record in removed
     ]
     context: dict[str, t.Any] = {
         "organization_id": str(organization.id),
@@ -268,7 +278,7 @@ def send_refund_unmatched(
         context=context,
         sender=send_refund_unmatched,
         # A series-pass charge spans several events: staff need the permission on each (#1913).
-        event_ids={ticket.event_id for ticket in tickets},
+        event_ids={ticket.event_id for ticket in tickets} | {r.event_id for r in removed if r.event_id},
     )
 
     logger.info(

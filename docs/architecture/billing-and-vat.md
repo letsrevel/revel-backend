@@ -188,7 +188,7 @@ A membership payment does not need a payment intent: only a paid Stripe invoice 
 
 ### Fees of Removed Payments
 
-An account deletion removes payments. Before that, `platform_fee_record_service` writes one `PlatformFeeRecord` for each succeeded or refunded payment with a platform fee. The record keeps the organization, amounts, fee VAT fields, refund amount, Stripe payment intent and Stripe invoice id. It has no name, email address or user id. It keeps the reference to the payment, so Stripe or a kept attendee invoice can still link it to a person: treat it as personal data. A removed ticket payment with a zero fee gets no record, so it leaves the ticket count and the revenue of the invoice. The invoice counts a record like a payment, in the period of `paid_at` (the creation time of the payment). A record without an organization is not billed.
+An account deletion removes payments. Before that, `platform_fee_record_service` writes one `PlatformFeeRecord` for each succeeded or refunded payment, with or without a platform fee. The record keeps the fee and the sale: see [Sales of Deleted Accounts](#sales-of-deleted-accounts). The invoice counts a record like a payment, in the period of `paid_at` (the creation time of the payment). A record without an organization is not billed. Offline and door tickets have their own source, `offline_ticket`, which the fee code does not read.
 
 ### Invoice Numbering
 
@@ -297,13 +297,14 @@ groups it by event, and the per-event endpoint filters it to a single event.
 ### Aggregation Engine
 
 `build_revenue_report_data()` (and its live-endpoint projections) performs a single per-row
-pass over both revenue sources and folds them into buckets keyed by **currency** and then by
+pass over the revenue sources and folds them into buckets keyed by **currency** and then by
 **VAT rate**:
 
 | Source | Selected rows |
 |---|---|
 | Online (Stripe) | `Payment` records on `ONLINE` tiers with status `SUCCEEDED` or `REFUNDED` |
 | Offline / at-the-door | Paid `Ticket` records on `OFFLINE` / `AT_THE_DOOR` tiers, plus cancelled tickets carrying an `offline_refund_amount` |
+| Sales of deleted accounts | `PlatformFeeRecord` rows with a `sold_at` date |
 
 Key behaviors:
 
@@ -320,6 +321,22 @@ Key behaviors:
   tickets are always extracted at the org rate.
 - **Org timezone** — sale/refund dates are converted to the org's city timezone before the
   period window is applied.
+
+#### Sales of Deleted Accounts
+
+The revenue of a period is the same before and after an account deletion ([ADR-0023](../adr/0023-sale-records-after-account-deletion.md)). `platform_fee_record_service.record_removed_sales` runs in the deletion transaction and writes one `PlatformFeeRecord` for each paid sale that the deletion removes. A ticket that stays with the erased account stays a live sale and gets no record.
+
+- **Content:** date, amount, net, VAT, rate, reverse charge, country, discount, refunds, event and tier name (or membership plan), ticket number and Stripe ids. No name, email address or user id. The Stripe ids and the ticket number can still lead to a person: treat a record as personal data.
+- **Tax:** fixed at the deletion. A later change of the organization's VAT rate moves live offline sales, but not records.
+- **Read order:** live rows first, then records. If a sale is in both, the record counts.
+- **Report:** in the membership sheet, the member name and email address are empty for a record. The report hash includes the records, so a deletion makes the next request build a new file.
+- **Deleted event:** an event can be deleted when none of its sold tickets is left, for example because all buyers deleted their accounts. Its sales stay in the organization totals, the VAT buckets and the report, under the stored `item_name` and `tier_name`. The list by event of `/organization-admin/{slug}/revenue` does not hold them, so that list can sum to less than the totals.
+- **Late refunds:** the refund webhooks update the record and its `SaleRecordRefund` rows (`sale_record_refunds`). They send no email to the buyer and no `ticket.refunded` event, and they make no credit note. The organizer still gets the notice of a failed refund.
+- **One Stripe payment with removed tickets:** a refund with a known id goes to its own sale. In one delivery, the refunds that name a ticket are matched before the others. The only sale with a price takes any refund. A refund of all that remains goes to every open sale. Any other refund is unclear, and the organizer gets the unmatched-refund notice.
+- **Passes:** a series pass counts through its tickets. When a pass that was paid online gave a ticket on an offline tier, the record of the payment has no `sold_at`, and the ticket gets its own record.
+- **Ticket of another person:** the payer can delete the account while the holder and the ticket stay. While the ticket exists, the record of the payment counts only when the tier is ONLINE, like a live payment; on another tier the ticket itself counts. When the ticket goes too, `sold_at` takes that last state.
+- **End date:** `events.delete_expired_sale_records` runs each day. It deletes a record 10 years after the end of the year of the latest of: the sale, the end of the event, the last refund. While the event exists, its live end counts, then `event_end`. The delete of an event copies its last end to `event_end` first.
+- **Older records:** a record from before these columns has no `sold_at`. It counts only for the fee, and its 10 years start with `paid_at`.
 
 !!! info "One engine, three views"
     The report ZIP, the org `/revenue` dashboard endpoint, and the per-event `/revenue`
@@ -768,8 +785,9 @@ moves its `Refund` row along a one-way state machine:
 `refund.updated` and `refund.failed` run the same code path as `charge.refunded` (`handle_refund_event`),
 so a pending refund is applied when it succeeds. A FAILED row is final: a stale `succeeded` event does
 not undo it. A failed refund with no `Refund` row changes nothing (`stripe_refund_failed_unknown`).
-A refund that Revel created for a ticket that no longer exists changes no row and matches no other payment; when it
-failed, the log has the ERROR `removed_ticket_refund_failed`, and the organizer gets `REFUND_FAILED` when an
+A refund that Revel created for a ticket that no longer exists changes only its sale record (see
+[Sales of Deleted Accounts](#sales-of-deleted-accounts)) and matches no other payment. Without a record, it changes no
+row. When it failed, the log has the ERROR `removed_ticket_refund_failed`, and the organizer gets `REFUND_FAILED` when an
 organization has the Stripe account of the event. A failure that was reported before the ticket went is not reported
 again.
 

@@ -25,7 +25,6 @@ from accounts.models import (
     UserBillingProfile,
 )
 from accounts.tasks.gdpr import delete_user_account
-from api.tests.helpers.gaps import expect_when_built, not_built_yet
 from api.tests.helpers.http import (
     assert_account_emptied,
     assert_account_gone,
@@ -628,7 +627,6 @@ def _gross_amounts(value: t.Any) -> set[str]:
     return set()
 
 
-@not_built_yet
 @pytest.mark.parametrize(
     "stage",
     [
@@ -653,5 +651,4 @@ def test_d07_d08_d12_d28_the_organizer_revenue_is_the_same_after_the_deletion(st
 
     assert_account_gone(user, delete_by_email_link(user))
 
-    after = revenue()
-    expect_when_built(json.loads(after) == json.loads(before), "revenue of a sale stays after a deletion")
+    assert json.loads(revenue()) == json.loads(before)

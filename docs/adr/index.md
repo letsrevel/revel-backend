@@ -62,6 +62,7 @@ What becomes easier or harder because of this change?
 | [ADR-0020](0020-staff-originated-rows.md) | Staff-originated rows show only what staff supplied | Accepted |
 | [ADR-0021](0021-post-deploy-tasks.md) | Post-deploy tasks with a run record | Accepted |
 | [ADR-0022](0022-mcp-endpoint.md) | MCP endpoint by in-process dispatch to the REST API | Accepted |
+| [ADR-0023](0023-sale-records-after-account-deletion.md) | Sale records after an account deletion | Accepted |
 
 ---
 
