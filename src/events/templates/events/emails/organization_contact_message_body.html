@@ -12,8 +12,6 @@
 
 <div class="card card--info" style="white-space:pre-wrap;word-wrap:break-word;">{{ message }}</div>
 
-{% if admin_link %}<a href="{{ admin_link }}" class="button">View in admin</a>{% endif %}
-
 {% if can_reply %}<p style="color:#666;font-size:13px;">Reply directly to this email to reach the sender. The Reply-To header is set to their address.</p>{% endif %}
 <p>Thank you,<br>The Revel Team</p>
 {% endblock %}

@@ -78,6 +78,19 @@ def test_email_task_subject_prefixed_with_org_name(contact_message: Organization
     assert sent.subject.startswith(f"[{contact_message.organization.name}]")
 
 
+def test_email_task_omits_missing_admin_link(contact_message: OrganizationContactMessage) -> None:
+    """Neither plain-text nor HTML email links to the non-existent contact-messages page."""
+    send_organization_contact_message_email(message_id=str(contact_message.id))
+
+    assert len(mail.outbox) == 1
+    sent = mail.outbox[0]
+    assert "/admin/contact-messages/" not in sent.body
+    assert "organization admin" not in sent.body
+    html_body = str(sent.alternatives[0][0])  # type: ignore[attr-defined]
+    assert "/admin/contact-messages/" not in html_body
+    assert "View in admin" not in html_body
+
+
 def test_email_task_skipped_when_org_email_unverified(
     organization: Organization, organization_owner_user: RevelUser
 ) -> None:

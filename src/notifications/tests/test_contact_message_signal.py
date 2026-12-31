@@ -84,6 +84,7 @@ def test_signal_dispatches_to_owner_and_edit_org_staff(
     assert regular_user.id in notified_user_ids  # owner
     assert staff_with_perm.id in notified_user_ids
     assert staff_without_perm.id not in notified_user_ids
+    assert all("admin_url" not in call.kwargs["context"] for call in calls)
 
     # Email task fired exactly once for the message
     assert mock_email.called

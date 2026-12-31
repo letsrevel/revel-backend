@@ -115,7 +115,6 @@ def send_organization_contact_message_email(message_id: str) -> None:
     subject = f"[{organization.name}] {subject_text}"
     site_settings = SiteSettings.get_solo()
     frontend_base_url = site_settings.frontend_base_url
-    admin_link = frontend_base_url + f"/org/{organization.slug}/admin/contact-messages/{message.id}"
     deleted_sender = is_erased_address(message.sender_email_snapshot)
     sender_email = _("Deleted user") if deleted_sender else message.sender_email_snapshot
     body = render_plain_text(
@@ -125,7 +124,6 @@ def send_organization_contact_message_email(message_id: str) -> None:
             "sender_email": sender_email,
             "subject": message.subject,
             "message": message.message,
-            "admin_link": admin_link,
             "can_reply": not deleted_sender,
         },
     )
@@ -136,7 +134,6 @@ def send_organization_contact_message_email(message_id: str) -> None:
             "sender_email": sender_email,
             "subject": message.subject,
             "message": message.message,
-            "admin_link": admin_link,
             "can_reply": not deleted_sender,
             "frontend_base_url": frontend_base_url,
         },

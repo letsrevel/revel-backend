@@ -33,14 +33,14 @@ def contact_notification(regular_user: RevelUser) -> Notification:
     )
 
 
-def test_in_app_body_renders_sender_org_subject_and_link(contact_notification: Notification) -> None:
-    """The in-app body must include the sender, org, subject, message preview, and admin link."""
+def test_in_app_body_renders_sender_org_subject_without_link(contact_notification: Notification) -> None:
+    """The in-app body includes sender, org, subject, and preview, with no missing contact-messages link."""
     body = OrgContactMessageReceivedTemplate().get_in_app_body(contact_notification)
     assert "sender@example.com" in body
     assert "Acme Org" in body
     assert "Question about events" in body
     assert "Hi, can you tell me more" in body
-    assert "https://example.test/org/acme/admin/contact-messages/abc" in body
+    assert "https://example.test/org/acme/admin/contact-messages/abc" not in body
 
 
 def test_in_app_body_omits_subject_block_when_subject_is_empty(regular_user: RevelUser) -> None:
@@ -63,12 +63,12 @@ def test_in_app_body_omits_subject_block_when_subject_is_empty(regular_user: Rev
     assert "body only" in body
 
 
-def test_telegram_body_renders_sender_org_and_admin_link(contact_notification: Notification) -> None:
-    """Telegram body must surface enough context to act on the message."""
+def test_telegram_body_renders_sender_org_without_link(contact_notification: Notification) -> None:
+    """Telegram body surfaces sender and org, with no missing contact-messages link."""
     body = OrgContactMessageReceivedTemplate().get_telegram_body(contact_notification)
     assert "sender@example.com" in body
     assert "Acme Org" in body
-    assert "https://example.test/org/acme/admin/contact-messages/abc" in body
+    assert "https://example.test/org/acme/admin/contact-messages/abc" not in body
 
 
 def test_telegram_body_omits_subject_and_message_content(contact_notification: Notification) -> None:
@@ -79,18 +79,18 @@ def test_telegram_body_omits_subject_and_message_content(contact_notification: N
     assert "Subject:" not in body
 
 
-def test_email_text_body_renders_sender_org_and_admin_link(contact_notification: Notification) -> None:
-    """Email text body must include the same details (used when a user opts EMAIL in)."""
+def test_email_text_body_renders_sender_org_without_link(contact_notification: Notification) -> None:
+    """Email text body includes sender and org, with no missing contact-messages link."""
     body = OrgContactMessageReceivedTemplate().get_email_text_body(contact_notification)
     assert "sender@example.com" in body
     assert "Acme Org" in body
-    assert "https://example.test/org/acme/admin/contact-messages/abc" in body
+    assert "https://example.test/org/acme/admin/contact-messages/abc" not in body
 
 
-def test_email_html_body_renders_sender_org_and_admin_link(contact_notification: Notification) -> None:
-    """Email HTML body must include the same details."""
+def test_email_html_body_renders_sender_org_without_link(contact_notification: Notification) -> None:
+    """Email HTML body includes sender and org, with no missing contact-messages link."""
     body = OrgContactMessageReceivedTemplate().get_email_html_body(contact_notification)
     assert body is not None
     assert "sender@example.com" in body
     assert "Acme Org" in body
-    assert "https://example.test/org/acme/admin/contact-messages/abc" in body
+    assert "https://example.test/org/acme/admin/contact-messages/abc" not in body
