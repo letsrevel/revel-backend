@@ -15,6 +15,7 @@ from django.test.client import Client
 from django.utils import timezone
 
 from accounts.models import RevelUser
+from accounts.service.account import convert_guest
 from events.models import (
     Event,
     EventInvitation,
@@ -82,6 +83,13 @@ def _click(token: str) -> t.Any:
     return post_json(Client(), "confirm_guest_action", {"token": token})
 
 
+def _click_late(token: str) -> t.Any:
+    """Click after the hour of the link."""
+    with patch.object(guest_ticket_confirmation, "timezone") as clock:
+        clock.now.return_value = timezone.now() + timedelta(minutes=61)
+        return _click(token)
+
+
 def _run_next_to_a_click(
     token: str, other: t.Callable[[], t.Any], table: str = "accounts_reveluser"
 ) -> tuple[t.Any, t.Any]:
@@ -115,17 +123,29 @@ def test_a_click_on_a_link_that_just_expired_waits_for_the_click_before_it(tier:
     """The first click started in time and is at work. "Order again" would make a second reservation to pay."""
     token = _mailed_token(tier, link)
 
-    def click_late() -> t.Any:
-        with patch.object(guest_ticket_confirmation, "timezone") as clock:
-            clock.now.return_value = timezone.now() + timedelta(minutes=61)
-            return _click(token)
-
     # The first click is past its own look at the time when it locks the tier.
-    first, second = _run_next_to_a_click(token, click_late, table="events_tickettier")
+    first, second = _run_next_to_a_click(token, lambda: _click_late(token), table="events_tickettier")
 
     assert first.status_code == 200, first.content
     assert (second.status_code, second.json()) == (200, first.json())
     assert Payment.objects.count() == 1
+
+
+def test_a_click_on_an_expired_link_sees_an_account_made_meanwhile(tier: TicketTier, link: EventToken) -> None:
+    """The guest gets a full account while the click waits for the account row: log in, do not order again."""
+    token = _mailed_token(tier, link)
+    runner = _Runner()
+    pause = _Pause(_locks("accounts_reveluser"))
+    runner.start("convert", lambda: convert_guest(RevelUser.objects.get(email=EMAIL)), pause)
+    assert pause.reached.wait(timeout=10)
+    waiting = _blocks(runner.start("click", lambda: _click_late(token)))
+    pause.release.set()
+    runner.join()
+
+    assert waiting, "the click did not wait for the account row"
+    assert runner.assert_ok("convert") is True
+    clicked = runner.assert_ok("click")
+    assert (clicked.status_code, clicked.json()["code"]) == (400, "guest_account_exists")
 
 
 @pytest.mark.parametrize("waiving", [False, True], ids=["confirms_first", "reserves_now"])

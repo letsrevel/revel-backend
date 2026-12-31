@@ -68,6 +68,14 @@ def _answer_of_earlier_click(payload: schema.GuestTicketJWTPayloadSchema) -> sch
     return None
 
 
+def _lock_guest(user: RevelUser) -> None:
+    """Lock the account row, and refuse a guest who got a full account since ``user`` was loaded."""
+    lock_account_for_checkout(user)
+    user.refresh_from_db(fields=["guest"])
+    if not user.guest:
+        raise GuestAccountExistsError()
+
+
 @transaction.atomic
 def confirm_guest_tickets(
     token: str, payload: schema.GuestTicketJWTPayloadSchema, user: RevelUser, guest_session: str | None
@@ -103,7 +111,7 @@ def confirm_guest_tickets(
     stored = guest_cart_store.load(payload.cart_key)
     if payload.exp <= timezone.now():
         # A click from just before the end can still be at work. Wait for its result, as below for two valid clicks.
-        lock_account_for_checkout(user)
+        _lock_guest(user)
     if (earlier := _answer_of_earlier_click(payload)) is not None:
         return earlier
     if stored is None:
@@ -113,10 +121,7 @@ def confirm_guest_tickets(
     buyer_vat_context = stripe_service.resolve_attendee_vat_for_reserve(billing_info=stored.billing_info)
     # The account is the first lock of the global order, also of the link claim. The second of two clicks at once
     # waits here. It then gets the reservation of the first, and not a refusal that the first one caused.
-    lock_account_for_checkout(user)
-    user.refresh_from_db(fields=["guest"])  # the account can change during the VIES call
-    if not user.guest:
-        raise GuestAccountExistsError()
+    _lock_guest(user)
     if (earlier := _answer_of_earlier_click(payload)) is not None:
         return earlier
 
