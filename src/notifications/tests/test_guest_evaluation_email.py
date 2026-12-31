@@ -15,7 +15,11 @@ from accounts.models import RevelUser
 from notifications.enums import DeliveryChannel, DeliveryStatus, NotificationType
 from notifications.models import EmailSuppression, Notification, NotificationDelivery, NotificationPreference
 from notifications.service.channels.email import EmailChannel
-from notifications.service.digest import get_digest_lookback_period, get_pending_notifications_for_digest
+from notifications.service.digest import (
+    get_digest_lookback_period,
+    get_overdue_guest_results,
+    get_pending_notifications_for_digest,
+)
 from notifications.service.dispatcher import determine_delivery_channels
 from notifications.service.email_policy import may_email, suppress
 from notifications.service.templates.registry import get_template
@@ -162,6 +166,59 @@ def test_a_lost_result_is_dispatched_again_at_any_hour_and_with_any_setting(sett
         send_notification_digests()
 
     dispatch.assert_called_once_with(str(notification.pk))
+
+
+@pytest.mark.parametrize("before", ["lost", *DeliveryStatus.values])
+def test_two_hourly_runs_send_one_email(before: str) -> None:
+    """A result that was sent, is being sent or failed for good is not sent again; a lost one is sent once."""
+    notification = _notification(_user(guest=True))
+    Notification.objects.filter(pk=notification.pk).update(created_at=timezone.now() - timedelta(hours=2))
+    if before != "lost":
+        delivery = _delivery(notification)
+        NotificationDelivery.objects.filter(pk=delivery.pk).update(status=before)
+
+    with (
+        patch.object(dispatch_notification, "delay", side_effect=dispatch_notification) as dispatch,
+        patch.object(deliver_to_channel, "si") as deliver,
+        patch("notifications.tasks.group", side_effect=lambda tasks: MagicMock(tasks=list(tasks))),
+    ):
+        send_notification_digests()
+        with freeze_time(timezone.now() + timedelta(hours=1)):
+            send_notification_digests()
+
+    email = NotificationDelivery.objects.get(notification=notification, channel=DeliveryChannel.EMAIL)
+    sent = [call.args[0] for call in deliver.call_args_list]
+    assert sent.count(str(email.pk)) == dispatch.call_count == (1 if before == "lost" else 0)
+
+
+def test_only_the_newest_result_of_a_submission_is_dispatched_again() -> None:
+    """The first verdict was lost and staff changed it: the guest must not get the old one last."""
+    user = _user(guest=True)
+    old, new = _notification(user), _notification(user)
+    other = _notification(user)
+    Notification.objects.filter(pk=other.pk).update(context={**other.context, "submission_id": "another"})
+    for notice, hours in ((old, 4), (new, 3), (other, 5)):
+        Notification.objects.filter(pk=notice.pk).update(created_at=timezone.now() - timedelta(hours=hours))
+    assert set(get_overdue_guest_results()) == {new, other}
+
+    _delivery(new)
+
+    assert set(get_overdue_guest_results()) == {other}
+
+
+def test_a_failed_publish_does_not_stop_the_digests() -> None:
+    _notification(_user(guest=False, **SETTINGS["daily_digest"]))
+    lost = _notification(_user(guest=True))
+    Notification.objects.filter(pk=lost.pk).update(created_at=timezone.now() - timedelta(hours=2))
+
+    with (
+        patch("notifications.service.digest.should_send_digest_now", return_value=True),
+        patch.object(dispatch_notification, "delay", side_effect=RuntimeError("broker")),
+        pytest.raises(RuntimeError),
+    ):
+        send_notification_digests()
+
+    assert NotificationDelivery.objects.filter(metadata={"digest": True}).count() == 1
 
 
 @pytest.mark.parametrize("state", ["fresh", "emailed", "old", "erased"])

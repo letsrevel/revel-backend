@@ -6,7 +6,7 @@ import typing as t
 from datetime import datetime, timedelta
 
 import structlog
-from django.db.models import Q, QuerySet
+from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.template.loader import render_to_string
 from django.utils import timezone, translation
 from django.utils.translation import ngettext
@@ -306,12 +306,20 @@ def get_overdue_guest_results() -> QuerySet[Notification]:
     """Get the results that guests must get as their own email, but that have no email delivery after the grace period.
 
     The digest leaves them out, so the caller dispatches them again (#2118). The settings of the guest do not count.
+    A result that a newer one of the same submission replaced is not in the list.
 
     Returns:
         QuerySet of notifications of the last 24 hours before the grace period
     """
     now = timezone.now()
+    newer = Notification.objects.filter(
+        user=OuterRef("user"),
+        notification_type=OuterRef("notification_type"),
+        context__submission_id=OuterRef("context__submission_id"),
+        created_at__gt=OuterRef("created_at"),
+    )
     return Notification.objects.filter(
+        ~Exists(newer),
         user__guest=True,
         user__erased_at__isnull=True,
         notification_type__in=GUEST_REQUIRED_EMAIL_TYPES,

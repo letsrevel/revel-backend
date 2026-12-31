@@ -317,10 +317,6 @@ def send_notification_digests() -> dict[str, t.Any]:
     )
     from notifications.service.email_policy import may_email, suppressed_addresses
 
-    # The dispatch of these is late or lost. A second one is safe: each channel gets one delivery.
-    for notification_id in get_overdue_guest_results().values_list("pk", flat=True):
-        dispatch_notification.delay(str(notification_id))
-
     # Users who want digests (not immediate) and haven't opted out of email globally.
     # Per-type opt-outs are applied per user below (#1030).
     users_with_digests = list(
@@ -395,6 +391,11 @@ def send_notification_digests() -> dict[str, t.Any]:
             NotificationDelivery.objects.bulk_create(deliveries_to_create)
 
         digests_sent += 1
+
+    # The dispatch of these is late or lost. A second one is safe: each channel gets one delivery.
+    # Last, so that a failed publish stops no digest; the next hourly run tries again.
+    for notification_id in get_overdue_guest_results().values_list("pk", flat=True):
+        dispatch_notification.delay(str(notification_id))
 
     logger.info("digests_sent", count=digests_sent, skipped=digests_skipped)
 
