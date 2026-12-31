@@ -14,7 +14,7 @@ from events.models import TicketAttribution
 
 from .attribution import AttributionPayloadMixin
 from .checkbox import CheckboxAnswers
-from .checkout import BuyerBillingInfoSchema, CheckoutGroupSchema
+from .checkout import BuyerBillingInfoSchema, CheckoutGroupSchema, TicketNoteField
 from .ticket_detail import UserTicketSchema
 
 # ---- Guest User Schemas ----
@@ -26,6 +26,11 @@ class GuestUserDataSchema(Schema):
     email: EmailStr
     first_name: StrippedString = Field(default="", max_length=150, description="Guest user's first name (optional)")
     last_name: StrippedString = Field(default="", max_length=150, description="Guest user's last name (optional)")
+    pronouns: StrippedString = Field(
+        default="",
+        max_length=100,
+        description="Guest user's pronouns (optional). An existing guest account does not change.",
+    )
     turnstile_token: str | None = Field(
         default=None,
         max_length=2048,
@@ -40,6 +45,9 @@ class GuestMultiTierCheckoutPayload(GuestUserDataSchema, AttributionPayloadMixin
     discount_code: str | None = Field(default=None, max_length=64, description="Optional discount code")
     billing_info: BuyerBillingInfoSchema | None = Field(default=None, description="Optional billing info for invoicing")
     checkboxes: CheckboxAnswers = []  # the boxes of the event
+    note: TicketNoteField = Field(
+        default="", description="Note to the organizer, for the whole purchase; needs the event's `accept_rsvp_notes`"
+    )
 
 
 class GuestActionResponseSchema(Schema):
@@ -100,6 +108,14 @@ class CheckboxTick(t.NamedTuple):
     id: UUID
     accepted: bool
     required: bool  # as at the request
+
+
+class GuestPronouns(t.NamedTuple):
+    """The pronouns that a guest typed, and the position of the guest's own ticket in the cart (#2117)."""
+
+    text: str
+    tier_id: UUID
+    position: int  # in the tickets of that tier
 
 
 class GuestRSVPJWTPayloadSchema(BaseEmailJWTPayloadSchema):
@@ -185,6 +201,10 @@ class GuestTicketJWTPayloadSchema(BaseEmailJWTPayloadSchema):
     checkbox_answered_at: AwareDatetime | None = None
     # #2072: where the persons wait (`day_member_guest_store`). None: no person, or an earlier token.
     persons_key: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    # #2116: once for the purchase. Absent when empty, and from earlier tokens.
+    note: str = Field(default="", exclude_if=lambda v: not v)
+    # #2117: None when the guest typed none, or no ticket is their own.
+    pronouns: GuestPronouns | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 # Discriminated union for guest action payloads

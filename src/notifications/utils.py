@@ -40,7 +40,9 @@ _NAME_MARKUP_CHARS_GFM = re.compile(r"([\\`*_\[\]~])")  # in-app markdown is GFM
 
 
 _NAME_KEY_SUFFIXES = ("_name", "_names")
-_NAME_KEYS = frozenset({"update_message"})  # built from old/new names by the event-updated signal
+# Other user text that must stay literal: ``update_message`` is built from old/new names by the event-updated
+# signal, ``ticket_note`` and ``rsvp_note`` are the notes of attendees.
+_NAME_KEYS = frozenset({"update_message", "ticket_note", "rsvp_note"})
 
 
 def escape_name_markup(text: str, *, gfm: bool = False) -> str:
@@ -96,7 +98,7 @@ def literal_name_context(context: dict[str, t.Any], *, gfm: bool = False) -> dic
     """Return a copy of ``context`` whose name values are safe to place in a markdown template.
 
     Covers every key ending in ``_name`` or ``_names`` (organization, event, tier, user display names,
-    ...). HTML special characters are left to the template's autoescape.
+    ...), and the keys in ``_NAME_KEYS``. HTML special characters are left to the template's autoescape.
     """
 
     def escape(value: t.Any) -> t.Any:

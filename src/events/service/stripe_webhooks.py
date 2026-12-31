@@ -330,6 +330,7 @@ class StripeEventHandler(SubscriptionWebhookHandlersMixin, TicketRefundHandlersM
         Only PENDING or FAILED payments change: a replayed event must not undo a SUCCEEDED or REFUNDED one.
         """
         late_payment_ids: list[str] = []
+        note_marked = False
         for payment in payments:
             if payment.status not in (Payment.PaymentStatus.PENDING, Payment.PaymentStatus.FAILED):
                 continue  # Already processed (SUCCEEDED) or refunded: a replayed event must not undo either
@@ -344,7 +345,12 @@ class StripeEventHandler(SubscriptionWebhookHandlersMixin, TicketRefundHandlersM
             payment.stripe_payment_intent_id = payment_intent_id
             payment.raw_response = stripe_payload_to_store(payment, raw_response)
             payment.save(update_fields=["status", "stripe_payment_intent_id", "raw_response"])
+            notifies = ticket.status == Ticket.TicketStatus.PENDING and not ticket.is_group_companion
             ticket.status = Ticket.TicketStatus.ACTIVE
+            if notifies and not note_marked:
+                # Transient: the staff notification of this one ticket carries the buyer's note (#2116).
+                ticket._carries_purchase_note = True  # type: ignore[attr-defined]
+                note_marked = True
             ticket.save(update_fields=["status"])
         return late_payment_ids
 

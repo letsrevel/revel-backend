@@ -25,7 +25,7 @@ RULES = "I accept the rules."
 PHOTOS = "Send me the photos."
 STUDENT = "I am a student."
 CUP = "I bring my own cup."
-BASE_HEADERS = 17
+BASE_HEADERS = 18
 YES, NO, NONE = "Accepted", "Not accepted", "No answer"
 
 # (text, tier or None for event scope, accepted)
@@ -154,7 +154,7 @@ def test_accepted_not_accepted_and_no_answer(
 
     assert wb.sheetnames == ["Summary", "Attendees", "Checkboxes"]
     headers = [cell.value for cell in wb["Attendees"][1]]
-    assert headers[0] == "Name" and headers[BASE_HEADERS - 1 :] == ["UTM Content", "Checkbox 1", "Checkbox 2"]
+    assert headers[0] == "Name" and headers[BASE_HEADERS - 1 :] == ["Note", "Checkbox 1", "Checkbox 2"]
     assert _answers_by_guest(wb) == {"Buyer": (YES, NO), "Comp": (NONE, NONE)}
     assert _table(wb) == [("Checkbox 1", "Event", RULES), ("Checkbox 2", "Event", PHOTOS)]
     sheet = wb["Checkboxes"]
@@ -365,6 +365,7 @@ def test_no_answers_gives_no_extra_sheet_or_column(
         "UTM Medium",
         "UTM Campaign",
         "UTM Content",
+        "Note",
     ]
 
 

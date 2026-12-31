@@ -1,34 +1,33 @@
 """Guest user service layer for events."""
 
 import typing as t
-from datetime import timedelta
-from decimal import Decimal
-from uuid import UUID, uuid4
+from uuid import UUID
 
-import jwt
 import structlog
 from django.conf import settings
 from django.contrib.auth.hashers import make_password
 from django.db import transaction
 from django.shortcuts import get_object_or_404
-from django.utils import timezone, translation
+from django.utils import translation
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
-from pydantic import TypeAdapter, ValidationError
 
-from accounts.jwt import check_blacklist, consume_one_shot_token, create_token
+from accounts.jwt import consume_one_shot_token
 from accounts.models import RevelUser
 from accounts.service.account_erasure import lock_account_for_checkout
-from common.exception_logging import error_summary
-from common.keys import decode_jwt, signing_key, verification_keys
 from common.utils import on_commit_independent
 from events import models, schema
 from events.exceptions import GuestAccountExistsError, GuestCartTooLargeError, GuestEmailConfirmationRequired
 from events.models.checkbox import CheckboxAnswer
 from events.schema.checkbox import CheckboxAnswerInput
-from events.service import checkbox_service, guest_checkbox_service
+from events.service import checkbox_service, guest_checkbox_service, guest_pronouns
 from events.service import day_member_guest_store as person_store
 from events.service.event_manager import EventManager, UserIsIneligibleError, assert_event_takes_rsvps
+
+# ``X as X``: explicit re-exports, for the callers that reach the token functions through this module.
+from events.service.guest_tokens import create_guest_rsvp_token as create_guest_rsvp_token
+from events.service.guest_tokens import create_guest_ticket_token as create_guest_ticket_token
+from events.service.guest_tokens import validate_and_decode_guest_token as validate_and_decode_guest_token
 
 if t.TYPE_CHECKING:
     from events.models import TicketAttribution
@@ -54,13 +53,14 @@ def _request_language() -> str:
     return str(settings.LANGUAGE_CODE)
 
 
-def get_or_create_guest_user(email: str, first_name: str = "", last_name: str = "") -> RevelUser:
+def get_or_create_guest_user(email: str, first_name: str = "", last_name: str = "", pronouns: str = "") -> RevelUser:
     """Get existing guest user or create a new one.
 
     Args:
         email: User's email address
         first_name: User's first name
         last_name: User's last name
+        pronouns: User's pronouns. Only a new guest gets them.
 
     Returns:
         Guest user instance. A new guest's ``language`` is the request's active language so the
@@ -91,6 +91,7 @@ def get_or_create_guest_user(email: str, first_name: str = "", last_name: str = 
             email=email,
             first_name=first_name,
             last_name=last_name,
+            pronouns=pronouns,
             guest=True,
             email_verified=False,
             is_active=True,  # Guest users need to be active to access their tickets/RSVPs
@@ -110,7 +111,7 @@ def get_or_create_guest_user(email: str, first_name: str = "", last_name: str = 
         logger.warning("guest_user_creation_blocked_inactive_account", user_id=str(existing_user.id))
         raise HttpError(403, str(BAN_ERROR_MESSAGE))
 
-    # Guest user already exists — keep existing names (and language) to prevent overwrite by
+    # Guest user already exists — keep existing names, pronouns (and language) to prevent overwrite by
     # third parties: these endpoints are anonymous, anyone can submit a guest's email.
     # Per-ticket guest_name is captured separately in the JWT payload.
     return existing_user
@@ -144,214 +145,6 @@ def claim_invitation_link(user: RevelUser, event: models.Event, event_token: mod
         # A checkout takes the account lock later (create_batch), so it must come first here.
         lock_account_for_checkout(user)
         claim_invitation(user, event_token.pk, greeting=user.email)
-
-
-def create_guest_rsvp_token(
-    user: RevelUser,
-    event_id: UUID,
-    answer: t.Literal["yes", "no", "maybe"],
-    note: str = "",
-    checkbox_answers: list[CheckboxAnswer] | None = None,
-) -> str:
-    """Create JWT token for guest RSVP confirmation.
-
-    Args:
-        user: The guest user
-        event_id: Event ID to RSVP to
-        answer: RSVP answer
-        note: Optional RSVP note to carry through to confirmation
-        checkbox_answers: The checked entries of a "yes" (#2071), also when empty. None: a token without answers.
-
-    Returns:
-        JWT token string
-    """
-    payload = schema.GuestRSVPJWTPayloadSchema(
-        user_id=user.id,
-        email=user.email,
-        event_id=event_id,
-        answer=answer,
-        note=note,
-        checkboxes=guest_checkbox_service.event_ticks(checkbox_answers or []),
-        checkbox_answered_at=None if checkbox_answers is None else timezone.now(),
-        exp=timezone.now() + timedelta(hours=1),
-        jti=str(uuid4()),
-    )
-    token = create_token(payload.model_dump(mode="json"), signing_key(), settings.JWT_ALGORITHM)
-    logger.info("guest_rsvp_token_created", user_id=str(user.id), event_id=str(event_id), answer=answer)
-    return token
-
-
-def create_guest_ticket_token(
-    user: RevelUser,
-    event_id: UUID,
-    tier_id: UUID | None = None,
-    tickets: list[schema.TicketPurchaseItem] | None = None,
-    pwyc_amount: Decimal | None = None,
-    discount_code: str | None = None,
-    *,
-    accessible_required: bool = False,
-    price_category_id: UUID | None = None,
-    guest_session: str | None = None,
-    groups: "list[CartGroup] | None" = None,
-    attribution: "TicketAttribution | None" = None,
-    checkbox_answers: list[CheckboxAnswer] | None = None,
-) -> str:
-    """Create JWT token for guest ticket purchase confirmation.
-
-    Only used for non-online-payment tickets (free/offline/at-the-door).
-    Online payment tickets go directly to Stripe without email confirmation.
-
-    Supports two construction forms (#846), mirroring ``BatchTicketService``:
-
-    - **Single-tier form** (legacy): pass ``tier_id``/``tickets``. The minted token
-      carries the v1 flat fields at the top level — exactly what every pre-#846
-      token looked like. No route mints it any more (guest checkout always builds a cart); kept so tests can
-      mint the v1 shape that ``confirm_guest_action`` must keep decoding for in-flight tokens.
-    - **Cart form**: pass ``groups`` (one
-      :class:`~events.service.batch_ticket_service.context.CartGroup` per tier).
-      The token instead carries ``groups``; the flat fields stay at their defaults.
-
-    Exactly one of ``tier_id`` / ``groups`` must be given.
-
-    ``attribution`` (#922) rides in the token so the tickets created on the
-    confirmation click carry the tags the buyer arrived with.
-
-    Args:
-        user: The guest user.
-        event_id: Event ID.
-        tier_id: Ticket tier ID — single-tier form only.
-        tickets: List of ticket purchase items with guest_name and optional seat_id —
-            single-tier form only.
-        pwyc_amount: Optional PWYC amount — single-tier form only (the cart form
-            carries it per group, on ``CartGroup.pwyc_amount``).
-        discount_code: Optional discount code string. Cart-level either way — a
-            multi-tier cart's code is not per group, matching
-            ``MultiTierCheckoutPayload``/``GuestMultiTierCheckoutPayload``.
-        accessible_required: Single-tier form only (per group in the cart form).
-        price_category_id: Single-tier form only (per group in the cart form).
-        guest_session: Hold-owner session id captured at checkout, embedded in the
-            token so confirm-time assignment consumes the buyer's own holds even
-            when the confirmation link is opened on a different device.
-        groups: The cart's groups — cart form only.
-        attribution: Sanitised campaign tags to stamp on the tickets at confirm time.
-        checkbox_answers: The checked entries of the cart (#2071), also when empty — cart form only. None: a
-            token like the ones from before the checkboxes.
-
-    Returns:
-        JWT token string.
-
-    Raises:
-        TypeError: If neither, or both, of ``tier_id``/``groups`` are given, or the
-            single-tier form is missing ``tickets``.
-    """
-    if (tier_id is None) == (not groups):
-        raise TypeError("exactly one of tier_id or groups is required")
-
-    if groups:
-        group_payloads = [
-            schema.GuestCheckoutGroupPayload(
-                tier_id=g.tier.id,
-                # None ("no name given") travels as "" in the token; confirm maps it back.
-                tickets=[
-                    schema.GuestTicketItemPayload(guest_name=item.guest_name or "", seat_id=item.seat_id)
-                    for item in g.items
-                ],
-                pwyc_amount=g.pwyc_amount,
-                price_category_id=g.price_category_id,
-                accessible_required=g.accessible_required,
-                checkboxes=guest_checkbox_service.tier_ticks(checkbox_answers or [], g.tier.id),
-                persons=person_store.positions(g),
-            )
-            for g in groups
-        ]
-        payload = schema.GuestTicketJWTPayloadSchema(
-            user_id=user.id,
-            email=user.email,
-            event_id=event_id,
-            discount_code=discount_code,
-            guest_session=guest_session,
-            groups=group_payloads,
-            attribution=attribution,
-            checkboxes=guest_checkbox_service.event_ticks(checkbox_answers or []),
-            checkbox_answered_at=None if checkbox_answers is None else timezone.now(),
-            persons_key=person_store.store(groups),
-            exp=timezone.now() + person_store.GUEST_TOKEN_LIFETIME,
-            jti=str(uuid4()),
-        )
-        log_tier_ids = [str(g.tier.id) for g in groups]
-        log_ticket_count = sum(len(g.items) for g in groups)
-    else:
-        if tickets is None:
-            raise TypeError("tickets is required in the single-tier form")
-        # Convert TicketPurchaseItem to GuestTicketItemPayload for JWT storage
-        # None ("no name given") travels as "" in the token; confirm maps it back.
-        ticket_payloads = [
-            schema.GuestTicketItemPayload(guest_name=item.guest_name or "", seat_id=item.seat_id) for item in tickets
-        ]
-        payload = schema.GuestTicketJWTPayloadSchema(
-            user_id=user.id,
-            email=user.email,
-            event_id=event_id,
-            tier_id=tier_id,
-            pwyc_amount=pwyc_amount,
-            discount_code=discount_code,
-            tickets=ticket_payloads,
-            accessible_required=accessible_required,
-            price_category_id=price_category_id,
-            guest_session=guest_session,
-            attribution=attribution,
-            exp=timezone.now() + timedelta(hours=1),
-            jti=str(uuid4()),
-        )
-        log_tier_ids = [str(tier_id)]
-        log_ticket_count = len(tickets)
-
-    token = create_token(payload.model_dump(mode="json"), signing_key(), settings.JWT_ALGORITHM)
-    logger.info(
-        "guest_ticket_token_created",
-        user_id=str(user.id),
-        event_id=str(event_id),
-        tier_ids=log_tier_ids,
-        ticket_count=log_ticket_count,
-    )
-    return token
-
-
-def validate_and_decode_guest_token(token: str) -> schema.GuestActionPayload:
-    """Validate and decode guest action JWT token using discriminated union.
-
-    Args:
-        token: JWT token string
-
-    Returns:
-        Validated payload (either GuestRSVPJWTPayloadSchema or GuestTicketJWTPayloadSchema)
-
-    Raises:
-        HttpError: If token is invalid, expired, or blacklisted
-    """
-    # Decode JWT manually
-    try:
-        raw_payload = decode_jwt(
-            token, verification_keys(), algorithms=[settings.JWT_ALGORITHM], audience=settings.JWT_AUDIENCE
-        )
-    except jwt.ExpiredSignatureError:
-        logger.warning("guest_token_validation_expired")
-        raise HttpError(400, str(_("Token has expired.")))
-    except jwt.PyJWTError:
-        logger.warning("guest_token_validation_failed")
-        raise HttpError(400, str(_("Invalid token.")))
-
-    # Validate with discriminated union
-    try:
-        adapter: TypeAdapter[schema.GuestActionPayload] = TypeAdapter(schema.GuestActionPayload)
-        payload: schema.GuestActionPayload = adapter.validate_python(raw_payload)
-    except ValidationError as e:
-        logger.warning("guest_payload_validation_failed", error=error_summary(e))
-        raise HttpError(400, str(_("Invalid token payload.")))
-
-    check_blacklist(payload.jti)
-    logger.info("guest_token_validated", user_id=str(payload.user_id), event_id=str(payload.event_id))
-    return payload
 
 
 def _guest_rsvp_response() -> schema.GuestActionResponseSchema:
@@ -434,6 +227,7 @@ def handle_guest_rsvp(
     note: str = "",
     event_token: models.EventToken | None = None,
     checkbox_answers: t.Sequence[CheckboxAnswerInput] = (),
+    pronouns: str = "",
 ) -> schema.GuestActionResponseSchema:
     """Handle guest RSVP request (business logic extracted from controller).
 
@@ -447,6 +241,7 @@ def handle_guest_rsvp(
         event_token: Invitation link carried by the request, claimed for the guest
             before eligibility is checked (see :func:`claim_invitation_link`)
         checkbox_answers: Answers to the boxes of the event (#2071). Read only for a "yes", for every address.
+        pronouns: Guest pronouns, for a new guest account only (#2117)
 
     A person who said yes can always change to no or maybe, also when the rules refuse everyone else. The caller
     is anonymous, so the answer must not show who said yes: a refused "no" or "maybe" gets the same response as an
@@ -476,7 +271,7 @@ def handle_guest_rsvp(
     entries: list[CheckboxAnswer] | None = None
     try:
         with transaction.atomic():  # a refusal keeps no guest, invitation or link use
-            user = get_or_create_guest_user(email, first_name, last_name)
+            user = get_or_create_guest_user(email, first_name, last_name, pronouns)
             claim_invitation_link(user, event, event_token)
 
             # Check eligibility (without creating RSVP yet), for every address alike.
@@ -544,6 +339,8 @@ def handle_guest_ticket_checkout(
     event_token: models.EventToken | None = None,
     attribution: "TicketAttribution | None" = None,
     checkbox_answers: list[CheckboxAnswerInput] | None = None,
+    note: str = "",
+    pronouns: str = "",
 ) -> schema.GuestCheckoutResponseSchema:
     """Handle guest ticket checkout request, spanning as many tiers as the cart holds (#846).
 
@@ -575,6 +372,9 @@ def handle_guest_ticket_checkout(
         attribution: Sanitised campaign tags (#922). Stamped on the tickets now
             (ONLINE) or carried in the confirmation token until they are created.
         checkbox_answers: Answers to the boxes of the event (#2071); those of a tier are on its ``CartGroup``.
+        note: The buyer's note (#2116), for every ticket of the cart.
+        pronouns: The pronouns that the guest typed (#2117): for a new guest account, and for the guest's own
+            ticket (see ``guest_pronouns.for_own_ticket``).
 
     Returns:
         GuestCheckoutResponseSchema. Non-online carts, and online carts the buyer zeroed
@@ -590,7 +390,8 @@ def handle_guest_ticket_checkout(
     counts them.
 
     Raises:
-        HttpError: If event doesn't allow guest access, the event is RSVP-only (400), the
+        HttpError: If event doesn't allow guest access, the event is RSVP-only (400), it does not
+            accept the note (400), the
             cart is malformed or over a per-person limit, the tier is sold out (429), a seat is
             sold (400) or held by another buyer (409), tier issues, or eligibility checks fail.
         GuestAccountExistsError: 400 with ``code`` if the email belongs to a non-guest account.
@@ -600,7 +401,7 @@ def handle_guest_ticket_checkout(
         InvalidZoneSelectionError: 400 if a requested zone is unusable on its tier.
         CheckboxError: A required box is not accepted, or an answer does not fit the current boxes.
     """
-    from events.service.batch_ticket_service.context import assert_group_names
+    from events.service.batch_ticket_service.context import assert_group_names, assert_note_accepted
     from events.service.batch_ticket_service.eligibility import assert_event_sells_tickets, assert_sale_window
 
     # RSVP-only first: such an event sells nothing to anyone, logged in or not.
@@ -608,6 +409,7 @@ def handle_guest_ticket_checkout(
     # Check if event allows guest access
     if not event.can_attend_without_login:
         raise HttpError(400, str(_("This event requires login to purchase tickets.")))
+    assert_note_accepted(event, note)
 
     # Enforce the holder-name requirement HERE: it needs no user, so it answers before
     # any account is created. create_batch checks it again on the locked rows.
@@ -649,6 +451,8 @@ def handle_guest_ticket_checkout(
         event_token=event_token,
         attribution=attribution,
         checkbox_answers=checkbox_answers,
+        note=note,
+        pronouns=pronouns,
     )
 
 
@@ -667,6 +471,8 @@ def _check_out_as_guest(
     event_token: models.EventToken | None,
     attribution: "TicketAttribution | None",
     checkbox_answers: list[CheckboxAnswerInput] | None,
+    note: str,
+    pronouns: str,
 ) -> schema.GuestCheckoutResponseSchema:
     """The part of :func:`handle_guest_ticket_checkout` that needs the guest account.
 
@@ -685,7 +491,7 @@ def _check_out_as_guest(
     # fix): all are answerable with no user at all, and creating a row / touching
     # the "does an account exist" check before them turns a login-required event
     # into an account-creation side channel / existence oracle.
-    user = get_or_create_guest_user(email, first_name, last_name)
+    user = get_or_create_guest_user(email, first_name, last_name, pronouns)
     claim_invitation_link(user, event, event_token)
 
     # Check eligibility (before validating PWYC/discount to prevent information leakage)
@@ -725,6 +531,7 @@ def _check_out_as_guest(
     # never proved the email. A cart with no Stripe payment to vouch for them (free, offline, at the door, or an online
     # one that the buyer zeroes with a 100% code, or PWYC plus a code) makes create_batch signal it BEFORE it writes a
     # ticket. Its block rolls back, seat holds included, and the cart takes the email confirmation.
+    own_pronouns = guest_pronouns.for_own_ticket(groups, pronouns, f"{first_name} {last_name}")
     service = BatchTicketService(
         event,
         user=user,
@@ -735,6 +542,8 @@ def _check_out_as_guest(
         attribution=attribution,
         unconfirmed_guest=True,
         checkbox_answers=checkbox_answers,
+        note=note,
+        guest_pronouns=own_pronouns,
     )
     try:
         result = service.create_batch(billing_info=billing_info, buyer_vat_context=buyer_vat_context)
@@ -748,6 +557,8 @@ def _check_out_as_guest(
             attribution=attribution,
             # Checked under the locks that the rollback freed: do not read the boxes again.
             checkbox_answers=signal.checkbox_answers,
+            note=note,
+            pronouns=own_pronouns,
         )
 
     # With unconfirmed_guest, create_batch returns only the reservation tuple (every other cart raises
@@ -776,6 +587,8 @@ def _email_confirmation_response(
     guest_session: str | None,
     attribution: "TicketAttribution | None",
     checkbox_answers: list[CheckboxAnswer],
+    note: str,
+    pronouns: schema.GuestPronouns | None,
 ) -> schema.GuestCheckoutResponseSchema:
     """Park a guest cart behind the emailed confirmation link and say so.
 
@@ -791,6 +604,8 @@ def _email_confirmation_response(
         guest_session: Guest-hold session id, carried in the token.
         attribution: Sanitised campaign tags, carried in the token.
         checkbox_answers: The checked entries of the cart: ticks in the token, texts in ``CheckboxText``.
+        note: The buyer's note, carried in the token.
+        pronouns: The typed pronouns and the guest's own ticket, carried in the token.
 
     Returns:
         The "check your email" response (no tickets, no payment).
@@ -808,6 +623,8 @@ def _email_confirmation_response(
         guest_session=guest_session,
         attribution=attribution,
         checkbox_answers=checkbox_answers,
+        note=note,
+        pronouns=pronouns,
     )
     # A multi-tier cart is serialized WHOLE into this token (every group, every
     # item's guest_name and seat_id), so a wide cart with long holder names mints
@@ -961,6 +778,9 @@ def confirm_guest_action(
             attribution=payload.attribution,
             # The answers of the request. None (an old token) checks the current boxes with no answers.
             confirmed_answers=guest_checkbox_service.confirmed_answers(payload, tiers, raw_groups),
+            # As for an RSVP: a switch-off between the email and the click drops the note, never the purchase.
+            note=payload.note if event.accept_rsvp_notes else "",
+            guest_pronouns=payload.pronouns,
         )
         result = service.create_batch()
 

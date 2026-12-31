@@ -262,6 +262,7 @@ class TestAttendeeExportAttendees:
             "UTM Medium",
             "UTM Campaign",
             "UTM Content",
+            "Note",
         ]
         assert headers == expected_headers
 
@@ -307,7 +308,7 @@ class TestAttendeeExportAttendees:
         ticket_user: RevelUser,
         free_tier: TicketTier,
     ) -> None:
-        """Campaign tags land in the four trailing columns; untagged tickets leave them blank (#922)."""
+        """Campaign tags land in the four columns before the note; untagged tickets leave them blank (#922)."""
         Ticket.objects.create(
             event=att_event,
             user=ticket_user,
@@ -323,7 +324,7 @@ class TestAttendeeExportAttendees:
         wb = _load_workbook_from_export(export)
         rows = list(wb["Attendees"].iter_rows(min_row=2, values_only=True))
         assert len(rows) == 1
-        assert rows[0][-4:] == ("newsletter", None, "spring", None)
+        assert rows[0][-5:-1] == ("newsletter", None, "spring", None)
 
     def test_ticket_row_content(
         self,

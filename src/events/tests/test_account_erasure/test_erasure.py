@@ -93,6 +93,20 @@ class TestKeptTicket:
         ticket.refresh_from_db()
         assert (ticket.guest_name, ticket.holder_email) == ("Charles B", HOLDER_EMAIL)
 
+    def test_a_kept_ticket_loses_the_note_and_the_typed_pronouns(
+        self, holder: RevelUser, member_user: RevelUser, ended_event_factory: Factory
+    ) -> None:
+        event = ended_event_factory(-timedelta(days=1))
+        words = {"note": "I bring my dog.", "guest_pronouns": "they/them"}
+        kept, other = make_ticket(holder, event, **words), make_ticket(member_user, event, **words)
+
+        _erase(holder)
+
+        kept.refresh_from_db()
+        other.refresh_from_db()
+        assert (kept.note, kept.guest_pronouns, kept.holder_email) == ("", "", HOLDER_EMAIL)
+        assert (other.note, other.guest_pronouns) == ("I bring my dog.", "they/them")
+
     def test_an_event_that_ended_119_days_ago_keeps_the_ticket(
         self, holder: RevelUser, ended_event_factory: Factory
     ) -> None:

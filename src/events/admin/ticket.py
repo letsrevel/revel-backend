@@ -25,6 +25,7 @@ from events.admin.base import (
     TicketTierAdminForm,
     UserLinkMixin,
     VenueLinkMixin,
+    clear_pronouns_after_rename,
     derive_deadline_hours,
     edited_fields,
 )
@@ -192,6 +193,12 @@ class TicketAdmin(
         "updated_at",
     ]
     date_hierarchy = "created_at"
+
+    def save_model(self, request: HttpRequest, obj: models.Ticket, form: t.Any, change: bool) -> None:
+        """Also clear the pronouns after a rename."""
+        super().save_model(request, obj, form, change)
+        if change:
+            clear_pronouns_after_rename(form, obj)
 
     def get_form(self, request: HttpRequest, obj: t.Any = None, change: bool = False, **kwargs: t.Any) -> t.Any:
         """A group (#1770) has one owner: disable ``user`` on every member, like ``create_only_fields``.

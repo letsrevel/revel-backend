@@ -21,6 +21,7 @@ from events.service.batch_ticket_service.capacity import CapacityMixin
 from events.service.batch_ticket_service.checkout import CheckoutMixin, ResolvedGroup
 from events.service.batch_ticket_service.context import (
     CartGroup,
+    assert_note_accepted,
     assert_uniform_cart,
     assert_whole_groups,
     validate_cart_shape,
@@ -385,7 +386,8 @@ class BatchTicketService(PurchaseEligibilityMixin, CapacityMixin, SeatResolution
         Raises:
             TypeError: If the single-tier form is missing ``items``, or the cart
                 form is given ``items``/``pwyc_amount``.
-            HttpError: 400 if the event is RSVP-only; or if validation fails or ticket creation fails.
+            HttpError: 400 if the event is RSVP-only or does not accept the note; or if validation fails or ticket
+                creation fails.
             UserIsIneligibleError: If a tier is gated to membership tiers the buyer
                 does not hold.
             CheckboxError: A required checkbox of the event or of a tier is not accepted, or an answer does
@@ -397,6 +399,7 @@ class BatchTicketService(PurchaseEligibilityMixin, CapacityMixin, SeatResolution
         """
         self._resolve_single_group(items, pwyc_amount)
         assert_event_sells_tickets(self.event)
+        assert_note_accepted(self.event, self.note)
 
         # Whole-cart shape first: cheapest checks, and the per-tier loops below assume
         # a tier appears once and the cart settles in one currency/method.

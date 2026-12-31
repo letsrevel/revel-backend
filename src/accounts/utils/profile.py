@@ -1,9 +1,16 @@
-"""Profile completeness helpers."""
+"""Profile helpers: completeness, and the comparison of names."""
 
 import typing as t
+import unicodedata
 
 if t.TYPE_CHECKING:
     from accounts.models import RevelUser
+
+
+def normalized_name(name: str) -> str:
+    """The form in which two names are compared: case, spacing and Unicode form do not count."""
+    composed = unicodedata.normalize("NFC", " ".join(name.split()))  # first: case folding can split a letter
+    return unicodedata.normalize("NFC", composed.casefold())
 
 
 def missing_profile_fields(user: "RevelUser") -> list[str]:

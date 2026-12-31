@@ -598,6 +598,22 @@ See [Checkboxes](architecture/checkboxes.md).
 - Insert `CheckboxText` rows in id order (`store_shown_texts`), so that two checkouts cannot deadlock on the unique index.
 - A bulk writer of tickets sets `checkbox_acceptance` before `bulk_create`: `on_tickets_issued` copies the answers from it to the member register.
 
+## The buyer's note and the guest's pronouns on a ticket (#2116, #2117)
+
+- `Ticket.note` is the same on every ticket of a purchase. The switch is `Event.accept_rsvp_notes`, as for an RSVP:
+  a request with a note gets 400 when it is off, and a guest confirmation drops the note.
+- The limit is 200 characters (`TICKET_NOTE_MAX_LENGTH`). An RSVP note has 500.
+- `Ticket.guest_pronouns` is on one ticket at most. No row marks the ticket of the buyer, so
+  `service/guest_pronouns.py` picks it at the request: the first ticket that is not for another person, is not a
+  companion in a group ticket, and has no name or the name that the guest typed. If all tickets
+  name other people, no ticket gets the pronouns.
+- A rename to a different name clears the pronouns on the ticket.
+- Staff read both in the ticket list and in the attendee export. They are null on the single-ticket GET, which the
+  door scanner reads, and for OAuth app tokens.
+- The emailed link of a guest cart carries the note, and the token has a limit of 4096 characters. So
+  `service/guest_tokens.py` writes non-ASCII text as UTF-8. The default JSON encoder escapes it, and then a note of
+  200 emoji is too long for the link even with one ticket.
+
 ## Row locks across Stripe calls (refund paths)
 
 Unlike the reserve/session split above, the single-refund paths deliberately do **not**
@@ -1216,7 +1232,8 @@ reads `kept_holdings` under those locks:
 No kept holdings: `user.delete()`, as before. Otherwise `account_erasure.erase_account_keeping_holdings`
 runs in the same transaction:
 
-1. Copy the holder email onto the kept tickets (`holder_email`) and the holder name and email onto the kept
+1. Clear the buyer's `note` and `guest_pronouns` on the kept tickets.
+   Copy the holder email onto the kept tickets (`holder_email`) and the holder name and email onto the kept
    passes (`holder_name`, `holder_email`). A ticket keeps a `guest_name` that is already set. A ticket with a
    blank `guest_name` gets the account name only when its organization knows the holder
    (`holder_visibility.is_known_holder_id`): staff saw that name before the erasure. For any other holder (an

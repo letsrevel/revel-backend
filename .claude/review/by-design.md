@@ -404,3 +404,13 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - behaviour: a copied tier (duplicate, recurring occurrence) gets the confirmation of its source within the same organization, with the same user, time and version. A new notice version does not stop tiers that are on sale; it is asked at the next change that needs a confirmation.
 - boundary: a confirmation that moves to another organization, a tier without any confirmation that takes a person, or an app token that confirms is still a bug.
 - reference: `events/service/day_member_notice.py`; #2072.
+
+## A new guest account gets the typed name and pronouns at the request
+- behaviour: an anonymous guest RSVP or checkout that creates the guest account stores the typed first name, last name and pronouns on it at once, before the email link is confirmed. A later guest request never changes them (owner decision: the pronouns are treated like the name). A paid online guest gets no email link, so a write at the confirmation would lose them.
+- boundary: a guest request that changes a stored name or pronouns, also an empty value, is still a bug. So is an unconfirmed paid guest whose profile staff can see: they see only what is on the ticket.
+- reference: `events/service/guest.py` (`get_or_create_guest_user`); #2117.
+
+## The attendee export shows the notes and the typed pronouns to everyone who can export
+- behaviour: the attendee export has the note of a ticket purchase, the note of an RSVP and the pronouns that a guest typed for a ticket. Everyone who can export (`manage_event`) sees them, also without `manage_tickets` or `invite_to_event` (owner decision 2026-12-30, the same rule as for the checkbox answers). An OAuth app can start the export but cannot read its result.
+- boundary: the profile pronouns of an unknown or erased holder in the export, or a note or typed pronouns in an app token response, a webhook, an MCP tool, the ticket PDF or the check-in, is still a bug.
+- reference: `events/service/export/attendee_export.py`, `docs/architecture/exports.md`; #2116, #2117.

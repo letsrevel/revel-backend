@@ -2380,6 +2380,9 @@ msgstr "O teu pedido de verificação aguarda aprovação."
 msgid "Your verification request was rejected."
 msgstr "O teu pedido de verificação foi rejeitado."
 
+msgid "This event does not accept notes."
+msgstr "Este evento não aceita notas."
+
 msgid "This event does not accept RSVP notes."
 msgstr "Este evento não aceita notas na confirmação de presença."
 

@@ -27,7 +27,6 @@ import enum
 import io
 import json
 import typing as t
-import unicodedata
 import zipfile
 from uuid import UUID, uuid4
 
@@ -44,6 +43,7 @@ from simple_history.models import registered_models
 from simple_history.utils import get_history_manager_for_model
 
 from accounts.models import ReferralPayout, ReferralPayoutStatement, RevelUser, UserDataExport
+from accounts.utils.profile import normalized_name
 from common.exception_logging import error_summary, traceback_without_text
 from common.signing import generate_signed_url, is_protected_path
 from questionnaires.models import (
@@ -204,10 +204,6 @@ def _serialize_owned_organizations(user: RevelUser) -> list[dict[str, t.Any]]:
     return [_dump(org, exclude=("members", "staff_members")) for org in user.owned_organizations.all()]
 
 
-def _normalized_name(name: str) -> str:
-    return unicodedata.normalize("NFC", " ".join(name.split()).casefold())
-
-
 def _is_other_name(name: str, user: RevelUser) -> bool:
     """Whether a typed name is filled in and is not one of the user's own names or addresses.
 
@@ -217,7 +213,7 @@ def _is_other_name(name: str, user: RevelUser) -> bool:
         return False
     own = (user.preferred_name, user.get_full_name(), user.get_display_name(), user.username, user.email)
     # Cut to the column width: a register row stores at most 255 characters of an own name.
-    return _normalized_name(name) not in {_normalized_name(value[:255]) for value in own}
+    return normalized_name(name) not in {normalized_name(value[:255]) for value in own}
 
 
 def _serialize_tickets(user: RevelUser) -> list[dict[str, t.Any]]:
