@@ -69,6 +69,7 @@ def test_telegram_body_renders_sender_org_without_link(contact_notification: Not
     assert "sender@example.com" in body
     assert "Acme Org" in body
     assert "https://example.test/org/acme/admin/contact-messages/abc" not in body
+    assert "Open Revel" not in body
 
 
 def test_telegram_body_omits_subject_and_message_content(contact_notification: Notification) -> None:

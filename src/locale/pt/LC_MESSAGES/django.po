@@ -4603,15 +4603,9 @@ msgstr ""
 msgid "Subject:"
 msgstr "Assunto:"
 
-msgid "View Message"
-msgstr "Ver mensagem"
-
 #, python-format
 msgid "%(sender)s sent a message to %(org)s."
 msgstr "%(sender)s enviou uma mensagem a %(org)s."
-
-msgid "View this message:"
-msgstr "Ver esta mensagem:"
 
 #, python-format
 msgid ""
@@ -8262,9 +8256,6 @@ msgstr "<b>%(org)s</b> criou um novo evento: <b>%(event)s</b>"
 #, python-format
 msgid "New event in <b>%(series)s</b>: <b>%(event)s</b>"
 msgstr "Novo evento em <b>%(series)s</b>: <b>%(event)s</b>"
-
-msgid "Open Revel to read the full message."
-msgstr "Abre a Revel para ler a mensagem completa."
 
 #, python-format
 msgid "<b>%(follower)s</b> started following <b>%(org)s</b>."
