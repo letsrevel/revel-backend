@@ -9,6 +9,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+## [3.40.0] - 2026-12-31
+
 ### Added
 
 - The attendee export shows how each attendee answered the checkboxes of the event and of the ticket tier (#2085).
