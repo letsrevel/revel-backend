@@ -315,7 +315,7 @@ def test_submit_after_apply_deadline_via_pending_invitation(
     invite_pending(event, email, waives_apply_deadline=waives)
     user = revel_user_factory(email=email)  # the user signal converts the pending invitation
 
-    with patch("events.controllers.event_public.attendance.evaluate_questionnaire_submission.delay"):
+    with patch("events.service.event_questionnaire_service.evaluate_questionnaire_submission.delay"):
         response = _submit(user, event, questionnaire, payload)
 
     if waives:

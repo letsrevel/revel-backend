@@ -9,6 +9,7 @@ from django.conf import settings
 from accounts.models import RevelUser
 from notifications.enums import (
     ERASED_ACCOUNT_EMAIL_TYPES,
+    GUEST_REQUIRED_EMAIL_TYPES,
     MANDATORY_TYPES,
     TRANSACTIONAL_TYPES,
     DeliveryChannel,
@@ -161,10 +162,11 @@ def determine_delivery_channels(user: RevelUser, notification_type: str) -> list
         channels = [c for c in channels if c != DeliveryChannel.TELEGRAM]
 
     # A digest delays only the email: the periodic sweep bundles it. Mandatory and transactional types
-    # never wait (#506, #1030). The sweep skips users with email off globally, so an email that a
-    # per-type override asks for goes out now.
+    # never wait (#506, #1030), and nor does an email that a guest always gets. The sweep skips users with
+    # email off globally, so an email that a per-type override asks for goes out now.
     if (
         notification_type not in MANDATORY_TYPES | TRANSACTIONAL_TYPES
+        and not (user.guest and notification_type in GUEST_REQUIRED_EMAIL_TYPES)
         and prefs.digest_frequency != NotificationPreference.DigestFrequency.IMMEDIATE
         and DeliveryChannel.EMAIL in prefs.enabled_channels
     ):

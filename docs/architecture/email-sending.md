@@ -86,8 +86,8 @@ POSTing silently, so nothing is switched off by the click.
 `ticket_checked_in`, `payment_confirmation`, `questionnaire_evaluation_result`, the holder-facing
 `membership_*` types, `waitlist_spot_available`, the holder-facing `series_pass_*` types (purchase,
 extension, cancellation), and the subscriber-facing `subscription_*` types (renewal, payment failure,
-expiry, cancellation, renewal reminder, price migration, revival checkout). The guest RSVP and ticket
-confirmation emails follow the same rule. An organization is a tenant when it has an active
+expiry, cancellation, renewal reminder, price migration, revival checkout). The guest RSVP, ticket and
+questionnaire confirmation emails follow the same rule. An organization is a tenant when it has an active
 `custom_domain` **and** `custom_domain_enabled` is on; every other organization keeps
 `DEFAULT_FROM_EMAIL` for these types. Staff alerts (`staff_*`, the `rsvp_*` types, which go only to
 staff and owners) stay on the platform sender. The gate reads columns on the one organization lookup
@@ -172,6 +172,11 @@ email anyway, so the email delivery is marked failed and the in-app notification
 custom-domain and webhook-destination owner types, `membership_invitation_received`, and the types with a deadline
 (`event_reminder`, `event_cancelled`, `event_updated`, `waitlist_spot_available`). Those skip the digest but are **not**
 mandatory. Mandatory types get the preferences-page `List-Unsubscribe` with no one-click header.
+
+`GUEST_REQUIRED_EMAIL_TYPES` (`questionnaire_evaluation_result`) is mandatory by email for a guest only (#2118): silence, the
+email switch, a disabled type and the digest do not apply, and the header has no one-click. An account keeps its settings.
+The digest never contains it for a guest, because a digest row has no result and no links. When it still has no email delivery after
+one hour, the hourly digest task dispatches it again, for 24 hours and whatever the settings of the guest are.
 
 !!! danger "`system_announcement` is never promotional"
     Because nobody can opt out of it, `system_announcement` is reserved for Terms of Service,

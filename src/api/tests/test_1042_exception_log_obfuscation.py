@@ -60,3 +60,26 @@ def test_the_error_log_of_a_checkout_holds_no_person(rf: RequestFactory) -> None
 
     assert logs[0]["json_payload"] == {"tickets": [{"day_member": "********"}]}
     assert "Ada" not in str(logs) and "ada.person" not in str(logs)
+
+
+def test_questionnaire_answers_of_a_guest_are_masked() -> None:
+    masked = obfuscate(
+        {
+            "first_name": "Sam",
+            "last_name": "Doe",
+            "submissions": [{"free_text_answers": [{"question_id": "q", "answer": "My health"}]}],
+        }
+    )
+
+    assert masked == {
+        "first_name": "********",
+        "last_name": "********",
+        "submissions": [{"free_text_answers": [{"question_id": "q", "answer": "********"}]}],
+    }
+
+
+def test_an_invitation_link_is_masked() -> None:
+    assert obfuscate({"X-Event-Token": "secret", "event_token": "secret"}) == {
+        "X-Event-Token": "********",
+        "event_token": "********",
+    }

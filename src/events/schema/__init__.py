@@ -424,6 +424,20 @@ from .subscription_plan import (
 )
 from .subscription_plan_change import SubscriptionPlanChangeRefusedSchema
 
+from .guest_questionnaire import (
+    GuestAnswersPageSchema,
+    GuestAnswersState,
+    GuestQuestionnaireAnswersSchema,
+    GuestQuestionnaireConfirmedSchema,
+    GuestQuestionnaireErrorCode,
+    GuestQuestionnaireErrorSchema,
+    GuestQuestionnaireItemSchema,
+    GuestQuestionnaireListSchema,
+    GuestQuestionnaireRequestSchema,
+    GuestQuestionnaireResultItemSchema,
+    GuestTokenSchema,
+)
+
 # Ticket and payment schemas
 from .ticket import (
     AdminCancelTicketSchema,
@@ -666,6 +680,17 @@ __all__ = [
     "GeneralUserPreferencesSchema",
     "GeneralUserPreferencesUpdateSchema",
     "GenerateSeriesEventsSchema",
+    "GuestAnswersPageSchema",
+    "GuestAnswersState",
+    "GuestQuestionnaireAnswersSchema",
+    "GuestQuestionnaireConfirmedSchema",
+    "GuestQuestionnaireErrorCode",
+    "GuestQuestionnaireErrorSchema",
+    "GuestQuestionnaireItemSchema",
+    "GuestQuestionnaireListSchema",
+    "GuestQuestionnaireRequestSchema",
+    "GuestQuestionnaireResultItemSchema",
+    "GuestTokenSchema",
     "GuestActionConfirmSchema",
     "GuestActionErrorSchema",
     "GuestActionPayload",

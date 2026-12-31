@@ -35,14 +35,13 @@ from events.service.event_manager import (
 from events.service.ticket_service import UserEventStatus
 from events.service.waitlist_service import enqueue_waitlist_processing
 from events.utils.attendance import has_place
-from questionnaires.models import Questionnaire, QuestionnaireSubmission
+from questionnaires.models import QuestionnaireSubmission
 from questionnaires.schema import (
     QuestionnaireSchema,
     QuestionnaireSubmissionOrEvaluationSchema,
     QuestionnaireSubmissionResponseSchema,
     QuestionnaireSubmissionSchema,
 )
-from questionnaires.tasks import evaluate_questionnaire_submission
 
 from .base import EventPublicBaseController
 
@@ -394,12 +393,8 @@ class EventPublicAttendanceController(EventPublicBaseController):
         )
 
         # Trigger automatic evaluation only for questionnaires that require it
-        if not is_feedback and org_questionnaire.requires_evaluation:
-            evaluation_mode = questionnaire_service.questionnaire.evaluation_mode
-            if submission.status == QuestionnaireSubmission.QuestionnaireSubmissionStatus.READY and evaluation_mode in (
-                Questionnaire.QuestionnaireEvaluationMode.AUTOMATIC,
-                Questionnaire.QuestionnaireEvaluationMode.HYBRID,
-            ):
-                transaction.on_commit(lambda: evaluate_questionnaire_submission.delay(str(db_submission.pk)))
+        event_questionnaire_service.queue_evaluation(
+            db_submission, org_questionnaire, questionnaire_service.questionnaire
+        )
 
         return QuestionnaireSubmissionResponseSchema.from_orm(db_submission)

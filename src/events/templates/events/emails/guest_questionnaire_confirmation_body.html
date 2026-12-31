@@ -1,0 +1,20 @@
+{% extends "emails/base.html" %}
+{% load i18n %}
+
+{% block preheader %}{% blocktranslate %}Send your answers for {{ event_name }}{% endblocktranslate %}{% endblock %}
+
+{% block content %}
+<h2 style="margin-top:0;">{% trans "Send your answers" %}</h2>
+
+<p>{% blocktranslate %}You filled in the questionnaire for {{ event_name }}.{% endblocktranslate %}</p>
+
+<div class="card">
+  <p style="margin:0 0 16px;">{% trans "Open the page below and send your answers with one click. The organizer does not see your answers before that click." %}</p>
+  <a href="{{ confirmation_link }}" class="button">{% trans "Open the page" %}</a>
+  <p style="margin:16px 0 0;font-size:12px;color:#666;word-break:break-all;">{{ confirmation_link }}</p>
+</div>
+
+<p style="color:#666;font-size:14px;">{% trans "You have 24 hours. After that, your answers are deleted." %}</p>
+<p style="color:#666;font-size:14px;">{% trans "If you didn't make this request, you can safely ignore this email." %}</p>
+<p style="color:#666;font-size:14px;">{% trans "You can delete your answers at any time with this link:" %} <a href="{{ delete_link }}">{% trans "Delete my answers" %}</a></p>
+{% endblock %}

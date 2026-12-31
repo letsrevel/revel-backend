@@ -18,7 +18,7 @@ from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
 
 from accounts.models import RevelUser
-from common.utils import get_or_create_with_race_protection, update_db_instance
+from common.utils import get_or_create_with_race_protection, on_commit_independent, update_db_instance
 from events.models import Event, EventQuestionnaireSubmission, EventSeries, Organization, OrganizationQuestionnaire
 from events.schema import OrganizationQuestionnaireCreateSchema, OrganizationQuestionnaireUpdateSchema
 from events.schema.pronouns import EventPronounDistributionSchema, PronounCountSchema
@@ -39,6 +39,7 @@ from questionnaires.models import (
 from questionnaires.schema import QuestionnaireSubmissionSchema
 from questionnaires.service.questionnaire_service import QuestionnaireService
 from questionnaires.service.submission_service import SubmissionService, lock_submissions_of
+from questionnaires.tasks import evaluate_questionnaire_submission
 from questionnaires.utils.retake_policy import RetakeVerdict, approval_is_stale, evaluate_retake_policy
 
 if t.TYPE_CHECKING:
@@ -138,6 +139,7 @@ def submit_event_questionnaire(
     questionnaire_service: SubmissionService,
     org_questionnaire: OrganizationQuestionnaire,
     submission_schema: QuestionnaireSubmissionSchema,
+    guest_batch: str | None = None,
 ) -> QuestionnaireSubmission:
     """Submit a questionnaire for an event with atomic tracking.
 
@@ -150,6 +152,7 @@ def submit_event_questionnaire(
         questionnaire_service: The SubmissionService instance for the questionnaire.
         org_questionnaire: The OrganizationQuestionnaire wrapper.
         submission_schema: The submission data from the user.
+        guest_batch: Id of the request of a guest that sent these answers.
 
     Returns:
         The created QuestionnaireSubmission.
@@ -177,7 +180,9 @@ def submit_event_questionnaire(
     }
 
     # Create the questionnaire submission (this is also atomic internally)
-    db_submission = questionnaire_service.submit(user, submission_schema, source_event=source_event)
+    db_submission = questionnaire_service.submit(
+        user, submission_schema, source_event=source_event, guest_batch=guest_batch
+    )
 
     # Create tracking record for ALL questionnaire types when status=ready
     if submission_schema.status == QuestionnaireSubmission.QuestionnaireSubmissionStatus.READY:
@@ -206,6 +211,37 @@ def submit_event_questionnaire(
             )
 
     return db_submission
+
+
+def queue_evaluation(
+    submission: QuestionnaireSubmission,
+    org_questionnaire: OrganizationQuestionnaire,
+    questionnaire: Questionnaire,
+) -> None:
+    """Queue the automatic evaluation of a submission at commit, when it needs one.
+
+    Args:
+        submission: The submission.
+        org_questionnaire: The OrganizationQuestionnaire wrapper.
+        questionnaire: The questionnaire of the submission.
+    """
+    if (
+        org_questionnaire.questionnaire_type == OrganizationQuestionnaire.QuestionnaireType.FEEDBACK
+        or not org_questionnaire.requires_evaluation
+        or submission.status != QuestionnaireSubmission.QuestionnaireSubmissionStatus.READY
+        or questionnaire.evaluation_mode
+        not in (
+            Questionnaire.QuestionnaireEvaluationMode.AUTOMATIC,
+            Questionnaire.QuestionnaireEvaluationMode.HYBRID,
+        )
+    ):
+        return
+    # Independent: one click can queue several evaluations, and a failed publish must not stop the others.
+    on_commit_independent(
+        lambda: evaluate_questionnaire_submission.delay(str(submission.pk)),
+        "questionnaire_evaluation_enqueue_failed",
+        submission_id=str(submission.pk),
+    )
 
 
 def _build_scoped_submission_qs(

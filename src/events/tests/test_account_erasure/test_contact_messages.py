@@ -185,10 +185,11 @@ def test_a_dispatch_does_not_write_the_address_back(
     notice.refresh_from_db()
     assert "Deleted user" in notice.title
     assert "@" not in notice.title + notice.body
-    # Two sessions cannot run here, so the locks are pinned: one in the erasure and one in the dispatch.
+    # Two sessions cannot run here, so the locks are pinned: one in the erasure and two in the dispatch, for the text
+    # and for the deliveries.
     locks = [
         q["sql"]
         for q in queries.captured_queries
         if 'FROM "notifications_notification"' in q["sql"] and "FOR NO KEY UPDATE" in q["sql"]
     ]
-    assert len(locks) == 2
+    assert len(locks) == 3

@@ -122,6 +122,7 @@ class TemplateEditSchema(CheckboxesEditSchema):
         "has no `check_in_starts_at`.",
     )
     can_attend_without_login: bool | None = None
+    accept_guest_questionnaires: bool | None = None
     require_ticket_names: bool | None = None
     is_open_ended: bool | None = None
     visibility_settings: EventVisibilitySettingsSchema | None = None

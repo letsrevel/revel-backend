@@ -6,14 +6,20 @@ import typing as t
 from datetime import datetime, timedelta
 
 import structlog
-from django.db.models import Q, QuerySet
+from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.template.loader import render_to_string
 from django.utils import timezone, translation
 from django.utils.translation import ngettext
 
 from accounts.models import RevelUser
 from common.utils import render_plain_text
-from notifications.enums import MANDATORY_TYPES, TRANSACTIONAL_TYPES, DeliveryChannel, NotificationType
+from notifications.enums import (
+    GUEST_REQUIRED_EMAIL_TYPES,
+    MANDATORY_TYPES,
+    TRANSACTIONAL_TYPES,
+    DeliveryChannel,
+    NotificationType,
+)
 from notifications.models import Notification, NotificationPreference
 from notifications.service.preferences import get_or_create_preferences
 from notifications.utils import drop_gfm_tilde_escape, format_datetime, map_outside_code_spans
@@ -22,6 +28,8 @@ logger = structlog.get_logger(__name__)
 
 # How long the dispatcher has to record the email of a type that never waits for the digest.
 _IMMEDIATE_EMAIL_GRACE = timedelta(hours=1)
+# How long after the grace period the hourly task still dispatches a lost result of a guest again.
+_GUEST_RESULT_RECOVERY = timedelta(hours=24)
 
 
 class DigestNotification(t.TypedDict):
@@ -270,6 +278,7 @@ def get_pending_notifications_for_digest(user: RevelUser, since: datetime) -> Qu
       email of a fresh one may not be recorded yet, and the next digest takes one that never got an email
     - Have no email delivery in any status (that email is on its way, or ``retry_failed_deliveries`` owns it)
     - User hasn't marked as read
+    - Are not a result that a guest must get as its own email
 
     Args:
         user: User to get notifications for
@@ -282,12 +291,41 @@ def get_pending_notifications_for_digest(user: RevelUser, since: datetime) -> Qu
     immediate_window = Q(
         created_at__gte=since - _IMMEDIATE_EMAIL_GRACE, created_at__lt=timezone.now() - _IMMEDIATE_EMAIL_GRACE
     )
+    # A digest row has no verdict and no personal links: see get_overdue_guest_results.
+    never_in_digest = GUEST_REQUIRED_EMAIL_TYPES if user.guest else frozenset()
     return (
         Notification.objects.filter(user=user, read_at__isnull=True)
+        .exclude(notification_type__in=never_in_digest)
         .filter((~immediate & Q(created_at__gte=since)) | (immediate & immediate_window))
         .exclude(deliveries__channel=DeliveryChannel.EMAIL)
         .order_by("created_at")
     )
+
+
+def get_overdue_guest_results() -> QuerySet[Notification]:
+    """Get the results that guests must get as their own email, but that have no email delivery after the grace period.
+
+    The digest leaves them out, so the caller dispatches them again (#2118). The settings of the guest do not count.
+    A result that a newer one of the same submission replaced is not in the list.
+
+    Returns:
+        QuerySet of notifications of the last 24 hours before the grace period
+    """
+    now = timezone.now()
+    newer = Notification.objects.filter(
+        user=OuterRef("user"),
+        notification_type=OuterRef("notification_type"),
+        context__submission_id=OuterRef("context__submission_id"),
+        created_at__gt=OuterRef("created_at"),
+    )
+    return Notification.objects.filter(
+        ~Exists(newer),
+        user__guest=True,
+        user__erased_at__isnull=True,
+        notification_type__in=GUEST_REQUIRED_EMAIL_TYPES,
+        created_at__gte=now - _GUEST_RESULT_RECOVERY - _IMMEDIATE_EMAIL_GRACE,
+        created_at__lt=now - _IMMEDIATE_EMAIL_GRACE,
+    ).exclude(deliveries__channel=DeliveryChannel.EMAIL)
 
 
 def should_send_digest_now(user: RevelUser) -> bool:

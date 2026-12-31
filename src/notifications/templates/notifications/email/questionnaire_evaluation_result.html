@@ -44,4 +44,7 @@
     <a href="{{ context.membership_url }}" class="button">{% blocktranslate with org=context.organization_name %}Continue joining {{ org }}{% endblocktranslate %}</a>
 </center>
 {% endif %}
+{% if delete_answers_url %}
+<p style="color:#666;font-size:14px;">{% trans "You can delete your answers with this link:" %} <a href="{{ delete_answers_url }}">{% trans "Delete my answers" %}</a></p>
+{% endif %}
 {% endblock %}

@@ -16,7 +16,6 @@ from common.tasks import to_safe_email_address
 from common.utils import with_message_id
 from notifications.enums import (
     ERASED_ACCOUNT_EMAIL_TYPES,
-    MANDATORY_TYPES,
     ORG_SENDER_TYPES,
     PLATFORM_LIST_UNSUBSCRIBE_TYPES,
     TENANT_ORG_SENDER_TYPES,
@@ -226,8 +225,9 @@ class EmailChannel(NotificationChannel):
 
         Every email carries a Revel ``List-Unsubscribe`` header, otherwise Brevo injects its own
         one-click header and a client "Unsubscribe" click globally blocks the address (#1137).
-        Other non-mandatory types get the one-click header; mandatory types only point at the
-        preferences page, with no ``List-Unsubscribe-Post``, so a click can't switch anything off.
+        Other non-mandatory types get the one-click header; mandatory types, and the types that a guest
+        always gets (for a guest), only point at the preferences page, with no ``List-Unsubscribe-Post``,
+        so a click can't switch anything off.
         ``X-Mailin-custom`` lets provider webhooks correlate bounces/complaints back to the
         delivery (and org).
         """
@@ -255,9 +255,9 @@ class EmailChannel(NotificationChannel):
             tenant_org = org if org is not None and is_white_label_tenant(org) else None
 
         # Unsubscribe headers are always the platform ones, whoever the sender is: no account-level
-        # token ever points at a tenant domain, and mandatory types never get a one-click header.
+        # token ever points at a tenant domain, and mail that can't be switched off never gets a one-click header.
         token = token_for_notification(notification)
-        if notification_type in MANDATORY_TYPES:
+        if notification.is_mandatory:
             headers.update(build_preferences_list_unsubscribe_header(token))
         else:
             headers.update(build_list_unsubscribe_headers(token))

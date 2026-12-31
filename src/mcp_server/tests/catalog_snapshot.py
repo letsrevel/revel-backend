@@ -55,6 +55,7 @@ SNAPSHOT: dict[str, tuple[str, ...]] = {
         "valid_until",
     ),
     "create_event": (
+        "accept_guest_questionnaires",
         "accept_invitation_requests",
         "accept_rsvp_notes",
         "address",
@@ -540,6 +541,7 @@ SNAPSHOT: dict[str, tuple[str, ...]] = {
         "valid_until",
     ),
     "update_event": (
+        "accept_guest_questionnaires",
         "accept_invitation_requests",
         "accept_rsvp_notes",
         "address",
@@ -737,6 +739,7 @@ SNAPSHOT: dict[str, tuple[str, ...]] = {
         "slug",
     ),
     "update_series_template": (
+        "accept_guest_questionnaires",
         "accept_invitation_requests",
         "accept_rsvp_notes",
         "address",

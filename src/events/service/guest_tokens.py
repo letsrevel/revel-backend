@@ -53,6 +53,7 @@ def create_guest_rsvp_token(
     answer: t.Literal["yes", "no", "maybe"],
     note: str = "",
     checkbox_answers: list[CheckboxAnswer] | None = None,
+    event_token_id: str | None = None,
 ) -> str:
     """Create JWT token for guest RSVP confirmation.
 
@@ -62,6 +63,7 @@ def create_guest_rsvp_token(
         answer: RSVP answer
         note: Optional RSVP note to carry through to confirmation
         checkbox_answers: The checked entries of a "yes" (#2071), also when empty. None: a token without answers.
+        event_token_id: The invitation link that the click claims (#2118)
 
     Returns:
         JWT token string
@@ -74,6 +76,7 @@ def create_guest_rsvp_token(
         note=note,
         checkboxes=guest_checkbox_service.event_ticks(checkbox_answers or []),
         checkbox_answered_at=None if checkbox_answers is None else timezone.now(),
+        event_token_id=event_token_id,
         exp=timezone.now() + timedelta(hours=1),
         jti=str(uuid4()),
     )
@@ -98,6 +101,7 @@ def create_guest_ticket_token(
     checkbox_answers: list[CheckboxAnswer] | None = None,
     note: str = "",
     pronouns: schema.GuestPronouns | None = None,
+    event_token_id: str | None = None,
 ) -> str:
     """Create JWT token for guest ticket purchase confirmation.
 
@@ -141,6 +145,7 @@ def create_guest_ticket_token(
             token like the ones from before the checkboxes.
         note: The buyer's note (#2116) — cart form only.
         pronouns: The typed pronouns and the guest's own ticket (#2117) — cart form only.
+        event_token_id: The invitation link that the click claims (#2118) — cart form only.
 
     Returns:
         JWT token string.
@@ -182,6 +187,7 @@ def create_guest_ticket_token(
             persons_key=person_store.store(groups),
             note=note,
             pronouns=pronouns,
+            event_token_id=event_token_id,
             exp=timezone.now() + person_store.GUEST_TOKEN_LIFETIME,
             jti=str(uuid4()),
         )

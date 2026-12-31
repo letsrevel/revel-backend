@@ -21,8 +21,9 @@ from events.service import event_service, stripe_service
 from events.service import guest as guest_service
 from events.service import invitations as invitation_service
 from events.service.event_manager import EventUserEligibility
+from events.service.tokens import TOKEN_GONE_MESSAGES
 
-from .base import TOKEN_GONE_MESSAGES, EventPublicBaseController
+from .base import EventPublicBaseController
 
 EVENT_SEARCH_FIELDS = [
     "name",

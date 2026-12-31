@@ -25,7 +25,7 @@ from events.service.waitlist_service import enqueue_waitlist_processing
 from events.utils.visibility import is_shut_out
 from webhooks.service import org_events
 
-from .enums import NextStep, Reasons
+from .enums import NextStep, Reasons, StoredAnswers
 from .gates import EventStatusGate
 from .service import EligibilityService
 from .types import EventUserEligibility, UserIsIneligibleError
@@ -60,11 +60,13 @@ class EventManager:
     ensuring eligibility checks pass and there are no race conditions.
     """
 
-    def __init__(self, user: RevelUser, event: models.Event) -> None:
-        """Initialize the EventManager."""
+    def __init__(
+        self, user: RevelUser, event: models.Event, *, stored_answers: StoredAnswers = StoredAnswers.READ
+    ) -> None:
+        """Initialize the EventManager. ``stored_answers``: see :class:`EligibilityService`."""
         self.user = user
         self.event = event
-        self.eligibility_service = EligibilityService(user, event)
+        self.eligibility_service = EligibilityService(user, event, stored_answers=stored_answers)
 
     @transaction.atomic
     def rsvp(

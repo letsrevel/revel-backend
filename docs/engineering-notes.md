@@ -614,6 +614,48 @@ See [Checkboxes](architecture/checkboxes.md).
   `service/guest_tokens.py` writes non-ASCII text as UTF-8. The default JSON encoder escapes it, and then a note of
   200 emoji is too long for the link even with one ticket.
 
+## Questionnaire answers of guests (#2118)
+
+A guest can answer the admission questionnaires of an event without an account when `can_attend_without_login` and
+`accept_guest_questionnaires` are on. The code is in `events/service/guest_questionnaires.py` (the flow),
+`guest_answers_store.py` (Redis, locks, email limit) and `guest_answers_tokens.py` (the two links).
+
+- **The request writes nothing to the database.** The answers wait 24 h in the cache under a random id of the request
+  (`batch`), never under the address. A flush of the cache loses them, and the click then answers `guest_questionnaires_expired`.
+- **The click makes everything in one transaction:** the guest account and all submissions, or nothing. It
+  uses the token last. A refusal leaves the link and the waiting answers as they were. The switches, the file rule and the
+  deadline are checked again, and the event must be visible to the guest as to an account: no draft, and no ban in the
+  organization. A ban shows only here, never at the request.
+- **The click reads the invitation link and does not claim it.** The RSVP or the ticket claims it, so a link with one use
+  covers both. Its visibility and its waiver of the deadline count only while it is valid. The answer returns the token
+  (`event_token`) to the page while the pending answers exist. Never log it.
+- **The confirmation token** is a JWT of its own type with the event and the `batch`. It has no address and no user id.
+- **The delete link** is signed and has no expiry. It uses the key list of the unsubscribe links, so it outlives a rotation
+  of `SECRET_KEY`. `batch` is in
+  `QuestionnaireSubmission.metadata["guest_batch"]`. While a submission of the request
+  exists, the link covers every final submission of that person for that questionnaire, later ones too, in the scope of
+  `per_event`. After that, later answers have only their own link. It also works after the event is deleted and after the
+  guest becomes an account.
+- **A rejected submission is not deleted.** Its answers, score, comments and evaluation data go, and
+  `metadata["answers_deleted"]` is set. The row and the verdict stay, so `max_attempts` and `can_retake_after` still count
+  (owner decision). The evaluator locks the submission before it writes and stops when the answers are gone. Staff
+  cannot evaluate it either.
+- **An anonymous RSVP or checkout does not depend on the stored answers.** `StoredAnswers` says what the eligibility check
+  does with them: `DEFER` (the click checks them), `IGNORE` (the person counts as not answered) or `READ`. A cart with an
+  online tier is `IGNORE`: a paid online cart has no email click, and the check does not wait for the total. Every new anonymous caller of `EventManager` must choose one.
+- **The result email of an approved guest carries the invitation link**, so a private event or tier opens. `EventQuestionnaireSubmission.guest_link` keeps the
+  link of the request. The email adds it as `?et=` while it is valid, when the email is made (plain text, no foreign key: staff can delete the link at any moment). It is a secret: the stored link is in no
+  API response, export, log or notification context, and the delete link removes it too. Only the answer of the confirmation
+  has the token of the request (`event_token`), in a success and in some refusals.
+- **A guest RSVP or checkout on such an event only tries the claim of the link** in an `atomic()` block that it rolls back
+  (a manual savepoint would keep the queued notice). The
+  emailed token carries the link and the click claims it. So a refused click costs no use, and the use count does not
+  depend on what is stored for an address. The click checks again that the guest can see the event and the tiers. With the setting off, the request claims the link, as before.
+- **Locks.** Advisory locks of class `7314005`: the `batch`, then the address. Then the `RevelUser` row and the
+  submission locks (class `7314003`) in the order of the questionnaire ids. The delete takes the
+  `batch`, the submission locks in the same order, then the submission rows in pk order, and then the result notices in pk
+  order. The result notice is stored under the submission row, and its dispatch locks only the notice.
+
 ## Row locks across Stripe calls (refund paths)
 
 Unlike the reserve/session split above, the single-refund paths deliberately do **not**

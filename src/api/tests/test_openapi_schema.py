@@ -144,6 +144,7 @@ KNOWN_400_COMPONENTS = {
     "ErrorDetail",
     "EventUserEligibility",
     "GuestActionErrorSchema",
+    "GuestQuestionnaireErrorSchema",
     "LinkTokenErrorSchema",
     "MembershipApprovalRefusedSchema",
     "MembershipEligibilitySchema",

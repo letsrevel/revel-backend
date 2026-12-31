@@ -86,14 +86,20 @@ def dispatch_notification(notification_id: str) -> dict[str, t.Any]:
 
     # Create delivery records
     deliveries = []
-    for channel in channels:
-        delivery, created = NotificationDelivery.objects.get_or_create(
-            notification=notification,
-            channel=channel,
-            defaults={"status": DeliveryStatus.PENDING},
-        )
-        if created:
-            deliveries.append(delivery)
+    with transaction.atomic():
+        # Two dispatches of one notification run one after the other, so each channel is sent only once.
+        rows = Notification.objects.select_for_update(no_key=True).filter(pk=notification.pk)
+        if rows.values_list("pk").first() is None:
+            logger.info("notification_dispatch_skipped_deleted", notification_id=notification_id)
+            return {"notification_id": notification_id, "channels": [], "deliveries_created": 0}
+        for channel in channels:
+            delivery, created = NotificationDelivery.objects.get_or_create(
+                notification=notification,
+                channel=channel,
+                defaults={"status": DeliveryStatus.PENDING},
+            )
+            if created:
+                deliveries.append(delivery)
 
     # Dispatch to channels in parallel
     if deliveries:
@@ -305,6 +311,7 @@ def send_notification_digests() -> dict[str, t.Any]:
     from notifications.service.digest import (
         NotificationDigest,
         get_digest_lookback_period,
+        get_overdue_guest_results,
         get_pending_notifications_for_digest,
         should_send_digest_now,
     )
@@ -384,6 +391,11 @@ def send_notification_digests() -> dict[str, t.Any]:
             NotificationDelivery.objects.bulk_create(deliveries_to_create)
 
         digests_sent += 1
+
+    # The dispatch of these is late or lost. A second one is safe: each channel gets one delivery.
+    # Last, so that a failed publish stops no digest; the next hourly run tries again.
+    for notification_id in get_overdue_guest_results().values_list("pk", flat=True):
+        dispatch_notification.delay(str(notification_id))
 
     logger.info("digests_sent", count=digests_sent, skipped=digests_skipped)
 

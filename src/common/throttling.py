@@ -102,6 +102,16 @@ class DayMemberPageThrottle(_IPRateThrottle, DisableableThrottleMixin, AnonRateT
     rate = "60/min"
 
 
+class GuestAnswersPageThrottle(_IPRateThrottle, DisableableThrottleMixin, AnonRateThrottle):
+    """The page behind the guest answers link (60 requests/min per client IP, signed in or not).
+
+    The tokens are signed; this is defence in depth.
+    """
+
+    scope = "guest_answers_page"
+    rate = "60/min"
+
+
 class UserDefaultThrottle(DisableableThrottleMixin, UserRateThrottle):
     """Authenticated user default throttle (200 requests/min)."""
 

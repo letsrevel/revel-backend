@@ -1,0 +1,15 @@
+{% load i18n %}{% trans "Send your answers" %}
+
+{% blocktranslate %}You filled in the questionnaire for {{ event_name }}.{% endblocktranslate %}
+
+{% trans "Open the page below and send your answers with one click. The organizer does not see your answers before that click." %}
+
+{{ confirmation_link }}
+
+{% trans "You have 24 hours. After that, your answers are deleted." %}
+
+{% trans "If you didn't make this request, you can safely ignore this email." %}
+
+{% trans "You can delete your answers at any time with this link:" %}
+
+{{ delete_link }}
