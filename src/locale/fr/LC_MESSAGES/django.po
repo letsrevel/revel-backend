@@ -3450,8 +3450,11 @@ msgstr ""
 msgid "Confirm RSVP"
 msgstr "Confirme ta réponse à l'invitation"
 
-msgid "This link will expire in 24 hours."
-msgstr "Ce lien expirera dans 24 heures."
+#, python-format
+msgid "This link will expire in %(hours)s hour."
+msgid_plural "This link will expire in %(hours)s hours."
+msgstr[0] "Ce lien expirera dans %(hours)s heure."
+msgstr[1] "Ce lien expirera dans %(hours)s heures."
 
 msgid "If you didn't make this request, you can safely ignore this email."
 msgstr ""
@@ -10395,6 +10398,10 @@ msgstr "La personne invitée a supprimé ces réponses, tu ne peux donc pas les 
 #: events/exceptions.py
 msgid "This link has expired. Please send your answers again."
 msgstr "Ce lien a expiré. Envoie à nouveau tes réponses."
+
+#: events/exceptions.py
+msgid "This link can no longer be used. Please order again."
+msgstr "Ce lien ne peut plus être utilisé. Passe à nouveau ta commande."
 
 #: events/templates/events/emails/guest_questionnaire_confirmation_body.html
 msgid "You can delete your answers at any time with this link:"

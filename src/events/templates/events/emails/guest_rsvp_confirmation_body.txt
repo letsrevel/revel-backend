@@ -6,6 +6,6 @@
 
 {{ confirmation_link }}
 
-{% trans "This link will expire in 24 hours." %}
+{% blocktranslate count hours=link_hours %}This link will expire in {{ hours }} hour.{% plural %}This link will expire in {{ hours }} hours.{% endblocktranslate %}
 
 {% trans "If you didn't make this request, you can safely ignore this email." %}

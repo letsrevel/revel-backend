@@ -32,6 +32,7 @@ def test_branded_body_email(tpl: str) -> None:
         "credit_note_number": "CN-1",
         "organization_name": "Org",
         "context": {},
+        "link_hours": 1,
     }
     html = render_to_string(tpl, ctx)
     assert "revel-email-logo.png" in html, f"{tpl}: logo missing"

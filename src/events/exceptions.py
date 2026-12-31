@@ -240,6 +240,7 @@ class GuestActionErrorCode(str, enum.Enum):
 
     ACCOUNT_EXISTS = "guest_account_exists"
     CART_TOO_LARGE = "guest_cart_too_large"
+    CART_EXPIRED = "guest_cart_expired"
 
 
 class GuestActionError(Exception):
@@ -265,6 +266,13 @@ class GuestCartTooLargeError(GuestActionError):
 
     code = GuestActionErrorCode.CART_TOO_LARGE
     message = _("Your cart is too large for guest checkout. Please log in or split your purchase.")
+
+
+class GuestCartExpiredError(GuestActionError):
+    """Raised when the emailed link of a stored cart (#2118) cannot give a ticket any more, also on a retry."""
+
+    code = GuestActionErrorCode.CART_EXPIRED
+    message = _("This link can no longer be used. Please order again.")
 
 
 class GuestQuestionnaireErrorCode(str, enum.Enum):
