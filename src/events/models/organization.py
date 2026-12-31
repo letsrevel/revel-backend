@@ -11,7 +11,7 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db.models import Prefetch, Q, Value
 from django.utils.translation import gettext_lazy as _
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PlainSerializer
 from pydantic import ValidationError as PydanticValidationError
 
 from accounts.models import Referral, RevelUser
@@ -687,7 +687,11 @@ class PermissionMap(BaseModel):
 class PermissionsSchema(BaseModel):
     model_config = ConfigDict(extra="forbid")
     default: PermissionMap = Field(default_factory=PermissionMap)
-    event_overrides: dict[uuid.UUID, PermissionMap] = Field(default_factory=dict)
+    # String keys in every dump: Ninja dumps a response in python mode, and ``json.dumps`` rejects UUID keys.
+    # The key serializer drops the ``uuid`` format from the output schema, so ``json_schema_extra`` restores it.
+    event_overrides: dict[t.Annotated[uuid.UUID, PlainSerializer(str)], PermissionMap] = Field(
+        default_factory=dict, json_schema_extra={"propertyNames": {"format": "uuid"}}
+    )
 
 
 def _get_default_permissions() -> dict[str, t.Any]:

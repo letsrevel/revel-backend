@@ -13,6 +13,10 @@ Release authors: a release that the previous release's code cannot run against n
 
 - Hourly digest emails now go out at each hourly run, not about once a day (#2081).
   - Daily and weekly digests now go out once for a send time near midnight or at half past an hour.
+- A save of a staff member's permissions no longer removes their per-event permissions (#2130).
+- Staff members can now have per-event permissions (#2130).
+  - A save or a new staff member with `event_overrides` returned a server error, and nothing was saved.
+  - The staff list and the permissions of a user with stored per-event permissions returned a server error.
 
 ## [3.40.0] - 2026-12-31
 

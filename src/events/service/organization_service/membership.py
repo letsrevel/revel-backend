@@ -851,6 +851,8 @@ def update_staff_permissions(staff_member: OrganizationStaff, permissions: Permi
 
     Preserves existing ``event_overrides`` when omitted from ``permissions``.
     Passing ``event_overrides`` explicitly (including ``{}``) replaces them.
+
+    The caller holds the organization row lock (``locked_owner_id``) and loads ``staff_member`` after it.
     """
     new_permissions = permissions.model_dump(mode="json")
     if "event_overrides" not in permissions.model_fields_set:
