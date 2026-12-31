@@ -1,4 +1,6 @@
-"""Every response that carries stored per-event staff permissions must encode them.
+"""Saving and returning stored per-event staff permissions.
+
+Every response that carries them must encode them.
 
 The stored map has string keys, but the schema parses them to ``UUID``. ``json.dumps``
 cannot encode ``UUID`` keys, so each of these routes returned 500.
@@ -79,3 +81,28 @@ def test_update_staff_permissions_rejects_a_non_uuid_event_key(
     )
 
     assert response.status_code == 422
+
+
+def test_update_staff_permissions_omitted_default_keeps_stored(
+    organization_owner_client: Client, organization: Organization, staff_member: OrganizationStaff
+) -> None:
+    """A PUT without default keeps a removed right removed; an explicit default replaces it."""
+    # manage_subscriptions is True in the schema defaults, so a reset would grant it again.
+    stored_default = PermissionMap(manage_subscriptions=False).model_dump(mode="json")
+    staff_member.permissions = {"default": stored_default, "event_overrides": {}}
+    staff_member.save()
+    url = reverse("api:update_staff_permissions", kwargs={"slug": organization.slug, "user_id": staff_member.user.id})
+
+    response = organization_owner_client.put(
+        url, data=json.dumps({"event_overrides": _overrides()}), content_type="application/json"
+    )
+
+    assert response.status_code == 200
+    staff_member.refresh_from_db()
+    assert staff_member.permissions == {"default": stored_default, "event_overrides": _overrides()}
+
+    response = organization_owner_client.put(url, data=json.dumps({"default": {}}), content_type="application/json")
+
+    assert response.status_code == 200
+    staff_member.refresh_from_db()
+    assert staff_member.permissions["default"] == PermissionMap().model_dump(mode="json")
