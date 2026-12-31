@@ -72,9 +72,7 @@ def test_my_permissions_returns_event_overrides(
 def test_update_staff_permissions_rejects_a_non_uuid_event_key(
     organization_owner_client: Client, organization: Organization, staff_member: OrganizationStaff
 ) -> None:
-    url = reverse(
-        "api:update_staff_permissions", kwargs={"slug": organization.slug, "user_id": staff_member.user.id}
-    )
+    url = reverse("api:update_staff_permissions", kwargs={"slug": organization.slug, "user_id": staff_member.user.id})
 
     response = organization_owner_client.put(
         url, data=json.dumps({"event_overrides": {"not-a-uuid": {}}}), content_type="application/json"
