@@ -10335,3 +10335,57 @@ msgstr "Ein Ticket, das du heruntergeladen oder zu einem Wallet hinzugefügt has
 #: events/day_member_errors.py
 msgid "This ticket cannot be bought for this person. They can contact the organizer or buy their own ticket."
 msgstr "Dieses Ticket kann für diese Person nicht gekauft werden. Sie kann die Veranstaltenden kontaktieren oder selbst ein Ticket kaufen."
+
+#: events/templates/events/emails/guest_questionnaire_confirmation_body.html notifications/templates/notifications/email/questionnaire_evaluation_result.html
+msgid "Delete my answers"
+msgstr "Meine Antworten löschen"
+
+#: events/exceptions.py
+msgid "Guests cannot answer the questionnaires of this event at this time."
+msgstr "Gäste können die Fragebögen dieses Events derzeit nicht beantworten."
+
+#: events/templates/events/emails/guest_questionnaire_confirmation_body.html
+msgid "Open the page"
+msgstr "Seite öffnen"
+
+#: events/templates/events/emails/guest_questionnaire_confirmation_body.html
+msgid "Open the page below and send your answers with one click. The organizer does not see your answers before that click."
+msgstr "Öffne die Seite unten und sende deine Antworten mit einem Klick ab. Vor diesem Klick sieht das Organisationsteam deine Antworten nicht."
+
+#: events/service/guest_questionnaires.py
+msgid "Please check your email to confirm your answers"
+msgstr "Bitte sieh in deinen E-Mails nach, um deine Antworten zu bestätigen"
+
+#: events/templates/events/emails/guest_questionnaire_confirmation_body.html
+msgid "Send your answers"
+msgstr "Sende deine Antworten ab"
+
+#: events/tasks/guest_questionnaires.py events/templates/events/emails/guest_questionnaire_confirmation_body.html
+#, python-format
+msgid "Send your answers for %(event_name)s"
+msgstr "Sende deine Antworten für %(event_name)s ab"
+
+#: questionnaires/service/submission_service.py
+msgid "The guest deleted these answers, so you cannot evaluate them."
+msgstr "Der Gast hat diese Antworten gelöscht, daher kannst du sie nicht bewerten."
+
+#: events/exceptions.py
+msgid "This link has expired. Please send your answers again."
+msgstr "Dieser Link ist abgelaufen. Bitte sende deine Antworten noch einmal."
+
+#: events/templates/events/emails/guest_questionnaire_confirmation_body.html
+msgid "You can delete your answers at any time with this link:"
+msgstr "Mit diesem Link kannst du deine Antworten jederzeit löschen:"
+
+#: notifications/templates/notifications/email/questionnaire_evaluation_result.html
+msgid "You can delete your answers with this link:"
+msgstr "Mit diesem Link kannst du deine Antworten löschen:"
+
+#: events/templates/events/emails/guest_questionnaire_confirmation_body.html
+#, python-format
+msgid "You filled in the questionnaire for %(event_name)s."
+msgstr "Du hast den Fragebogen für %(event_name)s ausgefüllt."
+
+#: events/templates/events/emails/guest_questionnaire_confirmation_body.html
+msgid "You have 24 hours. After that, your answers are deleted."
+msgstr "Du hast 24 Stunden Zeit. Danach werden deine Antworten gelöscht."
