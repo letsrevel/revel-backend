@@ -11,8 +11,6 @@ A teaser, not a roadmap. We give no dates.
 
 - **Safer team editing:** more screens will tell you when someone else changed the same thing ([#1778](https://github.com/letsrevel/revel-backend/issues/1778)).
 - **Email digests on time:** hourly digests and late-night send times will work as you set them ([#2081](https://github.com/letsrevel/revel-backend/issues/2081)).
-- **Tags in recurring events:** the recurring-event wizard will save the tags you enter ([#1324](https://github.com/letsrevel/revel-frontend/issues/1324)).
-- **Tag chips in the event editor:** they will show the same letter case as the rest of Revel at once ([#1325](https://github.com/letsrevel/revel-frontend/issues/1325)).
 - Ongoing account security improvements.
 
 <!-- EDITIONS BELOW — the /whats-new skill prepends a bullet here -->
