@@ -18,7 +18,7 @@ from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
 
 from accounts.models import RevelUser
-from common.utils import get_or_create_with_race_protection, update_db_instance
+from common.utils import get_or_create_with_race_protection, on_commit_independent, update_db_instance
 from events.models import Event, EventQuestionnaireSubmission, EventSeries, Organization, OrganizationQuestionnaire
 from events.schema import OrganizationQuestionnaireCreateSchema, OrganizationQuestionnaireUpdateSchema
 from events.schema.pronouns import EventPronounDistributionSchema, PronounCountSchema
@@ -236,7 +236,12 @@ def queue_evaluation(
         )
     ):
         return
-    transaction.on_commit(lambda: evaluate_questionnaire_submission.delay(str(submission.pk)))
+    # Independent: one click can queue several evaluations, and a failed publish must not stop the others.
+    on_commit_independent(
+        lambda: evaluate_questionnaire_submission.delay(str(submission.pk)),
+        "questionnaire_evaluation_enqueue_failed",
+        submission_id=str(submission.pk),
+    )
 
 
 def _build_scoped_submission_qs(

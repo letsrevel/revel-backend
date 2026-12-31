@@ -1,8 +1,10 @@
 """The click that submits the answers of a guest (#2118)."""
 
+import json
 import typing as t
 from unittest.mock import patch
 
+import jwt
 import pytest
 from django.core.cache import cache
 
@@ -71,6 +73,20 @@ def test_evaluation_waits_for_the_commit(open_event: Event, form: Form, send_ans
         assert confirm(sent.token).status_code == 200
 
     delay.assert_not_called()
+
+
+def test_one_failed_publish_does_not_stop_the_rest(
+    open_event: Event, form: Form, send_answers: t.Callable[..., Sent], click: t.Callable[[str], t.Any]
+) -> None:
+    sent = send_answers(open_event, form.answers(), make_form(open_event, "Second").answers())
+
+    task = "events.service.event_questionnaire_service.evaluate_questionnaire_submission.delay"
+    with patch(task, side_effect=[RuntimeError("broker"), None]) as delay:
+        response = click(sent.token)
+
+    assert response.status_code == 200, response.content
+    assert delay.call_count == 2
+    assert load(decode_confirm_token(sent.token)[0].batch) is None
 
 
 def test_guest_gets_the_language_of_the_request(
@@ -213,6 +229,7 @@ def test_the_address_is_in_no_token_and_no_key(
     sent = send_answers(open_event, form.answers())
     batch = decode_confirm_token(sent.token)[0].batch
 
-    assert EMAIL not in sent.token
+    # The segments of a JWT are base64, so look at the claims, also at those that the schema drops.
+    assert EMAIL not in json.dumps(jwt.decode(sent.token, options={"verify_signature": False}))
     assert cache.get(f"guest-answers:{batch}") is not None
     assert EMAIL not in batch
