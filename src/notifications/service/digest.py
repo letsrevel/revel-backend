@@ -332,7 +332,9 @@ def should_send_digest_now(user: RevelUser) -> bool:
     """Check if it's time to send digest to user based on their preferences.
 
     Hourly digests run on every sweep. Daily/weekly digests match the user's
-    preferred send time within a 30-minute window, wrapping across midnight.
+    preferred send time, wrapping across midnight. The window is half-open
+    (30 minutes before included, 30 minutes after excluded), so that one hourly
+    sweep matches each send time.
 
     Args:
         user: User to check
@@ -355,7 +357,7 @@ def should_send_digest_now(user: RevelUser) -> bool:
     candidates = [datetime.combine(now_local.date() + timedelta(days=offset), preferred_time) for offset in (-1, 0, 1)]
     nearest_target = min(candidates, key=lambda dt: abs(now_local - dt))
 
-    if abs(now_local - nearest_target) > timedelta(minutes=30):
+    if not -timedelta(minutes=30) <= now_local - nearest_target < timedelta(minutes=30):
         return False  # Not within send window
 
     # For weekly, also check day of week of the matched target window

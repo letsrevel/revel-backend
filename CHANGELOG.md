@@ -60,6 +60,7 @@ Release authors: a release that the previous release's code cannot run against n
 - A resume of an outside listing no longer puts a ticket type on sale that Revel does not list there (#2086).
 - The AI assistant preview for an event change mentions notifications only for changes that send them (#2016).
 - The name or the pronouns of a guest, or a ticket note, with a NUL character now give `422`, not a server error (#2116).
+- Hourly digest emails now go out at each hourly run, not about once a day. Daily and weekly digests now go out once for a send time near midnight or at half past an hour (#2081).
 
 ## [3.39.1] - 2026-12-30
 
