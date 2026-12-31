@@ -273,12 +273,23 @@ def handle_questionnaire_evaluation(
         if joined():
             logger.info("questionnaire_evaluation_notification_replaced_by_join", evaluation_id=evaluation_id)
             return
-        notification_requested.send(
-            sender=sender,
-            user=submission_user,
-            notification_type=NotificationType.QUESTIONNAIRE_EVALUATION_RESULT,
-            context=context,
-        )
+        with transaction.atomic():
+            # A guest can delete the answers since the evaluation (#2118). The context repeats the score and the
+            # comments, so the row lock puts this notice before the delete, which removes it, or after it.
+            submission = (
+                QuestionnaireSubmission.objects.select_for_update(of=("self",), no_key=True)
+                .filter(pk=submission_id)
+                .first()
+            )
+            if submission is None or submission.answers_deleted:
+                logger.info("questionnaire_evaluation_notification_skipped_deleted", evaluation_id=evaluation_id)
+                return
+            notification_requested.send(
+                sender=sender,
+                user=submission_user,
+                notification_type=NotificationType.QUESTIONNAIRE_EVALUATION_RESULT,
+                context=context,
+            )
 
         logger.info(
             "questionnaire_evaluation_notification_sent",
@@ -288,4 +299,5 @@ def handle_questionnaire_evaluation(
             user_id=user_id,
         )
 
-    transaction.on_commit(send_notification)
+    # Robust: the evaluation is committed, so a failed notice must not fail the request or the task.
+    transaction.on_commit(send_notification, robust=True)

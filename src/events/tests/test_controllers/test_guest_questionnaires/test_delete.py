@@ -247,6 +247,29 @@ def test_the_evaluation_of_deleted_answers_does_nothing(
     assert not QuestionnaireEvaluation.objects.exists()
 
 
+@pytest.mark.parametrize("status", ["approved", "rejected"])
+def test_a_delete_between_the_result_and_its_notice_leaves_no_notice(
+    status: str,
+    open_event: Event,
+    send_answers: t.Callable[..., Sent],
+    click: t.Callable[[str], t.Any],
+    django_capture_on_commit_callbacks: t.Any,
+) -> None:
+    sent = send_answers(open_event, make_form(open_event, mode=MANUAL).answers())
+    assert click(sent.token).status_code == 200
+    with django_capture_on_commit_callbacks() as callbacks:
+        QuestionnaireEvaluation.objects.create(
+            submission=QuestionnaireSubmission.objects.get(), status=status, score=10, comments="About the answer"
+        )
+    assert callbacks
+    assert delete_answers(sent.delete_token).status_code == 204
+
+    for callback in callbacks:
+        callback()
+
+    assert _results() == 0
+
+
 @pytest.mark.parametrize("token", ["", "nonsense", "tampered"])
 def test_a_wrong_token_is_not_found(token: str, open_event: Event, send_answers: t.Callable[..., Sent]) -> None:
     sent = send_answers(open_event, make_form(open_event).answers())
