@@ -187,8 +187,9 @@ class PermissionsSchema(BaseModel):
     event_overrides: dict[t.Annotated[uuid.UUID, PlainSerializer(str)], PermissionMap] = Field(...)
 ```
 
-When the owner saves the permissions of a staff member, an omitted `event_overrides` keeps the stored map.
-A map that the request sends, also `{}`, replaces the stored map.
+When the owner saves the permissions of a staff member, an omitted `default` or `event_overrides` keeps the stored value.
+A value that the request sends, also `{}`, replaces the stored value.
+In a `default` that the request sends, an omitted right takes its schema default.
 
 The JSON stored on `OrganizationStaff.permissions` looks like:
 

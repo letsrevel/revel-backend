@@ -430,8 +430,9 @@ class OrganizationAdminMembersController(OrganizationAdminBaseController):
     ) -> models.OrganizationStaff:
         """Update a staff member's permissions.
 
-        ``default`` replaces the stored default permissions. If you omit ``event_overrides``, the stored
-        per-event permissions do not change. If you send it, also as ``{}``, it replaces them.
+        If you omit ``default`` or ``event_overrides``, the stored value does not change.
+        If you send one, also as ``{}``, it replaces the stored value. In a ``default`` that you send,
+        an omitted right takes its schema default.
 
         Refused (403) in an impersonated session. Refused (403) in a session issued on a custom domain.
         """

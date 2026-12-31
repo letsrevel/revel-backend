@@ -268,6 +268,33 @@ class TestManageMembersAndStaff:
         staff_member.refresh_from_db()
         assert staff_member.permissions["event_overrides"] == {}
 
+    def test_update_staff_permissions_omitted_default_keeps_stored(
+        self, organization_owner_client: Client, organization: Organization, staff_member: OrganizationStaff
+    ) -> None:
+        """A PUT without default keeps a removed right removed; an explicit default replaces it."""
+        # manage_subscriptions is True in the schema defaults, so a reset would grant it again.
+        stored_default = PermissionMap(manage_subscriptions=False).model_dump(mode="json")
+        staff_member.permissions = {"default": stored_default, "event_overrides": {}}
+        staff_member.save()
+
+        url = reverse(
+            "api:update_staff_permissions", kwargs={"slug": organization.slug, "user_id": staff_member.user.id}
+        )
+        event_overrides = {str(uuid.uuid4()): PermissionMap(edit_event=True).model_dump(mode="json")}
+        response = organization_owner_client.put(
+            url, data=json.dumps({"event_overrides": event_overrides}), content_type="application/json"
+        )
+        assert response.status_code == 200
+        staff_member.refresh_from_db()
+        assert staff_member.permissions == {"default": stored_default, "event_overrides": event_overrides}
+
+        response = organization_owner_client.put(
+            url, data=json.dumps({"default": {}}), content_type="application/json"
+        )
+        assert response.status_code == 200
+        staff_member.refresh_from_db()
+        assert staff_member.permissions["default"] == PermissionMap().model_dump(mode="json")
+
     def test_update_staff_permissions_by_staff_fails(
         self, organization_staff_client: Client, organization: Organization, staff_member: OrganizationStaff
     ) -> None:
