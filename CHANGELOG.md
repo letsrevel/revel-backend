@@ -9,6 +9,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+## [3.41.0] - 2026-12-31
+
 ### Added
 
 - The attendee list of an event says who is the owner or a staff member of the organization (#2134).
