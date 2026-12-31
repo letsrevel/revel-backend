@@ -265,6 +265,12 @@ class Organization(
         default=VisibilityMixin.Visibility.MEMBERS_ONLY,
     )
 
+    class OrganizationRole(models.TextChoices):
+        """A person's role in the organization, as the attendee list shows it."""
+
+        OWNER = "owner", "Owner"
+        STAFF = "staff", "Staff"
+
     class InvoicingMode(models.TextChoices):
         """Attendee invoicing mode."""
 

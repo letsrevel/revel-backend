@@ -14,10 +14,12 @@ from events.models import (
     EventInvitation,
     EventRSVP,
     Organization,
+    OrganizationStaff,
     Ticket,
     TicketTier,
 )
 from events.models.ticket import TicketSaleSource
+from events.schema import AttendeeSchema
 from events.service import event_service
 from events.service.attendee_list import get_event_attendee_list
 from events.service.pronouns import get_event_pronoun_distribution
@@ -144,3 +146,23 @@ def test_pronoun_distribution(event: Event, people: dict[str, RevelUser], organi
     assert sorted((row.pronouns, row.count) for row in result.distribution) == sorted((name, 1) for name in KNOWN)
     assert result.total_attendees == len(KNOWN)
     _assert_no_row_multiplication(queries, expected_unions=1)
+
+
+@pytest.mark.parametrize("attendee_count", [2, 10])
+def test_attendee_list_roles_use_one_query(
+    event: Event, organization: Organization, django_user_model: type[RevelUser], attendee_count: int
+) -> None:
+    """Roles come from the same select as the people, for any number of them."""
+    tier = TicketTier.objects.create(event=event, name="Attendee roles")
+    for index in range(attendee_count):
+        email = f"role{index}@example.com"
+        user = django_user_model.objects.create_user(username=email, email=email)
+        OrganizationStaff.objects.create(organization=organization, user=user)
+        Ticket.objects.create(event=event, user=user, tier=tier, status=Ticket.TicketStatus.ACTIVE, guest_name="Guest")
+    attendees = get_event_attendee_list(event, organization.owner)
+
+    with CaptureQueriesContext(connection) as queries:
+        roles = [AttendeeSchema.from_orm(user).role for user in attendees]
+
+    assert roles == [Organization.OrganizationRole.STAFF] * attendee_count
+    assert len(queries) == 1

@@ -9,7 +9,9 @@ from accounts.models import RevelUser
 from conftest import RevelUserFactory
 from events.models import (
     Event,
+    Organization,
     OrganizationMember,
+    OrganizationStaff,
     Ticket,
 )
 from events.schema import AttendeeSchema
@@ -145,3 +147,46 @@ def test_erased_attendee_shows_as_deleted_user(revel_user_factory: RevelUserFact
     erased.erased_at = timezone.now()
 
     assert AttendeeSchema.resolve_display_name(erased) == "Deleted user"
+
+
+@pytest.mark.parametrize("viewer_client_fixture", ["nonmember_client", "organization_owner_client"])
+def test_attendee_roles(
+    request: pytest.FixtureRequest,
+    viewer_client_fixture: str,
+    nonmember_user: RevelUser,
+    organization_owner_user: RevelUser,
+    public_event: Event,
+    revel_user_factory: RevelUserFactory,
+) -> None:
+    """Owner and staff carry their role; others, and staff of another organization, carry none."""
+    viewer_client: Client = request.getfixturevalue(viewer_client_fixture)
+    organization = public_event.organization
+    staff = revel_user_factory(preferred_name="Staff")
+    hidden_staff = revel_user_factory(preferred_name="Hidden")
+    foreign_staff = revel_user_factory(preferred_name="Foreign")
+    for user in (organization_owner_user, staff, hidden_staff):
+        OrganizationStaff.objects.create(organization=organization, user=user)  # The owner has a staff row too.
+    other = Organization.objects.create(name="Other", slug="other", owner=revel_user_factory())
+    OrganizationStaff.objects.create(organization=other, user=foreign_staff)
+
+    organization_owner_user.preferred_name = "Owner"
+    organization_owner_user.save(update_fields=["preferred_name"])
+    nonmember_user.preferred_name = "Viewer"
+    nonmember_user.save(update_fields=["preferred_name"])
+    tier = public_event.ticket_tiers.first()
+    assert tier is not None
+    for attendee in (organization_owner_user, staff, hidden_staff, foreign_staff, nonmember_user):
+        attendee.general_preferences.show_me_on_attendee_list = "never" if attendee == hidden_staff else "always"
+        attendee.general_preferences.save()
+        Ticket.objects.create(guest_name="Guest", event=public_event, user=attendee, tier=tier)
+    build_attendee_visibility_flags(str(public_event.id))
+
+    response = viewer_client.get(reverse("api:event_attendee_list", kwargs={"event_id": public_event.id}))
+
+    assert response.status_code == 200
+    roles = {result["display_name"]: result["role"] for result in response.json()["results"]}
+    expected = {"Owner": "owner", "Staff": "staff", "Foreign": None, "Viewer": None}
+    # Only a privileged viewer sees a staff member who opted out of the list.
+    if viewer_client_fixture == "organization_owner_client":
+        expected["Hidden"] = "staff"
+    assert roles == expected
