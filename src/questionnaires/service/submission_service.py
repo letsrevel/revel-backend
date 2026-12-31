@@ -233,7 +233,6 @@ class SubmissionService:
         mc_ids = {a.question_id for a in submission_schema.multiple_choice_answers}
         ft_ids = {a.question_id for a in submission_schema.free_text_answers}
         fu_ids = {a.question_id for a in submission_schema.file_upload_answers}
-        submitted_question_ids = mc_ids | ft_ids | fu_ids
 
         # Each list against the questions of its own type: a text answer to a multiple-choice question has no column.
         if not (mc_ids <= mc_questions.keys() and ft_ids <= ft_questions.keys() and fu_ids <= fu_questions.keys()):
