@@ -382,7 +382,8 @@ def lock_for_cascade_delete(
         parents: The parent rows that the delete removes, in lock order.
         passes: The series passes that the delete removes (a series or an organization delete). Only used
             with ``tiers``.
-        lock_tickets: Lock every row of ``tickets`` (pk order) before the discount release.
+        lock_tickets: Lock every row of ``tickets`` (pk order) and settle their sale records before the discount
+            release. A delete of tickets with a gone payer needs it (#2099).
         codes: The discount codes linked to the deleted targets (``codes_scoped_to``, #1812). They are read after
             step 3 and locked in the same pk-ordered pass as the codes of step 5, also when no use goes back. So the
             delete takes one DiscountCode pass.

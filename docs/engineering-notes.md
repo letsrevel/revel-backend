@@ -1490,12 +1490,15 @@ the same transaction and before the delete:
    parent locks. After the event locks, no new tier can commit. A reservation locks its tier before
    it inserts, so after this step no new `Payment` row can appear for these tiers.
 4. It locks and reads the `Payment` rows again (#1532). This catches the rows that a reservation
-   committed between steps 1 and 3. Their sessions go into the same expire set.
+   committed between steps 1 and 3. Their sessions go into the same expire set. Then it locks the sale
+   records of the tiers, the events and the organization in one pass, in pk order (#2099).
 5. `discount_code_service.release_uses_of_pending_tickets(tickets)` gives back the discount code
    uses. It locks Payment, then TicketTier, then Ticket, then DiscountCode.
    With `lock_tickets=True` (the tier, event and series deletes and the admin ticket delete), every ticket is
    locked first, in pk order, so all tickets are locked in one pass before the DiscountCode rows. The tier,
-   event and series deletes then read the ticket statuses under that lock (#1776, #1784).
+   event and series deletes then read the ticket statuses under that lock (#1776, #1784). It also settles the
+   sale records of these tickets (`settle_records_of_removed_tickets`, #2099): a delete of tickets that passes
+   `False` must do that itself.
 
 After commit, a named closure expires each session at Stripe, per Stripe account (best effort,
 `robust=True`). A rollback discards it.
