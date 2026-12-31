@@ -230,15 +230,13 @@ class SubmissionService:
             CrossQuestionnaireSubmissionError: If answers reference questions from another questionnaire.
             MissingMandatoryAnswerError: If mandatory applicable questions are not answered (READY only).
         """
-        all_question_ids = set(mc_questions.keys()) | set(ft_questions.keys()) | set(fu_questions.keys())
+        mc_ids = {a.question_id for a in submission_schema.multiple_choice_answers}
+        ft_ids = {a.question_id for a in submission_schema.free_text_answers}
+        fu_ids = {a.question_id for a in submission_schema.file_upload_answers}
+        submitted_question_ids = mc_ids | ft_ids | fu_ids
 
-        submitted_question_ids = {
-            *[a.question_id for a in submission_schema.multiple_choice_answers],
-            *[a.question_id for a in submission_schema.free_text_answers],
-            *[a.question_id for a in submission_schema.file_upload_answers],
-        }
-
-        if not submitted_question_ids.issubset(all_question_ids):
+        # Each list against the questions of its own type: a text answer to a multiple-choice question has no column.
+        if not (mc_ids <= mc_questions.keys() and ft_ids <= ft_questions.keys() and fu_ids <= fu_questions.keys()):
             raise CrossQuestionnaireSubmissionError("Some answers do not belong to this questionnaire.")
 
         # Each selected option must belong to the multiple-choice question it is paired with.

@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from django.db import connection
+from django.test.client import Client
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
@@ -13,7 +14,13 @@ from django.utils import timezone
 from accounts.models import GlobalBan, RevelUser
 from events.models import Event, EventToken
 from events.tasks import send_guest_questionnaire_confirmation
-from questionnaires.models import FileUploadQuestion, FreeTextQuestion, Questionnaire, QuestionnaireSubmission
+from questionnaires.models import (
+    FileUploadQuestion,
+    FreeTextQuestion,
+    MultipleChoiceQuestion,
+    Questionnaire,
+    QuestionnaireSubmission,
+)
 
 from .conftest import EMAIL, Form, Sent, make_form, post_request, request_url
 
@@ -260,3 +267,43 @@ def test_a_nul_in_a_free_text_answer_is_refused_at_the_request(
 
     assert response.status_code == 422, response.content
     delay.assert_not_called()
+
+
+@pytest.mark.parametrize("sent_as", ["free_text_answers", "multiple_choice_answers"])
+def test_a_question_in_the_wrong_answer_list_is_refused_at_the_request(
+    sent_as: str, open_event: Event, form: Form, django_capture_on_commit_callbacks: t.Any
+) -> None:
+    text = FreeTextQuestion.objects.create(questionnaire=form.link.questionnaire, question="Why?")
+    answers = form.answers()
+    if sent_as == "free_text_answers":
+        MultipleChoiceQuestion.objects.filter(pk=form.question.pk).update(is_mandatory=False)
+        answers["multiple_choice_answers"] = []
+        answers[sent_as] = [{"question_id": str(form.question.pk), "answer": "yes"}]
+    else:
+        answers[sent_as].append({"question_id": str(text.pk), "options_id": []})
+
+    with patch.object(send_guest_questionnaire_confirmation, "delay") as delay:
+        with django_capture_on_commit_callbacks(execute=True):
+            response = post_request(open_event, [answers])
+
+    assert response.status_code == 400, response.content
+    delay.assert_not_called()
+
+
+def test_a_question_in_the_wrong_answer_list_is_refused_for_an_account(
+    open_event: Event, form: Form, nonmember_client: Client
+) -> None:
+    MultipleChoiceQuestion.objects.filter(pk=form.question.pk).update(is_mandatory=False)
+    url = reverse(
+        "api:submit_questionnaire", kwargs={"event_id": open_event.pk, "questionnaire_id": form.link.questionnaire_id}
+    )
+    body = {
+        "questionnaire_id": form.id,
+        "status": "ready",
+        "free_text_answers": [{"question_id": str(form.question.pk), "answer": "yes"}],
+    }
+
+    response = nonmember_client.post(url, data=body, content_type="application/json")
+
+    assert response.status_code == 400, response.content
+    assert not QuestionnaireSubmission.objects.exists()
