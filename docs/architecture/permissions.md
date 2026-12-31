@@ -183,8 +183,13 @@ Wraps `PermissionMap` with support for **per-event overrides**:
 class PermissionsSchema(BaseModel):
     model_config = ConfigDict(extra="forbid")
     default: PermissionMap = Field(default_factory=PermissionMap)
-    event_overrides: dict[uuid.UUID, PermissionMap] = Field(default_factory=dict)
+    # The keys dump as strings in every mode, so a response can encode them.
+    event_overrides: dict[t.Annotated[uuid.UUID, PlainSerializer(str)], PermissionMap] = Field(default_factory=dict)
 ```
+
+When the owner saves the permissions of a staff member, an omitted `default` or `event_overrides` keeps the stored value.
+A value that the request sends, also `{}`, replaces the stored value.
+In a `default` that the request sends, an omitted right takes its schema default.
 
 The JSON stored on `OrganizationStaff.permissions` looks like:
 

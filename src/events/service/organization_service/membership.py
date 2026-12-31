@@ -847,7 +847,17 @@ def remove_staff(organization: Organization, user: RevelUser) -> None:
 
 
 def update_staff_permissions(staff_member: OrganizationStaff, permissions: PermissionsSchema) -> OrganizationStaff:
-    """Update the permissions for a staff member."""
-    staff_member.permissions = permissions.model_dump(mode="json")
+    """Update the permissions for a staff member.
+
+    An omitted ``default`` or ``event_overrides`` keeps the stored value.
+    A value that ``permissions`` sets explicitly (``{}`` included) replaces it.
+
+    The caller holds the organization row lock (``locked_owner_id``) and loads ``staff_member`` after it.
+    """
+    new_permissions = permissions.model_dump(mode="json")
+    stored = staff_member.permissions or {}
+    for key in stored.keys() & (new_permissions.keys() - permissions.model_fields_set):
+        new_permissions[key] = stored[key]
+    staff_member.permissions = new_permissions
     staff_member.save()
     return staff_member
