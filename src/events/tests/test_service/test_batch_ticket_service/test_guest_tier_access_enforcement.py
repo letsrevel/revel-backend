@@ -376,7 +376,7 @@ class TestGuestClaimNeverHoldsTokenLockAcrossVies:
         order = Mock()
         with (
             patch("events.service.stripe_service.resolve_attendee_vat_for_reserve", return_value="vat-ctx") as vies,
-            patch("events.service.tokens.claim_invitation") as claim,
+            patch("events.service.guest_links.claim_invitation") as claim,
             patch(
                 "events.service.batch_ticket_service.service.BatchTicketService.create_batch",
                 return_value=([], uuid4()),

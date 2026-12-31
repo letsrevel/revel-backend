@@ -84,7 +84,7 @@ class CheckoutMixin(TicketWriterMixin):
 
         from events.service import stripe_service
 
-        reservation_id = uuid4()
+        reservation_id = self.reservation_id or uuid4()
 
         tickets: list[Ticket] = []
         lines: list[TicketPrice] = []

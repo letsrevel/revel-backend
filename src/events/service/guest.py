@@ -311,6 +311,32 @@ def handle_guest_rsvp(
     return response
 
 
+def cart_needs_confirmation(event: models.Event, event_token: models.EventToken | None) -> bool:
+    """Whether a paid online cart of a guest needs a questionnaire, so the guest confirms the address first (#2118).
+
+    The caller is anonymous, so the choice must not show what is stored for the typed address. It depends only on the
+    event and on the invitation link of the request. A person whose own invitation waives the questionnaire thus
+    confirms too.
+
+    Args:
+        event: The event.
+        event_token: The invitation link of the request, if any.
+
+    Returns:
+        True when the event takes the answers of guests, has a questionnaire, and the link does not waive it.
+    """
+    if not event.accept_guest_questionnaires:
+        return False
+    if (
+        event_token is not None
+        and event_token.event_id == event.pk
+        and event_token.grants_invitation
+        and (event_token.invitation_payload or {}).get("waives_questionnaire") is True
+    ):
+        return False
+    return models.OrganizationQuestionnaire.objects.screening(event=event.pk, series=event.event_series_id).exists()
+
+
 def _tier_label(tier: models.TicketTier) -> str:
     """Tier name for the guest confirmation, marked as a group when it admits several people (#1770)."""
     if tier.people_per_ticket > 1:
@@ -396,15 +422,16 @@ def handle_guest_ticket_checkout(
     Returns:
         GuestCheckoutResponseSchema. Non-online carts, and online carts the buyer zeroed
         (100% code, or PWYC plus a code; #1430): `message` (email confirmation sent, nothing is
-        created until the link is clicked). Paid online carts: `requires_payment=True`
-        and a `reservation_id` (#632) — the caller must then POST the guest
+        created until the link is clicked). The same for a paid online cart that needs a questionnaire on an
+        event with guest questionnaires (:func:`cart_needs_confirmation`, #2118). Other paid online
+        carts: `requires_payment=True` and a `reservation_id` (#632) — the caller must then POST the guest
         `checkout-session` endpoint to obtain the Stripe `checkout_url`. Their PENDING
         tickets record `unconfirmed_guest=True`.
 
     A refused checkout saves nothing: no guest account, no invitation, no link use. Every cart runs the checks of
-    ``create_batch`` here. For a cart that is not online, the tickets the address already holds and its
-    earlier uses of the code do not count here, because the caller is anonymous; :func:`confirm_guest_action`
-    counts them.
+    ``create_batch`` here. For a cart that is not online or that confirms first, the tickets the address already
+    holds and its earlier uses of the code do not count here, because the caller is anonymous;
+    :func:`confirm_guest_action` counts them.
 
     Raises:
         HttpError: If event doesn't allow guest access, the event is RSVP-only (400), it does not
@@ -447,12 +474,16 @@ def handle_guest_ticket_checkout(
     # below locks the EventToken row for the rest of the request (ATOMIC_REQUESTS — the
     # inner atomic() only releases a savepoint), and create_batch takes the tier locks.
     # Neither may be held across a network call (#632). Answerable with no user at all,
-    # so it sits with the other user-independent gates. Only the paid-online path needs
-    # it; create_batch resolves it itself when handed None.
+    # so it sits with the other user-independent gates. Only a cart that reserves now needs
+    # it: a cart that confirms first gets it at the click (#2118).
     from events.service import stripe_service
 
+    # Any online tier makes the cart online: the cart shape check is later. With guest questionnaires on, a cart
+    # that is not online always defers the questionnaire rules to the click.
+    is_online = any(group.tier.payment_method == models.TicketTier.PaymentMethod.ONLINE for group in groups)
+    defers = event.accept_guest_questionnaires and (not is_online or cart_needs_confirmation(event, event_token))
     buyer_vat_context = None
-    if billing_info and any(group.tier.payment_method == models.TicketTier.PaymentMethod.ONLINE for group in groups):
+    if billing_info and is_online and not defers:
         buyer_vat_context = stripe_service.resolve_attendee_vat_for_reserve(billing_info=billing_info)
 
     return _check_out_as_guest(
@@ -470,6 +501,8 @@ def handle_guest_ticket_checkout(
         checkbox_answers=checkbox_answers,
         note=note,
         pronouns=pronouns,
+        defers=defers,
+        stores_cart=defers and is_online,
     )
 
 
@@ -490,13 +523,18 @@ def _check_out_as_guest(
     checkbox_answers: list[CheckboxAnswerInput] | None,
     note: str,
     pronouns: str,
+    defers: bool,
+    stores_cart: bool,
 ) -> schema.GuestCheckoutResponseSchema:
     """The part of :func:`handle_guest_ticket_checkout` that needs the guest account.
 
     Its own atomic block: an ``HttpError`` becomes a response inside the view, so the request transaction
     commits. The block rolls back, and a refused checkout keeps no guest, no invitation and no link use.
 
-    Args, returns and raises: see :func:`handle_guest_ticket_checkout`.
+    ``defers``: the click checks the questionnaire rules and claims the link, so nothing is reserved here (#2118).
+    ``stores_cart``: the cart and the billing data wait in ``guest_cart_store``, not in the emailed link.
+
+    Other args, returns and raises: see :func:`handle_guest_ticket_checkout`.
     """
     from events.service import discount_code_service
     from events.service.batch_ticket_service import BatchTicketService
@@ -509,9 +547,6 @@ def _check_out_as_guest(
     # the "does an account exist" check before them turns a login-required event
     # into an account-creation side channel / existence oracle.
     user = get_or_create_guest_user(email, first_name, last_name, pronouns)
-    defers = event.accept_guest_questionnaires and not any(
-        group.tier.payment_method == models.TicketTier.PaymentMethod.ONLINE for group in groups
-    )
     own_pronouns = guest_pronouns.for_own_ticket(groups, pronouns, f"{first_name} {last_name}")
     # A cart that defers only tries the claim: the click makes it, after the questionnaire check. The block then rolls
     # back with the signal, so the notice of the invitation is dropped too.
@@ -520,9 +555,8 @@ def _check_out_as_guest(
             claim_invitation_link(user, event, event_token)
 
             # Check eligibility (before validating PWYC/discount to prevent information leakage). The answer does not
-            # depend on the stored questionnaire answers. A cart that is not online checks them at the click on the
-            # email link. A paid online cart has no such step, so an online cart counts as not answered. Any online tier
-            # makes the cart online: the cart shape check is later.
+            # depend on the stored questionnaire answers. A cart that defers checks them at the click on the email
+            # link. A cart without that step counts as not answered.
             manager = EventManager(user, event, stored_answers=StoredAnswers.DEFER if defers else StoredAnswers.IGNORE)
             manager.check_eligibility(raise_on_false=True)
 
@@ -542,12 +576,12 @@ def _check_out_as_guest(
             # pre-#846 single-tier handler's order. Cart-aware even for a one-group cart,
             # via the same helper backing the authenticated multi-tier endpoint (#846): a
             # code need not apply to every group, only some. As for the ticket limits in create_batch, a cart that is
-            # not online is checked on its own; the confirmation counts the earlier uses of the address.
+            # not online or that defers is checked on its own; the confirmation counts the earlier uses of the address.
             dc, valid_tier_ids = None, None
             if discount_code:
                 is_online = groups[0].tier.payment_method == models.TicketTier.PaymentMethod.ONLINE
                 dc, valid_tier_ids = discount_code_service.validate_cart_discount(
-                    discount_code, event, groups, user, count_held=is_online
+                    discount_code, event, groups, user, count_held=is_online and not defers
                 )
 
             # Validate the requested zone per group before any tier or seat is locked.
@@ -558,7 +592,8 @@ def _check_out_as_guest(
             # locks: limits, capacity, seats and price. The tickets are stamped ``unconfirmed_guest`` (#1430): a paid
             # guest checkout never proved the email. A cart with no Stripe payment to vouch for them (free, offline, at
             # the door, or an online one that the buyer zeroes with a 100% code, or PWYC plus a code) makes create_batch
-            # signal it BEFORE it writes a ticket. Its block rolls back, seat holds included, and the cart takes the
+            # signal it BEFORE it writes a ticket. So does every cart that defers (#2118).
+            # Its block rolls back, seat holds included, and the cart takes the
             # email confirmation.
             service = BatchTicketService(
                 event,
@@ -569,6 +604,7 @@ def _check_out_as_guest(
                 guest_session=guest_session,
                 attribution=attribution,
                 unconfirmed_guest=True,
+                confirms_first=defers,
                 checkbox_answers=checkbox_answers,
                 note=note,
                 guest_pronouns=own_pronouns,
@@ -587,6 +623,8 @@ def _check_out_as_guest(
             note=note,
             pronouns=own_pronouns,
             event_token_id=event_token.pk if defers and event_token is not None else None,
+            stores_cart=stores_cart,
+            billing_info=billing_info,
         )
 
     # With unconfirmed_guest, create_batch returns only the reservation tuple (every other cart raises
@@ -618,12 +656,14 @@ def _email_confirmation_response(
     note: str,
     pronouns: schema.GuestPronouns | None,
     event_token_id: str | None,
+    stores_cart: bool,
+    billing_info: "schema.BuyerBillingInfoSchema | None",
 ) -> schema.GuestCheckoutResponseSchema:
     """Park a guest cart behind the emailed confirmation link and say so.
 
     Stores the cart in a JWT and queues the email on commit; no ticket, payment or code use exists
-    until :func:`confirm_guest_action` runs. Used for a cart that is not online and for an
-    ONLINE cart the buyer zeroed (#1430).
+    until :func:`confirm_guest_action` runs. Used for a cart that is not online, for an
+    ONLINE cart the buyer zeroed (#1430), and for an ONLINE cart that needs a questionnaire (#2118).
 
     Args:
         user: The guest account.
@@ -636,6 +676,8 @@ def _email_confirmation_response(
         note: The buyer's note, carried in the token.
         pronouns: The typed pronouns and the guest's own ticket, carried in the token.
         event_token_id: The invitation link that the click claims, carried in the token. None: nothing to claim.
+        stores_cart: Keep the cart in ``guest_cart_store``: the token then has only a key.
+        billing_info: The billing data to keep with a stored cart; it is not used for other carts.
 
     Returns:
         The "check your email" response (no tickets, no payment).
@@ -656,6 +698,8 @@ def _email_confirmation_response(
         note=note,
         pronouns=pronouns,
         event_token_id=event_token_id,
+        stored=stores_cart,
+        billing_info=billing_info,
     )
     # A multi-tier cart is serialized WHOLE into this token (every group, every
     # item's guest_name and seat_id), so a wide cart with long holder names mints

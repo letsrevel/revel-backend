@@ -137,7 +137,9 @@ class EventPublicGuestController(EventPublicBaseController):
         **Online tiers:** returns `requires_payment=true` and a `reservation_id`. Call
         `POST /events/reservations/{reservation_id}/checkout-session/public` next to
         obtain the Stripe `checkout_url`. Free / offline / at-the-door tiers complete
-        here (`requires_payment=false`, email confirmation sent).
+        here (`requires_payment=false`, email confirmation sent). On an event with
+        `accept_guest_questionnaires` and a questionnaire, an online cart also gets the email first, unless the
+        invitation link waives the questionnaire: the confirmation then returns the `reservation_id`.
 
         Every cart is checked before the email: 429 if a tier is sold out, 400 if the event is
         full (with details), over a per-person limit or if a seat is sold, 409 if another buyer holds

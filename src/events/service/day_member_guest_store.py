@@ -24,6 +24,10 @@ if t.TYPE_CHECKING:
 GUEST_TOKEN_LIFETIME = timedelta(hours=1)
 
 
+class PersonsGoneError(HttpError):
+    """The persons of a cart are gone, or do not fit the cart."""
+
+
 def _cache_key(key: str) -> str:
     return f"day-member-guest-cart:{key}"
 
@@ -68,14 +72,14 @@ def load(
         The purchase items by tier, in the order of the token.
 
     Raises:
-        HttpError: 400 when the persons are gone or do not fit the cart. A ticket of another person must
+        PersonsGoneError: 400 when the persons are gone or do not fit the cart. A ticket of another person must
             never become a ticket of the buyer.
     """
     marked = {(group.tier_id, index) for group in groups for index in group.persons}
     persons: dict[tuple[UUID, int], tuple[str, str]] = (cache.get(_cache_key(key)) if key else None) or {}
     if persons.keys() != marked:
         message = _("The details of the other people are no longer available. Please start the purchase again.")
-        raise HttpError(400, str(message))
+        raise PersonsGoneError(400, str(message))
     items: dict[UUID, list[schema.TicketPurchaseItem]] = {}
     for group in groups:
         items[group.tier_id] = []

@@ -370,13 +370,14 @@ Lock the ticket before the `TicketDayMember` row. The check-in takes: `Payment`,
 ### Guest checkout
 
 A guest who does not pay online confirms the cart with an emailed link. The link carries the cart in its URL.
+An online cart that needs a [questionnaire](../engineering-notes.md#questionnaire-answers-of-guests-2118) is also confirmed first. Its link carries only a key.
 
 - The names and emails are not in the link. They wait in the cache for one hour, under a random key (`day_member_guest_store.py`).
 - The token has the key and the positions of the tickets with a person.
-- If the data is gone, the confirmation answers 400. No ticket, place or payment is taken, and the token stays unused.
+- If the data is gone, the confirmation answers 400 (with the code `guest_cart_expired` for an online cart). No ticket, place or payment is taken, and the token stays unused.
 - The request step checks only the cart itself. The confirmation also checks the tickets and declined addresses that the guest holds.
 
-A guest who pays online gets PENDING tickets and rows at once. A declined address then gets the neutral `day_member_limit` answer.
+Any other guest who pays online gets PENDING tickets and rows at once. A declined address then gets the neutral `day_member_limit` answer.
 
 ### What is never logged
 

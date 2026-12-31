@@ -107,14 +107,14 @@ WAYS_IN: dict[str, WayIn] = {
     "guest checkout": WayIn(
         sites=(
             "events/service/guest.py::_check_out_as_guest",
-            "events/service/guest_ticket_confirmation.py::confirm_guest_tickets",
+            "events/service/guest_ticket_confirmation.py::_issue_tickets",
         ),
         check="check_eligibility",
         skips={
             **dict.fromkeys(_WAIVABLE_RULES, _WAIVED),
             Rule.PERSON_LIMIT: "The request checks the cart on its own; the confirmation also counts the held tickets "
             "and the earlier uses of a discount code. "
-            "An online cart counts them at the request.",
+            "An online cart that reserves at the request counts them there.",
         },
     ),
     "signed-in RSVP": WayIn(

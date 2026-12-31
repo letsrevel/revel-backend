@@ -156,9 +156,8 @@ def test_the_request_answers_every_stored_state_like_an_unknown_address(
     known = _what_happened(path, KNOWN, screened)
 
     assert known == unknown
-    accepted = switch and path != "online"
-    assert unknown[0] == (200 if accepted else 400), unknown[1]
-    if not accepted:
+    assert unknown[0] == (200 if switch else 400), unknown[1]
+    if not switch:
         expected = "application_deadline_passed" if deadline_passed else "questionnaire_missing"
         assert unknown[1]["reason_code"] == expected
     assert_no_place(KNOWN, screened.event)
@@ -198,7 +197,7 @@ def test_the_click_lets_an_approved_guest_in(organizer: Organizer, path: str) ->
         assert_active_tickets(KNOWN, screened.event)
 
 
-@pytest.mark.parametrize("path", ["rsvp", "free"])
+@pytest.mark.parametrize("path", PATHS)
 @pytest.mark.parametrize("state", CLICK_REFUSALS)
 def test_the_click_applies_the_questionnaire_rules(organizer: Organizer, state: str, path: str) -> None:
     """The refusal is the one of the rules, and it saves nothing."""
@@ -245,8 +244,8 @@ def test_an_invitation_that_waives_the_questionnaire_works_for_a_guest(
 
 
 def test_a_cart_with_any_online_tier_counts_as_online(organizer: Organizer) -> None:
-    """The cart shape is checked later, so one online tier is enough."""
-    screened = _screened(organizer, "online", switch=True)
+    """The cart shape is checked later, so one online tier is enough: with the switch off nothing reaches it."""
+    screened = _screened(organizer, "online", switch=False)
     assert screened.tier is not None
     free = organizer.tier(screened.event, name="Free entry")
     cart = to_cart(free, {**guest_details(KNOWN), "tickets": [{"guest_name": "Holder"}]})

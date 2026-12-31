@@ -189,7 +189,9 @@ rather than treating them as a stranger's holds. **Online (card) guest checkout 
 entirely** — it goes straight to Stripe, no email round-trip, so there's no cross-device
 question for paid tiers. The exception is a cart whose total the buyer brings to zero (for
 example a 100% discount code): nothing is left to pay, so it takes the email-confirm flow above
-and the seats are assigned when the link is clicked. A paid guest ticket is recorded as
+and the seats are assigned when the link is clicked. The other exception is an event that lets
+guests answer its questionnaires: a paid cart that needs a questionnaire is confirmed by email
+first, and the guest pays after the click. A paid guest ticket without that click is recorded as
 `unconfirmed_guest` (the email was never confirmed) and does not make the guest known to the
 organization.
 

@@ -1,25 +1,73 @@
 """The click on the emailed link of a guest cart: it creates the tickets, or reserves a cart that is paid online."""
 
+import typing as t
+from uuid import UUID
+
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
 
-from accounts.jwt import consume_one_shot_token
+from accounts.jwt import check_blacklist, consume_one_shot_token
 from accounts.models import RevelUser
+from accounts.service.account_erasure import lock_account_for_checkout
 from events import models, schema
+from events.exceptions import GuestAccountExistsError, GuestCartExpiredError
 from events.service import day_member_guest_store as person_store
-from events.service import discount_code_service, guest_checkbox_service
+from events.service import discount_code_service, guest_cart_store, guest_checkbox_service, stripe_service
 from events.service.batch_ticket_service import BatchTicketService, CartGroup
 from events.service.event_manager import EventManager
 from events.service.guest_links import claim_carried_link
+
+if t.TYPE_CHECKING:
+    from events.service.attendee_vat_service import BuyerVATContext
+
+
+def _reservation_response(reservation_id: UUID) -> schema.BatchCheckoutResponse:
+    """The answer to a click whose cart waits for the payment."""
+    return schema.BatchCheckoutResponse(
+        checkout_url=None, tickets=[], reservation_id=reservation_id, requires_payment=True
+    )
+
+
+def _answer_of_earlier_click(payload: schema.GuestTicketJWTPayloadSchema) -> schema.BatchCheckoutResponse | None:
+    """What an earlier click on the link of a stored cart (#2118) leaves for this one.
+
+    Args:
+        payload: The payload of the token in the link.
+
+    Returns:
+        The reservation of the earlier click while the guest can still pay it. None when the link was not used.
+
+    Raises:
+        HttpError: 401 if the link was used and the guest has a ticket.
+        GuestCartExpiredError: The link was used, and its reservation ended without a ticket.
+    """
+    reservation_id = guest_cart_store.live_reservation(payload)
+    if reservation_id is not None:
+        return _reservation_response(reservation_id)
+    try:
+        check_blacklist(payload.jti)
+    except HttpError:
+        issued = (
+            models.Ticket.objects.filter(event_id=payload.event_id, user_id=payload.user_id)
+            .exclude(status=models.Ticket.TicketStatus.CANCELLED)
+            .exclude(payment__status=models.Payment.PaymentStatus.PENDING)
+        )
+        if issued.exists():
+            raise
+        raise GuestCartExpiredError() from None
+    return None
 
 
 @transaction.atomic
 def confirm_guest_tickets(
     token: str, payload: schema.GuestTicketJWTPayloadSchema, user: RevelUser, guest_session: str | None
 ) -> schema.BatchCheckoutResponse:
-    """Create the tickets of a confirmed guest cart.
+    """Create the tickets of a confirmed guest cart, or reserve them when the cart is paid online.
+
+    A stored cart (#2118) answers a repeated click with the reservation of the first one, so a guest who loses the
+    page can still pay.
 
     Args:
         token: The token of the emailed link. It is used up here.
@@ -34,6 +82,68 @@ def confirm_guest_tickets(
         HttpError: If the token was used, or a check of the cart fails.
         UserIsIneligibleError: If the eligibility checks fail.
         CheckboxRequiredError: A token from before the checkboxes, and a box is now required.
+        GuestCartExpiredError: What was stored for the cart (#2118) is gone, or its reservation ended.
+        GuestAccountExistsError: The guest of a stored cart has a full account now, which pays after a login.
+    """
+    if payload.cart_key is None:
+        return _issue_tickets(token, payload, user, guest_session)
+
+    # Read the cart first: an earlier click deletes it after its commit, so then its reservation is visible.
+    stored = guest_cart_store.load(payload.cart_key)
+    if (earlier := _answer_of_earlier_click(payload)) is not None:
+        return earlier
+    if stored is None:
+        raise GuestCartExpiredError()
+    if not user.guest:  # the public payment step takes only the reservations of guests
+        raise GuestAccountExistsError()
+
+    # VIES is a network call, so it comes before every row lock (#632).
+    buyer_vat_context = stripe_service.resolve_attendee_vat_for_reserve(billing_info=stored.billing_info)
+    # The account is the first lock of the global order, also of the link claim. The second of two clicks at once
+    # waits here. It then gets the reservation of the first, and not a refusal that the first one caused.
+    lock_account_for_checkout(user)
+    if (earlier := _answer_of_earlier_click(payload)) is not None:
+        return earlier
+
+    try:
+        response = _issue_tickets(
+            token,
+            stored.payload,
+            user,
+            guest_session,
+            billing_info=stored.billing_info,
+            buyer_vat_context=buyer_vat_context,
+            reservation_id=guest_cart_store.reservation_id_for(payload),
+        )
+    except person_store.PersonsGoneError:
+        raise GuestCartExpiredError() from None
+    cart_key = payload.cart_key
+    transaction.on_commit(lambda: guest_cart_store.discard(cart_key), robust=True)
+    return response
+
+
+def _issue_tickets(
+    token: str,
+    payload: schema.GuestTicketJWTPayloadSchema,
+    user: RevelUser,
+    guest_session: str | None,
+    *,
+    billing_info: schema.BuyerBillingInfoSchema | None = None,
+    buyer_vat_context: "BuyerVATContext | None" = None,
+    reservation_id: UUID | None = None,
+) -> schema.BatchCheckoutResponse:
+    """Check the cart again, create its tickets and use up the token.
+
+    Args:
+        token: The token of the emailed link.
+        payload: The cart, from the token or from ``guest_cart_store``.
+        user: The guest account.
+        guest_session: Guest-hold session id of the confirming browser.
+        billing_info: The billing data of a stored cart.
+        buyer_vat_context: The result of VIES for ``billing_info``.
+        reservation_id: The id for the reservation of an online cart. None: a random one.
+
+    Returns and raises: see :func:`confirm_guest_tickets`.
     """
     event = get_object_or_404(models.Event, id=payload.event_id)
 
@@ -112,27 +222,20 @@ def confirm_guest_tickets(
         # As for an RSVP: a switch-off between the email and the click drops the note, never the purchase.
         note=payload.note if event.accept_rsvp_notes else "",
         guest_pronouns=payload.pronouns,
+        reservation_id=reservation_id,
     )
-    result = service.create_batch()
+    result = service.create_batch(billing_info=billing_info, buyer_vat_context=buyer_vat_context)
 
     # Burn the token only after a successful creation (a failed confirm above leaves it usable); the
     # loser of two concurrent clicks is refused here and the surrounding atomic rolls its tickets back.
     consume_one_shot_token(token)
     transaction.on_commit(lambda: person_store.discard(payload.persons_key), robust=True)
 
-    # Branch on the returned SHAPE, as at the first call site (#740). The token
-    # is only minted for non-online tiers, but the tier can be flipped to ONLINE
-    # between the email being sent and the buyer clicking it — then create_batch
-    # reserves and returns (tickets, reservation_id), and the buyer must get the
-    # reservation handle rather than a 500 for work already committed.
+    # Branch on the returned SHAPE, as at the first call site (#740). create_batch reserves and returns
+    # (tickets, reservation_id) for a stored online cart (#2118), and for a tier that was flipped to ONLINE
+    # between the email being sent and the buyer clicking it. The buyer must get the reservation handle.
     if isinstance(result, tuple):
-        _tickets, reservation_id = result
-        return schema.BatchCheckoutResponse(
-            checkout_url=None,
-            tickets=[],
-            reservation_id=reservation_id,
-            requires_payment=True,
-        )
+        return _reservation_response(result[1])
 
     return schema.BatchCheckoutResponse(
         checkout_url=None,

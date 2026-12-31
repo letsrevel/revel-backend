@@ -163,8 +163,11 @@ class GuestCheckoutGroupPayload(Schema):
 class GuestTicketJWTPayloadSchema(BaseEmailJWTPayloadSchema):
     """JWT payload for guest ticket purchase confirmation.
 
-    Only used for non-online-payment tickets (free/offline/at-the-door).
-    Online payment tickets go directly to Stripe without email confirmation.
+    Used for every cart that the guest confirms by email before anything is reserved: a cart that is not paid
+    online (free, offline, at the door), an online cart that the buyer zeroed (#1430), and an online cart that
+    needs a questionnaire on an event with ``accept_guest_questionnaires`` (#2118). Other online carts reserve at
+    the request and have no token. The token of the third kind has only ``cart_key``: the cart and the billing
+    data wait in ``guest_cart_store``.
 
     Token-shape version history:
     - **v1** (pre-#846): a single tier's purchase, flattened onto this schema —
@@ -209,6 +212,8 @@ class GuestTicketJWTPayloadSchema(BaseEmailJWTPayloadSchema):
     pronouns: GuestPronouns | None = Field(default=None, exclude_if=lambda v: v is None)
     # #2118: the invitation link that the click claims. None: the request claimed it, or there is none.
     event_token_id: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    # #2118: where the whole cart and the billing data wait (`guest_cart_store`). None: the cart is in this token.
+    cart_key: str | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 # Discriminated union for guest action payloads

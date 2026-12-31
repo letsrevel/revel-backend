@@ -19,9 +19,10 @@ from accounts.models import RevelUser
 from common.exception_logging import error_summary
 from common.keys import decode_jwt, signing_key, verification_keys
 from events import schema
+from events.exceptions import GuestCartExpiredError
 from events.models.checkbox import CheckboxAnswer
 from events.service import day_member_guest_store as person_store
-from events.service import guest_checkbox_service
+from events.service import guest_cart_store, guest_checkbox_service
 
 if t.TYPE_CHECKING:
     from events.models import TicketAttribution
@@ -102,11 +103,12 @@ def create_guest_ticket_token(
     note: str = "",
     pronouns: schema.GuestPronouns | None = None,
     event_token_id: str | None = None,
+    stored: bool = False,
+    billing_info: schema.BuyerBillingInfoSchema | None = None,
 ) -> str:
     """Create JWT token for guest ticket purchase confirmation.
 
-    Only used for non-online-payment tickets (free/offline/at-the-door).
-    Online payment tickets go directly to Stripe without email confirmation.
+    Which carts confirm by email: see :class:`~events.schema.GuestTicketJWTPayloadSchema`.
 
     Supports two construction forms (#846), mirroring ``BatchTicketService``:
 
@@ -146,6 +148,8 @@ def create_guest_ticket_token(
         note: The buyer's note (#2116) — cart form only.
         pronouns: The typed pronouns and the guest's own ticket (#2117) — cart form only.
         event_token_id: The invitation link that the click claims (#2118) — cart form only.
+        stored: Keep the cart in ``guest_cart_store``, with only a key in the token (#2118) — cart form only.
+        billing_info: The billing data to keep with a ``stored`` cart. It is never in the token.
 
     Returns:
         JWT token string.
@@ -191,6 +195,8 @@ def create_guest_ticket_token(
             exp=timezone.now() + person_store.GUEST_TOKEN_LIFETIME,
             jti=str(uuid4()),
         )
+        if stored:
+            payload = guest_cart_store.store(payload, billing_info)
         log_tier_ids = [str(g.tier.id) for g in groups]
         log_ticket_count = sum(len(g.items) for g in groups)
     else:
@@ -230,6 +236,18 @@ def create_guest_ticket_token(
     return token
 
 
+def _is_of_stored_cart(expired_token: str) -> bool:
+    """Whether an expired token belongs to a stored cart. The signature and the audience are checked again."""
+    claims = decode_jwt(
+        expired_token,
+        verification_keys(),
+        algorithms=[settings.JWT_ALGORITHM],
+        audience=settings.JWT_AUDIENCE,
+        options={"verify_exp": False},
+    )
+    return bool(claims.get("cart_key"))
+
+
 def validate_and_decode_guest_token(token: str) -> schema.GuestActionPayload:
     """Validate and decode guest action JWT token using discriminated union.
 
@@ -241,6 +259,10 @@ def validate_and_decode_guest_token(token: str) -> schema.GuestActionPayload:
 
     Raises:
         HttpError: If token is invalid, expired, or blacklisted
+        GuestCartExpiredError: The token of a stored cart (#2118) is expired.
+
+    The token of a stored cart is not checked against the blacklist here: a repeated click can still get its
+    reservation. ``confirm_guest_tickets`` checks it.
     """
     # Decode JWT manually
     try:
@@ -249,6 +271,8 @@ def validate_and_decode_guest_token(token: str) -> schema.GuestActionPayload:
         )
     except jwt.ExpiredSignatureError:
         logger.warning("guest_token_validation_expired")
+        if _is_of_stored_cart(token):
+            raise GuestCartExpiredError() from None
         raise HttpError(400, str(_("Token has expired.")))
     except jwt.PyJWTError:
         logger.warning("guest_token_validation_failed")
@@ -262,6 +286,7 @@ def validate_and_decode_guest_token(token: str) -> schema.GuestActionPayload:
         logger.warning("guest_payload_validation_failed", error=error_summary(e))
         raise HttpError(400, str(_("Invalid token payload.")))
 
-    check_blacklist(payload.jti)
+    if not (isinstance(payload, schema.GuestTicketJWTPayloadSchema) and payload.cart_key):
+        check_blacklist(payload.jti)
     logger.info("guest_token_validated", user_id=str(payload.user_id), event_id=str(payload.event_id))
     return payload
