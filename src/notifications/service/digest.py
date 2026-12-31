@@ -3,7 +3,7 @@
 import html
 import re
 import typing as t
-from datetime import datetime, time, timedelta
+from datetime import UTC, datetime, time, timedelta
 
 import structlog
 from django.db.models import Exists, OuterRef, Q, QuerySet
@@ -350,14 +350,20 @@ def should_send_digest_now(user: RevelUser) -> bool:
     if prefs.digest_frequency == NotificationPreference.DigestFrequency.HOURLY:
         return True  # Hourly digests ignore daily/weekly send time
 
-    now = timezone.localtime(timezone.now())
-    now_local = now.replace(tzinfo=None, second=0, microsecond=0)
+    now = timezone.localtime(timezone.now()).replace(second=0, microsecond=0)
     preferred_time = time(prefs.digest_send_time.hour, prefs.digest_send_time.minute)
 
-    candidates = [datetime.combine(now_local.date() + timedelta(days=offset), preferred_time) for offset in (-1, 0, 1)]
-    nearest_target = min(candidates, key=lambda dt: abs(now_local - dt))
+    def since_target(target: datetime) -> timedelta:
+        # In UTC: a subtraction in one zone counts wall-clock time, which jumps on summer time days.
+        return now.astimezone(UTC) - target.astimezone(UTC)
 
-    if not -timedelta(minutes=30) <= now_local - nearest_target < timedelta(minutes=30):
+    candidates = [
+        datetime.combine(now.date() + timedelta(days=offset), preferred_time, tzinfo=now.tzinfo)
+        for offset in (-1, 0, 1)
+    ]
+    nearest_target = min(candidates, key=lambda dt: abs(since_target(dt)))
+
+    if not -timedelta(minutes=30) <= since_target(nearest_target) < timedelta(minutes=30):
         return False  # Not within send window
 
     # For weekly, also check day of week of the matched target window

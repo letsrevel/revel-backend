@@ -1,6 +1,6 @@
 """Tests for notification digest functionality."""
 
-from datetime import time, timedelta
+from datetime import UTC, datetime, time, timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -245,6 +245,33 @@ class TestShouldSendDigestNow:
             if should_send_digest_now(regular_user):
                 hits.append(hour)
         assert hits == expected_hours
+
+    @pytest.mark.parametrize(
+        "day_start",
+        [
+            datetime(2027, 3, 27, 23, 0, tzinfo=UTC),  # 2027-03-28 in Vienna: 02:00-03:00 does not exist
+            datetime(2027, 10, 30, 22, 0, tzinfo=UTC),  # 2027-10-31 in Vienna: 02:00-03:00 occurs twice
+        ],
+        ids=["spring_forward", "fall_back"],
+    )
+    def test_daily_digest_fires_once_on_summer_time_days(
+        self,
+        regular_user: RevelUser,
+        day_start: datetime,
+    ) -> None:
+        """A send time in the changed hour still matches exactly one hourly sweep."""
+        prefs = regular_user.notification_preferences
+        prefs.digest_frequency = NotificationPreference.DigestFrequency.DAILY
+        prefs.digest_send_time = time(2, 30)
+        prefs.save()
+
+        hits = 0
+        for hour in range(12):
+            # Not freeze_time: it drops ``fold``, which tells the two 02:00 hours apart.
+            with patch("django.utils.timezone.now", return_value=day_start + timedelta(hours=hour)):
+                hits += should_send_digest_now(regular_user)
+
+        assert hits == 1
 
     @patch("notifications.service.digest.timezone")
     @pytest.mark.parametrize(
