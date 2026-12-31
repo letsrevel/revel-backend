@@ -3,7 +3,7 @@
 import threading
 import typing as t
 from datetime import timedelta
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 from django.db import connection, transaction
@@ -12,6 +12,7 @@ from django.urls import reverse
 from accounts.models import RevelUser
 from common.models import FileExport
 from events.models import Event, EventQuestionnaireSubmission, EventRSVP, Ticket
+from events.service import guest_questionnaires
 from events.service.event_manager import EligibilityService, NextStep
 from events.service.guest_answers_tokens import delete_url_for_submission
 from notifications.enums import DeliveryChannel, NotificationType
@@ -270,6 +271,24 @@ def test_a_delete_between_the_result_and_its_notice_leaves_no_notice(
         callback()
 
     assert _results() == 0
+
+
+def test_a_delete_works_when_the_event_goes_after_the_lookup(
+    open_event: Event, form: Form, send_answers: t.Callable[..., Sent], click: t.Callable[[str], t.Any]
+) -> None:
+    sent = send_answers(open_event, form.answers())
+    assert click(sent.token).status_code == 200
+    real = guest_questionnaires._delete_link_target
+
+    def look_up_then_lose_the_event(token: str) -> t.Any:
+        target = real(token)
+        Event.objects.filter(pk=open_event.pk).delete()
+        return target
+
+    with patch.object(guest_questionnaires, "_delete_link_target", look_up_then_lose_the_event):
+        assert delete_answers(sent.delete_token).status_code == 204
+
+    assert not QuestionnaireSubmission.objects.exists()
 
 
 @pytest.mark.django_db(transaction=True)

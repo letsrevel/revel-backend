@@ -368,13 +368,16 @@ def _delete_link_target(token: str) -> tuple[str, UUID, Event | None]:
 
 def _sent_by_batch(batch: str, event: Event | None) -> list[tuple[UUID, UUID]]:
     """The (questionnaire id, user id) pairs that the request submitted, in lock order."""
-    if event is None:
-        # The rows that tie the answers to the event went with it. The answers did not.
-        # ponytail: no index on the metadata, so this reads all submissions; only for a deleted event.
-        orphans = QuestionnaireSubmission.objects.filter(metadata__guest_batch=batch)
-        return sorted(set(orphans.values_list("questionnaire_id", "user_id")))
-    rows = EventQuestionnaireSubmission.objects.filter(event=event, submission__metadata__guest_batch=batch)
-    return sorted(set(rows.values_list("questionnaire_id", "user_id")))
+    if event is not None:
+        rows = EventQuestionnaireSubmission.objects.filter(event=event, submission__metadata__guest_batch=batch)
+        pairs = sorted(set(rows.values_list("questionnaire_id", "user_id")))
+        # No rows: check that the event was not deleted since the lookup.
+        if pairs or Event.objects.filter(pk=event.pk).exists():
+            return pairs
+    # The rows that tie the answers to the event went with it. The answers did not.
+    # ponytail: no index on the metadata, so this reads all submissions; only for a deleted event.
+    orphans = QuestionnaireSubmission.objects.filter(metadata__guest_batch=batch)
+    return sorted(set(orphans.values_list("questionnaire_id", "user_id")))
 
 
 def _per_event(pairs: list[tuple[UUID, UUID]]) -> dict[UUID, bool]:
