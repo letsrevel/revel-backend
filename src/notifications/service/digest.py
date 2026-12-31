@@ -3,7 +3,7 @@
 import html
 import re
 import typing as t
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 
 import structlog
 from django.db.models import Exists, OuterRef, Q, QuerySet
@@ -331,8 +331,10 @@ def get_overdue_guest_results() -> QuerySet[Notification]:
 def should_send_digest_now(user: RevelUser) -> bool:
     """Check if it's time to send digest to user based on their preferences.
 
-    For daily/weekly digests, checks if current time matches user's
-    preferred send time (within 30 minute window).
+    Hourly digests run on every sweep. Daily/weekly digests match the user's
+    preferred send time, wrapping across midnight. The window is half-open
+    (30 minutes before included, 30 minutes after excluded), so that one hourly
+    sweep matches each send time.
 
     Args:
         user: User to check
@@ -345,20 +347,28 @@ def should_send_digest_now(user: RevelUser) -> bool:
     if prefs.digest_frequency == NotificationPreference.DigestFrequency.IMMEDIATE:
         return False  # No digest for immediate mode
 
-    now = timezone.localtime(timezone.now())
-    current_time = now.time()
+    if prefs.digest_frequency == NotificationPreference.DigestFrequency.HOURLY:
+        return True  # Hourly digests ignore daily/weekly send time
 
-    # Check if current time is close to user's preferred time (within 30 min window)
-    preferred_time = prefs.digest_send_time
-    time_diff = abs((current_time.hour * 60 + current_time.minute) - (preferred_time.hour * 60 + preferred_time.minute))
+    now = timezone.localtime(timezone.now()).replace(second=0, microsecond=0)
+    preferred_time = time(prefs.digest_send_time.hour, prefs.digest_send_time.minute)
 
-    if time_diff > 30:
+    def since_target(target: datetime) -> timedelta:
+        # In UTC: a subtraction in one zone counts wall-clock time, which jumps on summer time days.
+        return now.astimezone(UTC) - target.astimezone(UTC)
+
+    candidates = [
+        datetime.combine(now.date() + timedelta(days=offset), preferred_time, tzinfo=now.tzinfo)
+        for offset in (-1, 0, 1)
+    ]
+    nearest_target = min(candidates, key=lambda dt: abs(since_target(dt)))
+
+    if not -timedelta(minutes=30) <= since_target(nearest_target) < timedelta(minutes=30):
         return False  # Not within send window
 
-    # For weekly, also check day of week
+    # For weekly, also check day of week of the matched target window
     if prefs.digest_frequency == NotificationPreference.DigestFrequency.WEEKLY:
-        # Send on Mondays
-        if now.weekday() != 0:
+        if nearest_target.weekday() != 0:
             return False
 
     return True

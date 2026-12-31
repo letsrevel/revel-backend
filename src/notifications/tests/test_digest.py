@@ -1,10 +1,11 @@
 """Tests for notification digest functionality."""
 
-from datetime import time, timedelta
+from datetime import UTC, datetime, time, timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
 from django.utils import timezone
+from freezegun import freeze_time
 
 from accounts.models import RevelUser
 from notifications.enums import DeliveryChannel, DeliveryStatus, NotificationType
@@ -16,6 +17,7 @@ from notifications.service.digest import (
     get_pending_notifications_for_digest,
     should_send_digest_now,
 )
+from notifications.tasks import send_notification_digests
 
 pytestmark = pytest.mark.django_db
 
@@ -191,6 +193,148 @@ class TestShouldSendDigestNow:
 
         # Assert - Should be false (not Monday)
         assert result is False
+
+    @patch("notifications.service.digest.timezone")
+    def test_hourly_digest_ignores_send_time(
+        self,
+        mock_timezone: MagicMock,
+        regular_user: RevelUser,
+    ) -> None:
+        """Hourly digests fire on every sweep regardless of digest_send_time."""
+        prefs = regular_user.notification_preferences
+        prefs.digest_frequency = NotificationPreference.DigestFrequency.HOURLY
+        prefs.digest_send_time = time(9, 0)
+        prefs.save()
+
+        base = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        for hour in range(24):
+            mock_now = base + timedelta(hours=hour)
+            mock_timezone.now.return_value = mock_now
+            mock_timezone.localtime.return_value = mock_now
+            assert should_send_digest_now(regular_user) is True
+
+    @patch("notifications.service.digest.timezone")
+    @pytest.mark.parametrize(
+        ("send_time", "expected_hours"),
+        [
+            (time(23, 45), [0]),
+            (time(0, 15), [0]),
+            (time(9, 30), [9]),  # exactly half past: the earlier sweep only
+            (time(23, 30), [23]),
+        ],
+    )
+    def test_daily_digest_near_midnight_fires_once_per_day(
+        self,
+        mock_timezone: MagicMock,
+        regular_user: RevelUser,
+        send_time: time,
+        expected_hours: list[int],
+    ) -> None:
+        """Daily send times near midnight wrap cleanly and match once per day."""
+        prefs = regular_user.notification_preferences
+        prefs.digest_frequency = NotificationPreference.DigestFrequency.DAILY
+        prefs.digest_send_time = send_time
+        prefs.save()
+
+        base = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        hits = []
+        for hour in range(24):
+            mock_now = base + timedelta(hours=hour)
+            mock_timezone.now.return_value = mock_now
+            mock_timezone.localtime.return_value = mock_now
+            if should_send_digest_now(regular_user):
+                hits.append(hour)
+        assert hits == expected_hours
+
+    @pytest.mark.parametrize(
+        "day_start",
+        [
+            datetime(2027, 3, 27, 23, 0, tzinfo=UTC),  # 2027-03-28 in Vienna: 02:00-03:00 does not exist
+            datetime(2027, 10, 30, 22, 0, tzinfo=UTC),  # 2027-10-31 in Vienna: 02:00-03:00 occurs twice
+        ],
+        ids=["spring_forward", "fall_back"],
+    )
+    def test_daily_digest_fires_once_on_summer_time_days(
+        self,
+        regular_user: RevelUser,
+        day_start: datetime,
+    ) -> None:
+        """A send time in the changed hour still matches exactly one hourly sweep."""
+        prefs = regular_user.notification_preferences
+        prefs.digest_frequency = NotificationPreference.DigestFrequency.DAILY
+        prefs.digest_send_time = time(2, 30)
+        prefs.save()
+
+        hits = 0
+        for hour in range(12):
+            # Not freeze_time: it drops ``fold``, which tells the two 02:00 hours apart.
+            with patch("django.utils.timezone.now", return_value=day_start + timedelta(hours=hour)):
+                hits += should_send_digest_now(regular_user)
+
+        assert hits == 1
+
+    @patch("notifications.service.digest.timezone")
+    @pytest.mark.parametrize(
+        ("send_time", "expected_slots"),
+        [
+            (time(23, 45), [(1, 0)]),  # Tuesday 00:00 wraps to Monday 23:45 window
+            (time(0, 15), [(0, 0)]),  # Monday 00:00
+            (time(23, 30), [(0, 23)]),  # exactly half past: Monday 23:00 only
+        ],
+    )
+    def test_weekly_digest_near_midnight_fires_once_per_week(
+        self,
+        mock_timezone: MagicMock,
+        regular_user: RevelUser,
+        send_time: time,
+        expected_slots: list[tuple[int, int]],
+    ) -> None:
+        """Weekly send times near midnight still match once per week."""
+        prefs = regular_user.notification_preferences
+        prefs.digest_frequency = NotificationPreference.DigestFrequency.WEEKLY
+        prefs.digest_send_time = send_time
+        prefs.save()
+
+        now = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        monday = now - timedelta(days=now.weekday())
+        hits = []
+        for offset in range(7 * 24):
+            mock_now = monday + timedelta(hours=offset)
+            mock_timezone.now.return_value = mock_now
+            mock_timezone.localtime.return_value = mock_now
+            if should_send_digest_now(regular_user):
+                hits.append((mock_now.weekday(), mock_now.hour))
+        assert hits == expected_slots
+
+
+class TestSendNotificationDigests:
+    """Test the hourly sweep task."""
+
+    @freeze_time("2026-03-10 14:00:00")  # 15:00 in Europe/Vienna, far from the send time
+    @patch("common.tasks.send_email.delay")
+    def test_hourly_digest_goes_out_far_from_send_time(
+        self,
+        mock_send_email: MagicMock,
+        regular_user: RevelUser,
+    ) -> None:
+        """An hourly digest is sent on a sweep that is hours away from digest_send_time."""
+        prefs = regular_user.notification_preferences
+        prefs.digest_frequency = NotificationPreference.DigestFrequency.HOURLY
+        prefs.digest_send_time = time(9, 0)
+        prefs.save()
+        notification = Notification.objects.create(
+            user=regular_user,
+            notification_type=NotificationType.EVENT_OPEN,
+            context={"event_name": "Test"},
+            title="Title",
+            body="Body",
+        )
+
+        result = send_notification_digests()
+
+        assert result["digests_sent"] == 1
+        mock_send_email.assert_called_once()
+        assert notification.deliveries.filter(channel=DeliveryChannel.EMAIL).exists()
 
 
 class TestNotificationDigest:
