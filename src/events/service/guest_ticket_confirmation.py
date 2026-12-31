@@ -50,11 +50,11 @@ def _answer_of_earlier_click(payload: schema.GuestTicketJWTPayloadSchema) -> sch
     reservation_id = guest_cart_store.live_reservation(payload)
     if reservation_id is not None:
         return _reservation_response(reservation_id)
+    if guest_cart_store.has_ticket(payload):
+        raise HttpError(401, str(_("Token is blacklisted.")))  # as for every used link
     try:
         check_blacklist(payload.jti)
     except HttpError:
-        if guest_cart_store.has_ticket(payload):
-            raise
         raise GuestCartExpiredError() from None
     if payload.exp <= timezone.now():
         raise GuestCartExpiredError()
@@ -94,6 +94,9 @@ def confirm_guest_tickets(
         raise GuestAccountExistsError()
     # Read the cart first: an earlier click deletes it after its commit, so then its reservation is visible.
     stored = guest_cart_store.load(payload.cart_key)
+    if payload.exp <= timezone.now():
+        # A click from just before the end can still be at work. Wait for its result, as below for two valid clicks.
+        lock_account_for_checkout(user)
     if (earlier := _answer_of_earlier_click(payload)) is not None:
         return earlier
     if stored is None:

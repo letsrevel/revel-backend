@@ -15,6 +15,7 @@ from django.utils import timezone
 from django.utils.crypto import salted_hmac
 from ninja.errors import HttpError
 
+from common.keys import signing_key, verification_keys
 from events import schema
 from events.models import Payment, Ticket
 from events.service.day_member_guest_store import GUEST_TOKEN_LIFETIME
@@ -91,8 +92,17 @@ def reservation_id_for(payload: schema.GuestTicketJWTPayloadSchema) -> UUID:
     The id opens the public payment route, so it is a keyed hash: the ``jti`` alone does not give it. Do not log
     it next to the token.
     """
-    digest = salted_hmac(_RESERVATION_SALT, payload.jti, algorithm="sha256").digest()
+    return _reservation_id(payload.jti, signing_key())
+
+
+def _reservation_id(jti: str, key: str) -> UUID:
+    digest = salted_hmac(_RESERVATION_SALT, jti, secret=key, algorithm="sha256").digest()
     return UUID(bytes=digest[:16], version=4)
+
+
+def _earlier_reservation_ids(payload: schema.GuestTicketJWTPayloadSchema) -> list[UUID]:
+    """The ids that an earlier click can have used: one for each key, as the key can rotate between two clicks."""
+    return [_reservation_id(payload.jti, key) for key in verification_keys()]
 
 
 def live_reservation(payload: schema.GuestTicketJWTPayloadSchema) -> UUID | None:
@@ -100,10 +110,9 @@ def live_reservation(payload: schema.GuestTicketJWTPayloadSchema) -> UUID | None
 
     The rules are those of the payment step, so the click never returns a reservation that this step refuses.
     """
-    reservation_id = reservation_id_for(payload)
     payments = list(
         Payment.objects.select_related("user").filter(
-            reservation_id=reservation_id,
+            reservation_id__in=_earlier_reservation_ids(payload),
             user_id=payload.user_id,
             user__guest=True,
             status=Payment.PaymentStatus.PENDING,
@@ -117,7 +126,7 @@ def live_reservation(payload: schema.GuestTicketJWTPayloadSchema) -> UUID | None
         assert_reservation_payable(payments)
     except HttpError:  # the event is cancelled, or the guest is shut out
         return None
-    return reservation_id
+    return payments[0].reservation_id
 
 
 def remember_tickets(payload: schema.GuestTicketJWTPayloadSchema, ticket_ids: t.Iterable[UUID]) -> None:
@@ -131,10 +140,15 @@ def remember_tickets(payload: schema.GuestTicketJWTPayloadSchema, ticket_ids: t.
 
 
 def has_ticket(payload: schema.GuestTicketJWTPayloadSchema) -> bool:
-    """Whether the cart of this token gave a ticket that is still valid. Other tickets of the guest do not count."""
+    """Whether the cart of this token gave a ticket that is still valid. Other tickets of the guest do not count.
+
+    It does not use the blacklist: ``flush_expired_tokens`` deletes the entry of an expired token.
+    """
     without_payment = cache.get(_ticket_ids_key(payload.jti), [])
     return (
-        Ticket.objects.filter(Q(payment__reservation_id=reservation_id_for(payload)) | Q(pk__in=without_payment))
+        Ticket.objects.filter(
+            Q(payment__reservation_id__in=_earlier_reservation_ids(payload)) | Q(pk__in=without_payment)
+        )
         .exclude(status=Ticket.TicketStatus.CANCELLED)
         .exclude(payment__status=Payment.PaymentStatus.PENDING)
         .exists()

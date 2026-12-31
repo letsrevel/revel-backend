@@ -17,9 +17,11 @@ from django.core.mail import EmailMultiAlternatives
 from django.db import connection
 from django.utils import timezone
 from freezegun import freeze_time
+from ninja_jwt.token_blacklist.models import BlacklistedToken
 from structlog.testing import capture_logs
 
 from accounts.models import RevelUser
+from accounts.tasks import flush_expired_tokens
 from api.tests.helpers.access import (
     act,
     assert_accepted,
@@ -360,9 +362,10 @@ def _later(minutes: int) -> t.Any:
     return freeze_time(timezone.now() + timedelta(minutes=minutes))
 
 
+@pytest.mark.parametrize("flushed", [False, True], ids=["used_entry", "flushed"])
 @pytest.mark.parametrize("value", [None, 100], ids=["paid", "ends_at_zero"])
 def test_an_old_link_of_a_guest_with_the_ticket_is_refused_as_used(
-    sale: Sale, approved: RevelUser, value: int | None
+    sale: Sale, approved: RevelUser, value: int | None, flushed: bool
 ) -> None:
     """The answer does not change when the link is older than one hour: "order again" would sell a second ticket."""
     if value:
@@ -376,11 +379,29 @@ def test_an_old_link_of_a_guest_with_the_ticket_is_refused_as_used(
         assert pay(url.rsplit("/", 1)[-1], 2500).status_code == 200
 
     with _later(61):
+        if flushed:  # each hour
+            flush_expired_tokens()
+            assert not BlacklistedToken.objects.exists()
         response = _click(token)
 
     assert response.status_code == 401, response.content
     assert "code" not in response.json()
     assert_active_tickets(EMAIL, sale.event)
+
+
+def test_a_key_rotation_does_not_change_the_answer(sale: Sale, approved: RevelUser, settings: t.Any) -> None:
+    """The reservation id comes from the key, and the link stays valid with the old key."""
+    assert_accepted(_order(sale.tier))
+    token = _token()
+    first = assert_accepted(_click(token))
+
+    settings.SECRET_KEY_FALLBACKS = [settings.SECRET_KEY]
+    settings.SECRET_KEY = "another-key-of-the-server-with-enough-length"
+
+    assert assert_accepted(_click(token)) == first
+    url = assert_accepted(guest_session_step(first["reservation_id"]))["checkout_url"]
+    assert pay(url.rsplit("/", 1)[-1], 2500).status_code == 200
+    assert _click(token).status_code == 401
 
 
 def test_an_old_link_returns_a_reservation_that_can_be_paid(sale: Sale, approved: RevelUser) -> None:

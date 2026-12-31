@@ -7,10 +7,12 @@ One path stops while it holds the account row, the other starts, and the test wa
 """
 
 import typing as t
+from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
 from django.test.client import Client
+from django.utils import timezone
 
 from accounts.models import RevelUser
 from events.models import (
@@ -23,6 +25,7 @@ from events.models import (
     Ticket,
     TicketTier,
 )
+from events.service import guest_ticket_confirmation
 from events.tasks import send_guest_ticket_confirmation
 from events.tests.cart_helpers import to_cart
 from events.tests.payment_step_helpers import fake_stripe, make_event, make_stripe_ready, make_tier, post_json
@@ -79,10 +82,12 @@ def _click(token: str) -> t.Any:
     return post_json(Client(), "confirm_guest_action", {"token": token})
 
 
-def _run_next_to_a_click(token: str, other: t.Callable[[], t.Any]) -> tuple[t.Any, t.Any]:
-    """Start ``other`` while a click holds the account row; return both answers."""
+def _run_next_to_a_click(
+    token: str, other: t.Callable[[], t.Any], table: str = "accounts_reveluser"
+) -> tuple[t.Any, t.Any]:
+    """Start ``other`` right after a click locked a row of ``table``, so it holds the account; return both answers."""
     runner = _Runner()
-    pause = _Pause(_locks("accounts_reveluser"))
+    pause = _Pause(_locks(table))
     runner.start("click", lambda: _click(token), pause)
     assert pause.reached.wait(timeout=10)
     waiting = _blocks(runner.start("other", other))
@@ -104,6 +109,23 @@ def test_two_clicks_at_once_get_the_same_reservation(tier: TicketTier, link: Eve
     assert Payment.objects.count() == Ticket.objects.count() == 1
     link.refresh_from_db()
     assert link.uses == 1
+
+
+def test_a_click_on_a_link_that_just_expired_waits_for_the_click_before_it(tier: TicketTier, link: EventToken) -> None:
+    """The first click started in time and is at work. "Order again" would make a second reservation to pay."""
+    token = _mailed_token(tier, link)
+
+    def click_late() -> t.Any:
+        with patch.object(guest_ticket_confirmation, "timezone") as clock:
+            clock.now.return_value = timezone.now() + timedelta(minutes=61)
+            return _click(token)
+
+    # The first click is past its own look at the time when it locks the tier.
+    first, second = _run_next_to_a_click(token, click_late, table="events_tickettier")
+
+    assert first.status_code == 200, first.content
+    assert (second.status_code, second.json()) == (200, first.json())
+    assert Payment.objects.count() == 1
 
 
 @pytest.mark.parametrize("waiving", [False, True], ids=["confirms_first", "reserves_now"])

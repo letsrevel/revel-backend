@@ -666,7 +666,8 @@ A guest can answer the admission questionnaires of an event without an account w
     link gave a ticket that is still valid. All other cases are `guest_cart_expired` (400): a retry cannot help. An expired
     link never reserves or issues anything.
   - `guest_cart_store.has_ticket` looks only at what this link gave: the `Payment` rows of its reservation, or, for a cart
-    without a payment, the ticket ids that the click keeps in the cache for 30 days. Other tickets of the guest do not count.
+    without a payment, the ticket ids that the click keeps in the cache for 30 days. Other tickets of the guest do not count. It does not
+    use the blacklist, because `flush_expired_tokens` deletes the entry of an expired token each hour.
 - **Locks.** Advisory locks of class `7314005`: the `batch`, then the address. Then the `RevelUser` row and the
   submission locks (class `7314003`) in the order of the questionnaire ids. The delete takes the
   `batch`, the submission locks in the same order, then the submission rows in pk order, and then the result notices in pk
