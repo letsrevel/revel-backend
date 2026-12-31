@@ -6,6 +6,7 @@ test_lifecycle.py; token services in test_tokens.py.
 """
 
 import typing as t
+import uuid
 from contextlib import contextmanager
 from unittest.mock import patch
 
@@ -361,3 +362,56 @@ class TestStaffManagement:
         updated_staff.refresh_from_db()
 
         assert updated_staff.has_permission("create_event") is True
+
+    def test_update_staff_permissions_preserves_event_overrides_when_omitted(
+        self, staff_member: OrganizationStaff
+    ) -> None:
+        """Omitting event_overrides keeps existing per-event overrides."""
+        event_id = uuid.uuid4()
+        existing = PermissionsSchema(
+            default=PermissionMap(create_event=False),
+            event_overrides={event_id: PermissionMap(manage_event=True)},
+        )
+        staff_member.permissions = existing.model_dump(mode="json")
+        staff_member.save()
+
+        updated_staff = organization_service.update_staff_permissions(
+            staff_member, PermissionsSchema(default=PermissionMap(create_event=True))
+        )
+        updated_staff.refresh_from_db()
+
+        assert updated_staff.permissions["default"]["create_event"] is True
+        assert updated_staff.permissions["event_overrides"] == {
+            str(event_id): PermissionMap(manage_event=True).model_dump(mode="json")
+        }
+
+    def test_update_staff_permissions_replaces_event_overrides_when_provided(
+        self, staff_member: OrganizationStaff
+    ) -> None:
+        """Passing event_overrides explicitly replaces stored overrides, including clearing them."""
+        old_event_id = uuid.uuid4()
+        new_event_id = uuid.uuid4()
+        staff_member.permissions = PermissionsSchema(
+            default=PermissionMap(),
+            event_overrides={old_event_id: PermissionMap(manage_event=True)},
+        ).model_dump(mode="json")
+        staff_member.save()
+
+        updated_staff = organization_service.update_staff_permissions(
+            staff_member,
+            PermissionsSchema(
+                default=PermissionMap(),
+                event_overrides={new_event_id: PermissionMap(edit_event=True)},
+            ),
+        )
+        updated_staff.refresh_from_db()
+        assert updated_staff.permissions["event_overrides"] == {
+            str(new_event_id): PermissionMap(edit_event=True).model_dump(mode="json")
+        }
+
+        updated_staff = organization_service.update_staff_permissions(
+            staff_member,
+            PermissionsSchema(default=PermissionMap(), event_overrides={}),
+        )
+        updated_staff.refresh_from_db()
+        assert updated_staff.permissions["event_overrides"] == {}

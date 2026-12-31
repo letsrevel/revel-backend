@@ -2,6 +2,7 @@
 
 import json
 import typing as t
+import uuid
 from unittest.mock import patch
 
 import pytest
@@ -16,6 +17,7 @@ from events.models import (
     OrganizationMember,
     OrganizationQuestionnaire,
     OrganizationStaff,
+    PermissionMap,
 )
 from notifications.enums import NotificationType
 from questionnaires.models import Questionnaire
@@ -218,6 +220,53 @@ class TestManageMembersAndStaff:
         staff_member.refresh_from_db()
         assert staff_member.permissions["default"]["manage_members"] is True
         assert staff_member.permissions["default"]["create_event"] is True
+
+    def test_update_staff_permissions_event_overrides_semantics(
+        self, organization_owner_client: Client, organization: Organization, staff_member: OrganizationStaff
+    ) -> None:
+        """Omitting event_overrides preserves them; passing empty or new map replaces them."""
+        old_event_id = str(uuid.uuid4())
+        new_event_id = str(uuid.uuid4())
+        old_override = PermissionMap(manage_event=True).model_dump(mode="json")
+        new_override = PermissionMap(edit_event=True).model_dump(mode="json")
+        staff_member.permissions = {
+            "default": PermissionMap().model_dump(mode="json"),
+            "event_overrides": {old_event_id: old_override},
+        }
+        staff_member.save()
+
+        url = reverse(
+            "api:update_staff_permissions", kwargs={"slug": organization.slug, "user_id": staff_member.user.id}
+        )
+
+        # Omitting event_overrides keeps existing per-event permissions
+        response = organization_owner_client.put(
+            url, data=json.dumps({"default": {"create_event": True}}), content_type="application/json"
+        )
+        assert response.status_code == 200
+        staff_member.refresh_from_db()
+        assert staff_member.permissions["default"]["create_event"] is True
+        assert staff_member.permissions["event_overrides"] == {old_event_id: old_override}
+
+        # Sending a new event_overrides map replaces the old one
+        response = organization_owner_client.put(
+            url,
+            data=json.dumps({"default": {"create_event": True}, "event_overrides": {new_event_id: new_override}}),
+            content_type="application/json",
+        )
+        assert response.status_code == 200
+        staff_member.refresh_from_db()
+        assert staff_member.permissions["event_overrides"] == {new_event_id: new_override}
+
+        # Sending an empty event_overrides map removes them
+        response = organization_owner_client.put(
+            url,
+            data=json.dumps({"default": {"create_event": True}, "event_overrides": {}}),
+            content_type="application/json",
+        )
+        assert response.status_code == 200
+        staff_member.refresh_from_db()
+        assert staff_member.permissions["event_overrides"] == {}
 
     def test_update_staff_permissions_by_staff_fails(
         self, organization_staff_client: Client, organization: Organization, staff_member: OrganizationStaff
