@@ -31,6 +31,15 @@ def _reservation_response(reservation_id: UUID) -> schema.BatchCheckoutResponse:
     )
 
 
+def _is_used(jti: str) -> bool:
+    """Whether an earlier click used up the token."""
+    try:
+        check_blacklist(jti)
+    except HttpError:
+        return True
+    return False
+
+
 def _answer_of_earlier_click(payload: schema.GuestTicketJWTPayloadSchema) -> schema.BatchCheckoutResponse | None:
     """What an earlier click on the link of a stored cart (#2118) leaves for this one.
 
@@ -47,16 +56,14 @@ def _answer_of_earlier_click(payload: schema.GuestTicketJWTPayloadSchema) -> sch
         HttpError: 401 if the link was used and the guest has a ticket from it.
         GuestCartExpiredError: The link is expired, or its reservation ended without a ticket.
     """
+    # Read this first. When it is set, the earlier click has committed, so the queries below see what it made.
+    used = _is_used(payload.jti)
     reservation_id = guest_cart_store.live_reservation(payload)
     if reservation_id is not None:
         return _reservation_response(reservation_id)
     if guest_cart_store.has_ticket(payload):
         raise HttpError(401, str(_("Token is blacklisted.")))  # as for every used link
-    try:
-        check_blacklist(payload.jti)
-    except HttpError:
-        raise GuestCartExpiredError() from None
-    if payload.exp <= timezone.now():
+    if used or payload.exp <= timezone.now():
         raise GuestCartExpiredError()
     return None
 

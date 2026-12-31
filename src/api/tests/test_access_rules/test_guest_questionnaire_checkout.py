@@ -287,6 +287,27 @@ def test_a_repeated_click_returns_the_same_reservation(sale: Sale, approved: Rev
     assert assert_accepted(_click(token)) == first  # also after the payment started
 
 
+def test_a_click_that_ends_during_the_look_of_another_click(sale: Sale, approved: RevelUser) -> None:
+    """The second click saw no reservation, and then the first one commits. It must not read "order again"."""
+    assert_accepted(_order(sale.tier))
+    token = _token()
+    look = guest_cart_store.live_reservation
+    first: list[t.Any] = []
+
+    def look_then_commit(payload: schema.GuestTicketJWTPayloadSchema) -> t.Any:
+        seen = look(payload)
+        if not first:
+            first.append(None)  # the click below looks too
+            first[0] = assert_accepted(_click(token))
+        return seen
+
+    with patch.object(guest_cart_store, "live_reservation", look_then_commit):
+        second = assert_accepted(_click(token))
+
+    assert second == first[0]
+    assert Payment.objects.count() == 1
+
+
 def test_only_the_server_can_derive_the_reservation_id(sale: Sale, approved: RevelUser, settings: t.Any) -> None:
     """The id opens the public payment route: the token does not give it, and no log line links the two."""
     assert_accepted(_order(sale.tier))
