@@ -98,7 +98,7 @@ def _errors(response: t.Any) -> str:
 
 def _store(staff: OrganizationStaff, *, overrides: dict[str, t.Any] | None = None, **default: bool) -> dict[str, t.Any]:
     """Another save changes the stored permissions."""
-    permissions = copy.deepcopy(staff.permissions)
+    permissions: dict[str, t.Any] = copy.deepcopy(staff.permissions)
     permissions["default"].update(default)
     if overrides is not None:
         permissions["event_overrides"] = overrides

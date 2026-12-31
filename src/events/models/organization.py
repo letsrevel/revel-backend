@@ -691,12 +691,10 @@ class PermissionMap(BaseModel):
 
 
 class EventPermissionOverrides(t.TypedDict, total=False):
-    """The rights of a staff member that differ for one event. A right that is left out follows ``default``.
+    """The rights of a staff member that differ for one event. A right that is left out follows ``default``."""
 
-    A ``TypedDict``, so a right that is left out stays absent in the stored value and in the response (#2137).
-    A model would fill it with its own default.
-    """
-
+    # A ``TypedDict`` and not a model, so a right that is left out stays absent in the stored value and in the
+    # response (#2137). A model would fill it with its own default.
     # Without its own config, it inherits ``extra="forbid"``: a stored right that is later removed would break reads.
     __pydantic_config__ = ConfigDict(extra="ignore")  # type: ignore[misc]
 
