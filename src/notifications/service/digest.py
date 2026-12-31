@@ -276,6 +276,7 @@ def get_pending_notifications_for_digest(user: RevelUser, since: datetime) -> Qu
       email of a fresh one may not be recorded yet, and the next digest takes one that never got an email
     - Have no email delivery in any status (that email is on its way, or ``retry_failed_deliveries`` owns it)
     - User hasn't marked as read
+    - Are not a result that a guest must get as its own email
 
     Args:
         user: User to get notifications for
@@ -284,19 +285,41 @@ def get_pending_notifications_for_digest(user: RevelUser, since: datetime) -> Qu
     Returns:
         QuerySet of pending notifications
     """
-    immediate_types = MANDATORY_TYPES | TRANSACTIONAL_TYPES
-    if user.guest:
-        immediate_types |= GUEST_REQUIRED_EMAIL_TYPES
-    immediate = Q(notification_type__in=immediate_types)
+    immediate = Q(notification_type__in=MANDATORY_TYPES | TRANSACTIONAL_TYPES)
     immediate_window = Q(
         created_at__gte=since - _IMMEDIATE_EMAIL_GRACE, created_at__lt=timezone.now() - _IMMEDIATE_EMAIL_GRACE
     )
+    # A digest row has no verdict and no personal links: see get_overdue_guest_results.
+    never_in_digest = GUEST_REQUIRED_EMAIL_TYPES if user.guest else frozenset()
     return (
         Notification.objects.filter(user=user, read_at__isnull=True)
+        .exclude(notification_type__in=never_in_digest)
         .filter((~immediate & Q(created_at__gte=since)) | (immediate & immediate_window))
         .exclude(deliveries__channel=DeliveryChannel.EMAIL)
         .order_by("created_at")
     )
+
+
+def get_overdue_guest_results(user: RevelUser, since: datetime) -> QuerySet[Notification]:
+    """Get the results that a guest must get as their own email, but that have no email delivery after the grace period.
+
+    The digest leaves them out, so the caller dispatches them again (#2118).
+
+    Args:
+        user: User to get notifications for
+        since: Start of lookback period
+
+    Returns:
+        QuerySet of notifications; empty for an account
+    """
+    if not user.guest:
+        return Notification.objects.none()
+    return Notification.objects.filter(
+        user=user,
+        notification_type__in=GUEST_REQUIRED_EMAIL_TYPES,
+        created_at__gte=since - _IMMEDIATE_EMAIL_GRACE,
+        created_at__lt=timezone.now() - _IMMEDIATE_EMAIL_GRACE,
+    ).exclude(deliveries__channel=DeliveryChannel.EMAIL)
 
 
 def should_send_digest_now(user: RevelUser) -> bool:

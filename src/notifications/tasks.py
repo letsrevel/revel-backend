@@ -86,14 +86,17 @@ def dispatch_notification(notification_id: str) -> dict[str, t.Any]:
 
     # Create delivery records
     deliveries = []
-    for channel in channels:
-        delivery, created = NotificationDelivery.objects.get_or_create(
-            notification=notification,
-            channel=channel,
-            defaults={"status": DeliveryStatus.PENDING},
-        )
-        if created:
-            deliveries.append(delivery)
+    with transaction.atomic():
+        # Two dispatches of one notification run one after the other, so each channel is sent only once.
+        Notification.objects.select_for_update(no_key=True).filter(pk=notification.pk).values_list("pk").first()
+        for channel in channels:
+            delivery, created = NotificationDelivery.objects.get_or_create(
+                notification=notification,
+                channel=channel,
+                defaults={"status": DeliveryStatus.PENDING},
+            )
+            if created:
+                deliveries.append(delivery)
 
     # Dispatch to channels in parallel
     if deliveries:
@@ -305,6 +308,7 @@ def send_notification_digests() -> dict[str, t.Any]:
     from notifications.service.digest import (
         NotificationDigest,
         get_digest_lookback_period,
+        get_overdue_guest_results,
         get_pending_notifications_for_digest,
         should_send_digest_now,
     )
@@ -336,6 +340,10 @@ def send_notification_digests() -> dict[str, t.Any]:
         # Get lookback period
         lookback = get_digest_lookback_period(prefs.digest_frequency)
         since = timezone.now() - lookback
+
+        # The dispatch of these is late or lost. A second one is safe: each channel gets one delivery.
+        for notification_id in get_overdue_guest_results(prefs.user, since).values_list("pk", flat=True):
+            dispatch_notification.delay(str(notification_id))
 
         # Pending notifications, restricted to the types the user may be emailed.
         emailable_types = [nt for nt in NotificationType if may_email(prefs.user, nt)]

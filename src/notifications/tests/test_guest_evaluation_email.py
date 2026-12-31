@@ -1,9 +1,14 @@
 """A guest always gets the questionnaire result by email (#2118). Accounts keep their settings."""
 
+import threading
 import typing as t
+from datetime import timedelta
+from unittest.mock import MagicMock, patch
 
 import pytest
 from django.core import mail
+from django.db import connection
+from django.utils import timezone
 
 from accounts.models import RevelUser
 from notifications.enums import DeliveryChannel, DeliveryStatus, NotificationType
@@ -13,6 +18,7 @@ from notifications.service.digest import get_digest_lookback_period, get_pending
 from notifications.service.dispatcher import determine_delivery_channels
 from notifications.service.email_policy import may_email, suppress
 from notifications.service.templates.registry import get_template
+from notifications.tasks import deliver_to_channel, dispatch_notification, send_notification_digests
 
 pytestmark = pytest.mark.django_db
 
@@ -116,6 +122,86 @@ def test_the_digest_does_not_take_a_fresh_result_of_a_guest(guest: bool) -> None
     pending = list(get_pending_notifications_for_digest(user, since))
 
     assert pending == ([] if guest else [notification])
+
+
+@pytest.mark.parametrize("guest", [True, False], ids=["guest", "account"])
+def test_an_overdue_result_of_a_guest_is_dispatched_again_and_not_in_the_digest(guest: bool) -> None:
+    """A digest row has no verdict and no links, and its delivery record would stop the real email."""
+    user = _user(guest=guest, **SETTINGS["daily_digest"])
+    notification = _notification(user)
+    Notification.objects.filter(pk=notification.pk).update(created_at=timezone.now() - timedelta(hours=2))
+
+    with (
+        patch("notifications.service.digest.should_send_digest_now", return_value=True),
+        patch.object(dispatch_notification, "delay") as dispatch,
+    ):
+        result = send_notification_digests()
+
+    assert result["digests_sent"] == (0 if guest else 1)
+    assert [call.args for call in dispatch.call_args_list] == ([(str(notification.pk),)] if guest else [])
+    assert NotificationDelivery.objects.filter(notification=notification).exists() is not guest
+
+
+@pytest.mark.parametrize("state", ["fresh", "emailed"])
+def test_a_result_that_is_not_lost_is_not_dispatched_again(state: str) -> None:
+    user = _user(guest=True, **SETTINGS["daily_digest"])
+    notification = _notification(user)
+    if state == "emailed":
+        Notification.objects.filter(pk=notification.pk).update(created_at=timezone.now() - timedelta(hours=2))
+        _delivery(notification)
+
+    with (
+        patch("notifications.service.digest.should_send_digest_now", return_value=True),
+        patch.object(dispatch_notification, "delay") as dispatch,
+    ):
+        send_notification_digests()
+
+    dispatch.assert_not_called()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_two_dispatches_at_once_send_one_email() -> None:
+    """Two real connections, so the second dispatch can run while the first one writes its delivery."""
+    notification = _notification(_user(guest=True))
+    first_is_writing, second_is_done = threading.Event(), threading.Event()
+    sent: list[str] = []
+    errors: list[Exception] = []
+    real_full_clean = NotificationDelivery.full_clean
+
+    def slow_full_clean(self: NotificationDelivery, *args: t.Any, **kwargs: t.Any) -> None:
+        if not first_is_writing.is_set():
+            first_is_writing.set()
+            second_is_done.wait(timeout=1)  # runs out when the second dispatch waits for the row lock
+        real_full_clean(self, *args, **kwargs)
+
+    def dispatch() -> None:
+        try:
+            dispatch_notification(str(notification.pk))
+        except Exception as error:
+            errors.append(error)
+        finally:
+            connection.close()
+
+    def second() -> None:
+        first_is_writing.wait(timeout=5)
+        dispatch()
+        second_is_done.set()
+
+    with (
+        patch.object(NotificationDelivery, "full_clean", slow_full_clean),
+        patch.object(deliver_to_channel, "si", side_effect=sent.append),
+        patch("notifications.tasks.group", side_effect=lambda tasks: MagicMock(tasks=list(tasks))),
+    ):
+        threads = [threading.Thread(target=dispatch), threading.Thread(target=second)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+
+    assert errors == []
+    # Every channel has one delivery, and each one was sent once.
+    assert sorted(sent) == sorted(str(pk) for pk in NotificationDelivery.objects.values_list("pk", flat=True))
+    assert NotificationDelivery.objects.filter(channel=DeliveryChannel.EMAIL).count() == 1
 
 
 def test_the_footer_offers_no_unsubscribe_to_a_guest() -> None:

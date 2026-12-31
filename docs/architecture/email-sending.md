@@ -175,6 +175,8 @@ mandatory. Mandatory types get the preferences-page `List-Unsubscribe` with no o
 
 `GUEST_REQUIRED_EMAIL_TYPES` (`questionnaire_evaluation_result`) is mandatory by email for a guest only (#2118): silence, the
 email switch, a disabled type and the digest do not apply, and the header has no one-click. An account keeps its settings.
+The digest never contains it for a guest, because a digest row has no result and no links. When it still has no email delivery after
+one hour, the digest task of a guest on a digest cadence dispatches it again.
 
 !!! danger "`system_announcement` is never promotional"
     Because nobody can opt out of it, `system_announcement` is reserved for Terms of Service,
