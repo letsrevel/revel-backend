@@ -317,6 +317,10 @@ def send_notification_digests() -> dict[str, t.Any]:
     )
     from notifications.service.email_policy import may_email, suppressed_addresses
 
+    # The dispatch of these is late or lost. A second one is safe: each channel gets one delivery.
+    for notification_id in get_overdue_guest_results().values_list("pk", flat=True):
+        dispatch_notification.delay(str(notification_id))
+
     # Users who want digests (not immediate) and haven't opted out of email globally.
     # Per-type opt-outs are applied per user below (#1030).
     users_with_digests = list(
@@ -343,10 +347,6 @@ def send_notification_digests() -> dict[str, t.Any]:
         # Get lookback period
         lookback = get_digest_lookback_period(prefs.digest_frequency)
         since = timezone.now() - lookback
-
-        # The dispatch of these is late or lost. A second one is safe: each channel gets one delivery.
-        for notification_id in get_overdue_guest_results(prefs.user, since).values_list("pk", flat=True):
-            dispatch_notification.delay(str(notification_id))
 
         # Pending notifications, restricted to the types the user may be emailed.
         emailable_types = [nt for nt in NotificationType if may_email(prefs.user, nt)]

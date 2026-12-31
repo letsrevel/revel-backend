@@ -9,6 +9,7 @@ import pytest
 from django.core import mail
 from django.db import connection
 from django.utils import timezone
+from freezegun import freeze_time
 
 from accounts.models import RevelUser
 from notifications.enums import DeliveryChannel, DeliveryStatus, NotificationType
@@ -142,13 +143,39 @@ def test_an_overdue_result_of_a_guest_is_dispatched_again_and_not_in_the_digest(
     assert NotificationDelivery.objects.filter(notification=notification).exists() is not guest
 
 
-@pytest.mark.parametrize("state", ["fresh", "emailed"])
+@pytest.mark.parametrize("setting", ["hourly", "daily_digest", "silenced", "email_off", "default"])
+def test_a_lost_result_is_dispatched_again_at_any_hour_and_with_any_setting(setting: str) -> None:
+    """The digest time (09:00) and the digest period of one hour do not limit it."""
+    more: dict[str, dict[str, t.Any]] = {
+        "hourly": {"digest_frequency": NotificationPreference.DigestFrequency.HOURLY},
+        "default": {},
+    }
+    user = _user(guest=True, **{**SETTINGS, **more}[setting])
+    notification = _notification(user)
+    noon = timezone.localtime().replace(hour=12, minute=0)
+    Notification.objects.filter(pk=notification.pk).update(created_at=noon)
+
+    with (
+        freeze_time(noon + timedelta(hours=3)),
+        patch.object(dispatch_notification, "delay") as dispatch,
+    ):
+        send_notification_digests()
+
+    dispatch.assert_called_once_with(str(notification.pk))
+
+
+@pytest.mark.parametrize("state", ["fresh", "emailed", "old", "erased"])
 def test_a_result_that_is_not_lost_is_not_dispatched_again(state: str) -> None:
     user = _user(guest=True, **SETTINGS["daily_digest"])
     notification = _notification(user)
     if state == "emailed":
         Notification.objects.filter(pk=notification.pk).update(created_at=timezone.now() - timedelta(hours=2))
         _delivery(notification)
+    if state == "old":
+        Notification.objects.filter(pk=notification.pk).update(created_at=timezone.now() - timedelta(days=2))
+    if state == "erased":
+        Notification.objects.filter(pk=notification.pk).update(created_at=timezone.now() - timedelta(hours=2))
+        RevelUser.objects.filter(pk=user.pk).update(erased_at=timezone.now())
 
     with (
         patch("notifications.service.digest.should_send_digest_now", return_value=True),

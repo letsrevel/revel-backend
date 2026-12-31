@@ -28,6 +28,8 @@ logger = structlog.get_logger(__name__)
 
 # How long the dispatcher has to record the email of a type that never waits for the digest.
 _IMMEDIATE_EMAIL_GRACE = timedelta(hours=1)
+# How long after the grace period the hourly task still dispatches a lost result of a guest again.
+_GUEST_RESULT_RECOVERY = timedelta(hours=24)
 
 
 class DigestNotification(t.TypedDict):
@@ -300,25 +302,21 @@ def get_pending_notifications_for_digest(user: RevelUser, since: datetime) -> Qu
     )
 
 
-def get_overdue_guest_results(user: RevelUser, since: datetime) -> QuerySet[Notification]:
-    """Get the results that a guest must get as their own email, but that have no email delivery after the grace period.
+def get_overdue_guest_results() -> QuerySet[Notification]:
+    """Get the results that guests must get as their own email, but that have no email delivery after the grace period.
 
-    The digest leaves them out, so the caller dispatches them again (#2118).
-
-    Args:
-        user: User to get notifications for
-        since: Start of lookback period
+    The digest leaves them out, so the caller dispatches them again (#2118). The settings of the guest do not count.
 
     Returns:
-        QuerySet of notifications; empty for an account
+        QuerySet of notifications of the last 24 hours before the grace period
     """
-    if not user.guest:
-        return Notification.objects.none()
+    now = timezone.now()
     return Notification.objects.filter(
-        user=user,
+        user__guest=True,
+        user__erased_at__isnull=True,
         notification_type__in=GUEST_REQUIRED_EMAIL_TYPES,
-        created_at__gte=since - _IMMEDIATE_EMAIL_GRACE,
-        created_at__lt=timezone.now() - _IMMEDIATE_EMAIL_GRACE,
+        created_at__gte=now - _GUEST_RESULT_RECOVERY - _IMMEDIATE_EMAIL_GRACE,
+        created_at__lt=now - _IMMEDIATE_EMAIL_GRACE,
     ).exclude(deliveries__channel=DeliveryChannel.EMAIL)
 
 
