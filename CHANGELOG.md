@@ -30,8 +30,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Deployment
 
-- Migration `events/0188_sale_records` adds columns and one table, and changes no data.
-- Migration `events/0189_delete_expired_sale_records_periodic_task` adds the daily task that deletes old records.
+- Migration `events/0190_sale_records` adds columns and one table, and changes no data.
+- Migration `events/0191_delete_expired_sale_records_periodic_task` adds the daily task that deletes old records.
 - After a rollback to the previous release, a deletion keeps only the platform fee of a sale.
   - Those sales do not come back.
 

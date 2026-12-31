@@ -35,7 +35,7 @@ def delete_delete_task(apps: t.Any, schema_editor: t.Any) -> None:
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("events", "0188_sale_records"),
+        ("events", "0190_sale_records"),
         ("django_celery_beat", "0019_alter_periodictasks_options"),
     ]
 
