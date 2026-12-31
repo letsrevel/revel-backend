@@ -184,7 +184,7 @@ class PermissionsSchema(BaseModel):
     model_config = ConfigDict(extra="forbid")
     default: PermissionMap = Field(default_factory=PermissionMap)
     # The keys dump as strings in every mode, so a response can encode them.
-    event_overrides: dict[t.Annotated[uuid.UUID, PlainSerializer(str)], PermissionMap] = Field(...)
+    event_overrides: dict[t.Annotated[uuid.UUID, PlainSerializer(str)], PermissionMap] = Field(default_factory=dict)
 ```
 
 When the owner saves the permissions of a staff member, an omitted `default` or `event_overrides` keeps the stored value.
