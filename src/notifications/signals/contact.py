@@ -10,7 +10,6 @@ from django.dispatch import receiver
 from django.utils.translation import gettext as _
 
 from common.email_backend import is_erased_address
-from common.models import SiteSettings
 from events.models import OrganizationContactMessage
 from events.tasks import send_organization_contact_message_email
 from notifications.enums import NotificationType
@@ -55,8 +54,6 @@ def handle_contact_message_created(
         organization = instance.organization
         send_organization_contact_message_email.delay(message_id=str(instance.id))
 
-        frontend_base_url = SiteSettings.get_solo().frontend_base_url
-        admin_url = f"{frontend_base_url}/org/{organization.slug}/admin/contact-messages/{instance.id}"
         message_preview = instance.message[:_MESSAGE_PREVIEW_CHARS]
 
         rows = OrganizationContactMessage.objects.filter(pk=instance.pk)
@@ -75,7 +72,6 @@ def handle_contact_message_created(
                     "sender_email": _("Deleted user") if is_erased_address(address) else address,
                     "subject": instance.subject,
                     "message_preview": message_preview,
-                    "admin_url": admin_url,
                 },
                 sender=handle_contact_message_created,
             )

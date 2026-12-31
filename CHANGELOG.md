@@ -17,6 +17,7 @@ Release authors: a release that the previous release's code cannot run against n
 - Staff members can now have per-event permissions (#2130).
   - A save or a new staff member with `event_overrides` returned a server error, and nothing was saved.
   - The staff list and the permissions of a user with stored per-event permissions returned a server error.
+- Contact message emails and notifications no longer link to a page that does not exist (#2131).
 
 ## [3.40.0] - 2026-12-31
 

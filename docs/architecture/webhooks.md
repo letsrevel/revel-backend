@@ -306,7 +306,7 @@ emit never rolls back the ticket, payment or RSVP write. Best-effort: a failed e
 | `series_pass.sold` | A series pass becomes active (free, online or offline). It never has a name. | `series_pass.sold:<held pass id>` |
 | `rsvp.updated` | The status of an RSVP changes (by the attendee or by staff), or staff deletes an RSVP. A note-only change sends nothing. | `rsvp.updated:<rsvp id>:<status>:<updated_at in µs>`, `rsvp.updated:<rsvp id>:deleted` |
 | `membership.request_created` | Someone asks to join the organization. It never has a name. | `membership.request_created:<request id>` |
-| `contact_message.received` | A contact message arrives. The sender, the subject and the body are never sent: the message links to the inbox. | `contact_message.received:<message id>` |
+| `contact_message.received` | A contact message arrives. The sender, the subject and the body are never sent: the message links to the organization admin. | `contact_message.received:<message id>` |
 
 Series-pass tickets send no `ticket.*` event: the pass has its own event. Each key names one real change, so a
 Stripe retry or a second call for the same change does nothing.

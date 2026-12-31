@@ -4,5 +4,3 @@
 {% endif %}
 {% if context.message_preview %}> {{ context.message_preview }}
 {% endif %}
-
-[{% trans "View Message" %}]({{ context.admin_url }})
