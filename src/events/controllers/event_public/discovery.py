@@ -306,8 +306,8 @@ class EventPublicDiscoveryController(EventPublicBaseController):
         their data is no longer available, 400: start the purchase again.
         A paid online cart that waited for this click (#2118) returns `requires_payment=true` and a
         `reservation_id`: call `POST /events/reservations/{reservation_id}/checkout-session/public` next. A repeated
-        click returns the same reservation while it can be paid. When the link cannot be used any more and the guest
-        must order again, 400 with the code `guest_cart_expired`.
+        click returns the same reservation while it can be paid, also after the link expired. When the
+        link cannot be used any more and the guest must order again, 400 with the code `guest_cart_expired`.
         """
         from events.service.guest_hold_session import resolve_request_guest_hold
 

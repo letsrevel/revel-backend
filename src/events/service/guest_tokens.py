@@ -18,7 +18,6 @@ from accounts.models import RevelUser
 from common.exception_logging import error_summary
 from common.keys import decode_jwt, signing_key, verification_keys
 from events import schema
-from events.exceptions import GuestCartExpiredError
 from events.models.checkbox import CheckboxAnswer
 from events.service import day_member_guest_store as person_store
 from events.service import guest_cart_store, guest_checkbox_service
@@ -235,16 +234,19 @@ def create_guest_ticket_token(
     return token
 
 
-def _is_of_stored_cart(expired_token: str) -> bool:
-    """Whether an expired token belongs to a stored cart. The signature and the audience are checked again."""
-    claims = decode_jwt(
-        expired_token,
-        verification_keys(),
-        algorithms=[settings.JWT_ALGORITHM],
-        audience=settings.JWT_AUDIENCE,
-        options={"verify_exp": False},
-    )
-    return bool(claims.get("cart_key"))
+def _claims_of_expired_stored_cart(token: str) -> dict[str, t.Any] | None:
+    """The claims of an expired token, if it belongs to a stored cart. The signature and the audience are checked."""
+    try:
+        claims = decode_jwt(
+            token,
+            verification_keys(),
+            algorithms=[settings.JWT_ALGORITHM],
+            audience=settings.JWT_AUDIENCE,
+            options={"verify_exp": False},
+        )
+    except jwt.PyJWTError:
+        return None
+    return claims if claims.get("type") == "guest_ticket" and claims.get("cart_key") else None
 
 
 def validate_and_decode_guest_token(token: str) -> schema.GuestActionPayload:
@@ -258,10 +260,9 @@ def validate_and_decode_guest_token(token: str) -> schema.GuestActionPayload:
 
     Raises:
         HttpError: If token is invalid, expired, or blacklisted
-        GuestCartExpiredError: The token of a stored cart (#2118) is expired.
 
-    The token of a stored cart is not checked against the blacklist here: a repeated click can still get its
-    reservation. ``confirm_guest_tickets`` checks it.
+    The token of a stored cart (``cart_key``, #2118) is returned also when it is used or expired: a repeated click
+    can still get its reservation. ``confirm_guest_tickets`` checks both before it creates anything.
     """
     # Decode JWT manually
     try:
@@ -270,9 +271,10 @@ def validate_and_decode_guest_token(token: str) -> schema.GuestActionPayload:
         )
     except jwt.ExpiredSignatureError:
         logger.warning("guest_token_validation_expired")
-        if _is_of_stored_cart(token):
-            raise GuestCartExpiredError() from None
-        raise HttpError(400, str(_("Token has expired.")))
+        expired_claims = _claims_of_expired_stored_cart(token)
+        if expired_claims is None:
+            raise HttpError(400, str(_("Token has expired.")))
+        raw_payload = expired_claims
     except jwt.PyJWTError:
         logger.warning("guest_token_validation_failed")
         raise HttpError(400, str(_("Invalid token.")))

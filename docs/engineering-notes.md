@@ -662,8 +662,11 @@ A guest can answer the admission questionnaires of an event without an account w
   - The reservation id is a keyed hash of the `jti` of the token. A repeated click finds the live `Payment` rows and returns the same
     reservation. The order at the click is: VIES, the account row, a second look for the reservation, the link, the
     eligibility, `create_batch`, the use of the token.
-  - `guest_cart_expired` (400) tells the page that a retry cannot help: the cart is gone, the link is older than one hour, or
-    its reservation ended without a ticket. A used link of a guest with a ticket is a 401.
+  - A used link answers the same before and after its hour: the reservation while it can be paid, else a 401 when this
+    link gave a ticket that is still valid. All other cases are `guest_cart_expired` (400): a retry cannot help. An expired
+    link never reserves or issues anything.
+  - `guest_cart_store.has_ticket` looks only at what this link gave: the `Payment` rows of its reservation, or, for a cart
+    without a payment, the ticket ids that the click keeps in the cache for 30 days. Other tickets of the guest do not count.
 - **Locks.** Advisory locks of class `7314005`: the `batch`, then the address. Then the `RevelUser` row and the
   submission locks (class `7314003`) in the order of the questionnaire ids. The delete takes the
   `batch`, the submission locks in the same order, then the submission rows in pk order, and then the result notices in pk

@@ -6,9 +6,11 @@ under a random key, only as long as the token lives. The token has the key, so i
 
 import secrets
 import typing as t
+from datetime import timedelta
 from uuid import UUID
 
 from django.core.cache import cache
+from django.db.models import Q
 from django.utils import timezone
 from django.utils.crypto import salted_hmac
 from ninja.errors import HttpError
@@ -19,6 +21,8 @@ from events.service.day_member_guest_store import GUEST_TOKEN_LIFETIME
 from events.service.pending_checkout import assert_reservation_payable
 
 _RESERVATION_SALT = "events.guest_cart_store.reservation_id"
+# How long a used link of a cart without a payment still finds its tickets. After that it says "order again".
+_TICKET_IDS_LIFETIME = timedelta(days=30)
 
 
 class StoredCart(t.NamedTuple):
@@ -30,6 +34,10 @@ class StoredCart(t.NamedTuple):
 
 def _cache_key(key: str) -> str:
     return f"guest-cart:{key}"
+
+
+def _ticket_ids_key(jti: str) -> str:
+    return f"guest-cart-tickets:{jti}"
 
 
 def store(
@@ -110,3 +118,24 @@ def live_reservation(payload: schema.GuestTicketJWTPayloadSchema) -> UUID | None
     except HttpError:  # the event is cancelled, or the guest is shut out
         return None
     return reservation_id
+
+
+def remember_tickets(payload: schema.GuestTicketJWTPayloadSchema, ticket_ids: t.Iterable[UUID]) -> None:
+    """Note the tickets that the click on this token created without a payment, for ``has_ticket``.
+
+    Call it before the commit: the next click can start right after it. The ids of a click that rolls back match
+    no ticket.
+    """
+    key = _ticket_ids_key(payload.jti)
+    cache.set(key, list(ticket_ids), timeout=int(_TICKET_IDS_LIFETIME.total_seconds()))
+
+
+def has_ticket(payload: schema.GuestTicketJWTPayloadSchema) -> bool:
+    """Whether the cart of this token gave a ticket that is still valid. Other tickets of the guest do not count."""
+    without_payment = cache.get(_ticket_ids_key(payload.jti), [])
+    return (
+        Ticket.objects.filter(Q(payment__reservation_id=reservation_id_for(payload)) | Q(pk__in=without_payment))
+        .exclude(status=Ticket.TicketStatus.CANCELLED)
+        .exclude(payment__status=Payment.PaymentStatus.PENDING)
+        .exists()
+    )

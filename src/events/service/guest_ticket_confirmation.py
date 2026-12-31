@@ -5,6 +5,7 @@ from uuid import UUID
 
 from django.db import transaction
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import HttpError
 
@@ -33,15 +34,18 @@ def _reservation_response(reservation_id: UUID) -> schema.BatchCheckoutResponse:
 def _answer_of_earlier_click(payload: schema.GuestTicketJWTPayloadSchema) -> schema.BatchCheckoutResponse | None:
     """What an earlier click on the link of a stored cart (#2118) leaves for this one.
 
+    An expired link gets the same answers, and never None: only a link that is still valid can take a place.
+
     Args:
         payload: The payload of the token in the link.
 
     Returns:
-        The reservation of the earlier click while the guest can still pay it. None when the link was not used.
+        The reservation of the earlier click while the guest can still pay it. None when the link was not used and
+        is still valid.
 
     Raises:
-        HttpError: 401 if the link was used and the guest has a ticket.
-        GuestCartExpiredError: The link was used, and its reservation ended without a ticket.
+        HttpError: 401 if the link was used and the guest has a ticket from it.
+        GuestCartExpiredError: The link is expired, or its reservation ended without a ticket.
     """
     reservation_id = guest_cart_store.live_reservation(payload)
     if reservation_id is not None:
@@ -49,14 +53,11 @@ def _answer_of_earlier_click(payload: schema.GuestTicketJWTPayloadSchema) -> sch
     try:
         check_blacklist(payload.jti)
     except HttpError:
-        issued = (
-            models.Ticket.objects.filter(event_id=payload.event_id, user_id=payload.user_id)
-            .exclude(status=models.Ticket.TicketStatus.CANCELLED)
-            .exclude(payment__status=models.Payment.PaymentStatus.PENDING)
-        )
-        if issued.exists():
+        if guest_cart_store.has_ticket(payload):
             raise
         raise GuestCartExpiredError() from None
+    if payload.exp <= timezone.now():
+        raise GuestCartExpiredError()
     return None
 
 
@@ -82,7 +83,8 @@ def confirm_guest_tickets(
         HttpError: If the token was used, or a check of the cart fails.
         UserIsIneligibleError: If the eligibility checks fail.
         CheckboxRequiredError: A token from before the checkboxes, and a box is now required.
-        GuestCartExpiredError: What was stored for the cart (#2118) is gone, or its reservation ended.
+        GuestCartExpiredError: The link of a stored cart (#2118) is expired, what was stored is gone, or the
+            reservation ended.
         GuestAccountExistsError: The guest of a stored cart has a full account now, which pays after a login.
     """
     if payload.cart_key is None:
@@ -240,6 +242,8 @@ def _issue_tickets(
     if isinstance(result, tuple):
         return _reservation_response(result[1])
 
+    if reservation_id is not None:  # a stored cart that ends at zero: no payment row links the tickets to the token
+        guest_cart_store.remember_tickets(payload, [ticket.pk for ticket in result])
     return schema.BatchCheckoutResponse(
         checkout_url=None,
         tickets=[schema.UserTicketSchema.from_orm(t) for t in result if not t.is_group_companion],
