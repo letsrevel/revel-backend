@@ -2,10 +2,12 @@
 """Base admin components: mixins, forms, and inlines."""
 
 import functools
+import json
 import typing as t
 
 from django import forms
 from django.contrib import admin, messages
+from django.contrib.admin.utils import unquote
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator
 from django.db import transaction
@@ -23,6 +25,7 @@ from unfold.widgets import UnfoldBooleanWidget
 from accounts.utils.profile import normalized_name
 from common.models import SiteSettings
 from events import models
+from events.service.blacklist_service import lock_organization_for_staff_changes
 from events.utils.refund_policy import MAX_CANCELLATION_DEADLINE_MINUTES, effective_cancellation_deadline_minutes
 from events.utils.ticket_tier_groups import waitlist_group_message
 
@@ -106,6 +109,9 @@ def _one_line_break_style(value: t.Any) -> str:
     return ("" if value is None else str(value)).replace("\r\n", "\n").replace("\r", "\n")
 
 
+STALE_VALUE_MESSAGE = _("This value changed since you opened the page. Reload the page and make your change again.")
+
+
 def _is_stale(field: forms.Field, initial: t.Any, posted_initial: t.Any) -> bool:
     """Whether the stored value differs from the hidden value of the page."""
     # A text field that keeps the default ``has_changed`` is cleaned on both sides, so the strip of the field and the
@@ -179,7 +185,7 @@ class EditGuardForm(forms.ModelForm):  # type: ignore[type-arg]
             if _is_stale(field, bound_field.initial, posted_initial):
                 self.add_error(
                     name,
-                    _("This value changed since you opened the page. Reload the page and make your change again."),
+                    STALE_VALUE_MESSAGE,
                 )
         return cleaned_data
 
@@ -317,9 +323,53 @@ class VenueLinkMixin:
     venue_link.short_description = "Venue"  # type: ignore[attr-defined]
 
 
+class LockStaffRowsMixin:
+    """Lock the organization, then its staff rows, before Django loads the objects of a change POST (#2136).
+
+    The API changes staff permissions under the same organization lock. So the forms load, compare and write values
+    that no other save can change until the end of the transaction. A staff row lock also makes a removal wait.
+    For the admin of ``Organization`` (all its staff rows) and of ``OrganizationStaff`` (that row).
+    """
+
+    def changeform_view(
+        self, request: HttpRequest, object_id: str | None = None, form_url: str = "", extra_context: t.Any = None
+    ) -> t.Any:
+        view = super().changeform_view  # type: ignore[misc]
+        if request.method != "POST" or object_id is None:
+            return view(request, object_id, form_url, extra_context)
+        with transaction.atomic():
+            obj = self.get_object(request, unquote(object_id))  # type: ignore[attr-defined]
+            if obj is not None and self.has_change_permission(request, obj):  # type: ignore[attr-defined]
+                staff = models.OrganizationStaff.objects.select_for_update(of=("self",), no_key=True).order_by("pk")
+                if isinstance(obj, models.OrganizationStaff):
+                    lock_organization_for_staff_changes(obj.organization)
+                    staff = staff.filter(pk=obj.pk)
+                else:
+                    lock_organization_for_staff_changes(obj)
+                    staff = staff.filter(organization=obj)
+                list(staff.values_list("pk", flat=True))
+            return view(request, object_id, form_url, extra_context)
+
+
 # --- Custom Forms ---
+class ShownValueField(forms.CharField):
+    """A hidden copy of the value that the page showed. It is never an edit of the user."""
+
+    widget = forms.HiddenInput
+
+    def has_changed(self, initial: t.Any, data: t.Any) -> bool:
+        return False
+
+
 class OrganizationStaffForm(forms.ModelForm):  # type: ignore[type-arg]
-    """Custom form to manage the 'permissions' JSONField for OrganizationStaff."""
+    """Custom form to manage the 'permissions' JSONField for OrganizationStaff.
+
+    ``shown_default`` holds the general permissions that the page showed. An edited row whose stored general
+    permissions differ from it is refused, as in :class:`EditGuardForm`. It is one input per row and not one per
+    checkbox, because Django refuses a POST with too many inputs (``DATA_UPLOAD_MAX_NUMBER_FIELDS``).
+    """
+
+    shown_default = ShownValueField(required=False)
 
     # Dynamically create form fields for each default permission
     for key in models.PermissionMap.model_fields:
@@ -338,17 +388,39 @@ class OrganizationStaffForm(forms.ModelForm):  # type: ignore[type-arg]
         super().__init__(*args, **kwargs)
         if self.instance and self.instance.pk:
             # Populate form fields from the instance's permissions JSON
-            permissions = self.instance.permissions or {}
-            default_perms = permissions.get("default", {})
+            default_perms = self._stored_default()
+            self.fields["shown_default"].initial = json.dumps(default_perms, sort_keys=True)
+            if self.is_bound and not self.instance._state.adding:
+                # An edit is a difference from the page, not from a value that was stored later.
+                shown = self._shown_default()
+                default_perms = default_perms if shown is None else shown
             for key in models.PermissionMap.model_fields:
                 self.fields[f"default_{key}"].initial = default_perms.get(key, False)
+
+    def _stored_default(self) -> dict[str, t.Any]:
+        return t.cast(dict[str, t.Any], (self.instance.permissions or {}).get("default", {}))
+
+    def _shown_default(self) -> dict[str, t.Any] | None:
+        """The general permissions that the page showed, or None when the hidden value is missing or malformed."""
+        try:
+            shown = json.loads(self.data.get(self.add_prefix("shown_default")) or "")
+        except ValueError:
+            return None
+        return shown if isinstance(shown, dict) else None
+
+    def clean(self) -> dict[str, t.Any] | None:
+        cleaned_data = super().clean()
+        if not self.instance._state.adding and self.has_changed() and self._shown_default() != self._stored_default():
+            self.add_error(None, STALE_VALUE_MESSAGE)
+        return cleaned_data
 
     def save(self, commit: bool = True) -> models.OrganizationStaff:
         # Reconstruct the 'permissions' dictionary before saving
         default_perms = {
             key: self.cleaned_data.get(f"default_{key}", False) for key in models.PermissionMap.model_fields
         }
-        # Keep existing event_overrides, as we don't manage them in this form
+        # Keep the stored event_overrides, as we don't manage them in this form. The row was loaded under the lock
+        # of ``LockStaffRowsMixin``.
         current_overrides = (self.instance.permissions or {}).get("event_overrides", {})
 
         self.instance.permissions = {
@@ -364,7 +436,7 @@ class OrganizationStaffInline(TabularInline):  # type: ignore[misc]
     form = OrganizationStaffForm
     extra = 1
     autocomplete_fields = ["user"]
-    fields = ["user"] + [f"default_{key}" for key in models.PermissionMap.model_fields]
+    fields = ["user", "shown_default"] + [f"default_{key}" for key in models.PermissionMap.model_fields]
 
 
 class OrganizationMemberInline(TabularInline):  # type: ignore[misc]

@@ -35,6 +35,12 @@ Release authors: a release that the previous release's code cannot run against n
 - After a rollback to the previous release, a deletion keeps only the platform fee of a sale.
   - Those sales do not come back.
 
+### Fixed
+
+- A save in the Django admin no longer overwrites staff permissions that changed at the same time (#2136).
+  - The organization page always keeps the stored per-event permissions.
+  - If the permissions changed after the page was opened, the save shows an error and asks for a reload.
+
 ## [3.41.0] - 2026-12-31
 
 ### Added

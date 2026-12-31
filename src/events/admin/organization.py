@@ -32,6 +32,7 @@ from events.admin.base import (
     EditGuardForm,
     EventSeriesInline,
     InclusiveRangeDateFilter,
+    LockStaffRowsMixin,
     MembershipTierInline,
     OrganizationLinkMixin,
     OrganizationMemberInline,
@@ -168,7 +169,7 @@ class OrganizationAdminForm(forms.ModelForm):  # type: ignore[type-arg]
 
 
 @admin.register(models.Organization)
-class OrganizationAdmin(ModelAdmin, UserLinkMixin):  # type: ignore[misc]
+class OrganizationAdmin(LockStaffRowsMixin, ModelAdmin, UserLinkMixin):  # type: ignore[misc]
     """Admin model for Organizations."""
 
     form = OrganizationAdminForm
@@ -770,8 +771,10 @@ def _delete_selected_tiers(
 
 
 @admin.register(models.OrganizationStaff)
-class OrganizationStaffAdmin(ModelAdmin, UserLinkMixin, OrganizationLinkMixin):  # type: ignore[misc]
+class OrganizationStaffAdmin(LockStaffRowsMixin, ModelAdmin, UserLinkMixin, OrganizationLinkMixin):  # type: ignore[misc]
     """Admin for OrganizationStaff model."""
+
+    form = EditGuardForm
 
     list_display = ["__str__", "user_link", "organization_link", "permissions_summary", "created_at"]
     list_select_related = ["user", "organization"]
