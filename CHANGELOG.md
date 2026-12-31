@@ -9,6 +9,11 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Added
+
+- The attendee list of an event says who is the owner or a staff member of the organization (#2134).
+  - The new `role` field is `owner`, `staff` or `null`.
+
 ### Fixed
 
 - Hourly digest emails now go out at each hourly run, not about once a day (#2081).

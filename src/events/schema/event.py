@@ -20,7 +20,7 @@ from common.schema import (
 )
 from events.compliance import AttendeeInvoicingCapability, PaymentChannelCapability
 from events.compliance.enforcement import event_compliance
-from events.models import Event, ResourceVisibility
+from events.models import Event, Organization, ResourceVisibility
 from events.utils.check_in_window import DEFAULT_CHECK_IN_LEAD_MINUTES, MAX_CHECK_IN_LEAD_MINUTES
 from events.utils.faq import FaqEntries, FaqEntry
 from events.utils.schedule import EventScheduleSession
@@ -498,6 +498,7 @@ class TagUpdateSchema(BaseModel):
 class AttendeeSchema(ProfilePictureSchemaMixin, ModelSchema):
     display_name: str
     bio: str
+    role: Organization.OrganizationRole | None
 
     class Meta:
         model = RevelUser
