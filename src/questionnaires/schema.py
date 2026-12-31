@@ -12,6 +12,7 @@ from pydantic import Field, TypeAdapter, field_serializer, field_validator, mode
 from pydantic_core import PydanticCustomError
 
 from accounts.schema import MinimalRevelUserSchema
+from common.schema import NoNul
 from common.signing import get_file_url
 from questionnaires.models import (
     Questionnaire,
@@ -245,7 +246,7 @@ class MultipleChoiceSubmissionSchema(Schema):
 
 class FreeTextSubmissionSchema(Schema):
     question_id: UUID
-    answer: str = Field(..., min_length=1, max_length=1000)
+    answer: t.Annotated[str, NoNul] = Field(..., min_length=1, max_length=1000)
 
 
 class FileUploadSubmissionSchema(Schema):

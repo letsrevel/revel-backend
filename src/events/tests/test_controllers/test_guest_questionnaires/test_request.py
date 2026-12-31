@@ -13,7 +13,7 @@ from django.utils import timezone
 from accounts.models import GlobalBan, RevelUser
 from events.models import Event, EventToken
 from events.tasks import send_guest_questionnaire_confirmation
-from questionnaires.models import FileUploadQuestion, Questionnaire, QuestionnaireSubmission
+from questionnaires.models import FileUploadQuestion, FreeTextQuestion, Questionnaire, QuestionnaireSubmission
 
 from .conftest import EMAIL, Form, Sent, make_form, post_request, request_url
 
@@ -245,3 +245,18 @@ def test_closed_for_an_event_that_needs_a_full_profile(open_event: Event, form: 
     listing = client.get(reverse("api:list_guest_questionnaires", kwargs={"event_id": open_event.pk}))
     assert listing.json() == {"open": False, "questionnaires": []}
     assert post_request(open_event, [form.answers()]).json()["code"] == "guest_questionnaires_closed"
+
+
+def test_a_nul_in_a_free_text_answer_is_refused_at_the_request(
+    open_event: Event, form: Form, django_capture_on_commit_callbacks: t.Any
+) -> None:
+    """PostgreSQL cannot store it, so the click would fail after the guest got the email."""
+    question = FreeTextQuestion.objects.create(questionnaire=form.link.questionnaire, question="Why?")
+    answers = {**form.answers(), "free_text_answers": [{"question_id": str(question.pk), "answer": "a\x00b"}]}
+
+    with patch.object(send_guest_questionnaire_confirmation, "delay") as delay:
+        with django_capture_on_commit_callbacks(execute=True):
+            response = post_request(open_event, [answers])
+
+    assert response.status_code == 422, response.content
+    delay.assert_not_called()
