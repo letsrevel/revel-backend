@@ -435,3 +435,8 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - behaviour: for a guest, `QUESTIONNAIRE_EVALUATION_RESULT` ignores silence, the email switch, a disabled type and the digest (owner decision 2026-12-30). A guest cannot see the result anywhere else. A suppressed address still gets nothing.
 - boundary: an account that gets it against its settings, or another type that ignores the settings of a guest, is a bug.
 - reference: `GUEST_REQUIRED_EMAIL_TYPES` in `notifications/enums.py`; #2118.
+
+## The attendee list says who is owner or staff (#2134)
+- behaviour: each person in the attendee list of an event has `role`: `owner`, `staff` or `null`. Everyone who can see the person in the list sees the role. Owners and staff have no opt-out for the label (owner decision 2026-12-31). The role never adds a person to the list.
+- boundary: a role that puts a person in the list, or a role on a person the viewer cannot see in the list, is a valid finding.
+- reference: `events/service/attendee_list.py`.
