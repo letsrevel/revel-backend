@@ -653,7 +653,8 @@ A guest can answer the admission questionnaires of an event without an account w
   depend on what is stored for an address. The click checks again that the guest can see the event and the tiers. With the setting off, the request claims the link, as before.
 - **Locks.** Advisory locks of class `7314005`: the `batch`, then the address. Then the `RevelUser` row and the
   submission locks (class `7314003`) in the order of the questionnaire ids. The delete takes the
-  `batch`, the submission locks in the same order, and then the submission rows in pk order.
+  `batch`, the submission locks in the same order, then the submission rows in pk order, and then the result notices in pk
+  order. The result notice is stored under the submission row, and its dispatch locks only the notice.
 
 ## Row locks across Stripe calls (refund paths)
 

@@ -502,12 +502,15 @@ def delete_answers(token: str) -> None:
     )
     _blank([submission for submission in submissions if submission.pk in rejected])
     QuestionnaireSubmission.objects.filter(pk__in=[s.pk for s in submissions if s.pk not in rejected]).delete()
-    # The result notices repeat the score and the comments.
-    Notification.objects.filter(
+    # The result notices repeat the score and the comments. The row locks come first: a dispatch that writes the
+    # deliveries of a notice commits them before this delete looks for them.
+    notices = Notification.objects.filter(
         user_id__in=[submission.user_id for submission in submissions],
         notification_type=NotificationType.QUESTIONNAIRE_EVALUATION_RESULT,
         context__submission_id__in=[str(submission.pk) for submission in submissions],
-    ).delete()
+    )
+    locked = list(notices.select_for_update(of=("self",)).order_by("pk").values_list("pk", flat=True))
+    Notification.objects.filter(pk__in=locked).delete()
     logger.info("guest_answers_deleted", event_id=str(event_id), submissions=len(submissions), kept=len(rejected))
 
 

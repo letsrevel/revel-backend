@@ -1,10 +1,12 @@
 """The delete link of the answers of a guest (#2118)."""
 
+import threading
 import typing as t
 from datetime import timedelta
 from unittest.mock import MagicMock
 
 import pytest
+from django.db import connection, transaction
 from django.urls import reverse
 
 from accounts.models import RevelUser
@@ -12,8 +14,8 @@ from common.models import FileExport
 from events.models import Event, EventQuestionnaireSubmission, EventRSVP, Ticket
 from events.service.event_manager import EligibilityService, NextStep
 from events.service.guest_answers_tokens import delete_url_for_submission
-from notifications.enums import NotificationType
-from notifications.models import Notification
+from notifications.enums import DeliveryChannel, NotificationType
+from notifications.models import Notification, NotificationDelivery
 from questionnaires.evaluator import SubmissionEvaluator
 from questionnaires.exceptions import SubmissionDeletedError
 from questionnaires.models import (
@@ -268,6 +270,43 @@ def test_a_delete_between_the_result_and_its_notice_leaves_no_notice(
         callback()
 
     assert _results() == 0
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_delete_works_while_the_notice_is_dispatched(
+    open_event: Event, send_answers: t.Callable[..., Sent], click: t.Callable[[str], t.Any]
+) -> None:
+    """Two real connections: the delivery of the notice commits only while the delete already runs."""
+    sent = send_answers(open_event, make_form(open_event, mode=MANUAL).answers())
+    assert click(sent.token).status_code == 200
+    submission = QuestionnaireSubmission.objects.get()
+    notice = Notification.objects.create(
+        notification_type=NotificationType.QUESTIONNAIRE_EVALUATION_RESULT,
+        user=submission.user,
+        context={"submission_id": str(submission.pk)},
+    )
+    delivery_is_written, delete_is_done = threading.Event(), threading.Event()
+
+    def dispatch() -> None:
+        try:
+            with transaction.atomic():
+                Notification.objects.select_for_update(no_key=True).get(pk=notice.pk)
+                NotificationDelivery.objects.create(notification=notice, channel=DeliveryChannel.EMAIL)
+                delivery_is_written.set()
+                delete_is_done.wait(timeout=1)  # runs out: the delete waits for the row lock
+        finally:
+            connection.close()
+
+    thread = threading.Thread(target=dispatch)
+    thread.start()
+    assert delivery_is_written.wait(timeout=5)
+    response = delete_answers(sent.delete_token)
+    delete_is_done.set()
+    thread.join(timeout=10)
+
+    assert response.status_code == 204, response.content
+    assert not Notification.objects.filter(pk=notice.pk).exists()
+    assert not QuestionnaireSubmission.objects.exists()
 
 
 @pytest.mark.parametrize("token", ["", "nonsense", "tampered"])

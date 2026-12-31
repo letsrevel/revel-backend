@@ -159,6 +159,20 @@ def test_a_result_that_is_not_lost_is_not_dispatched_again(state: str) -> None:
     dispatch.assert_not_called()
 
 
+def test_a_notice_that_is_deleted_during_its_dispatch_sends_nothing() -> None:
+    notification = _notification(_user(guest=True))
+
+    def delete_then_decide(*args: t.Any) -> list[str]:
+        Notification.objects.filter(pk=notification.pk).delete()
+        return [DeliveryChannel.EMAIL]
+
+    with patch("notifications.service.dispatcher.determine_delivery_channels", side_effect=delete_then_decide):
+        result = dispatch_notification(str(notification.pk))
+
+    assert result["deliveries_created"] == 0
+    assert not NotificationDelivery.objects.exists()
+
+
 @pytest.mark.django_db(transaction=True)
 def test_two_dispatches_at_once_send_one_email() -> None:
     """Two real connections, so the second dispatch can run while the first one writes its delivery."""

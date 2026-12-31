@@ -88,7 +88,10 @@ def dispatch_notification(notification_id: str) -> dict[str, t.Any]:
     deliveries = []
     with transaction.atomic():
         # Two dispatches of one notification run one after the other, so each channel is sent only once.
-        Notification.objects.select_for_update(no_key=True).filter(pk=notification.pk).values_list("pk").first()
+        rows = Notification.objects.select_for_update(no_key=True).filter(pk=notification.pk)
+        if rows.values_list("pk").first() is None:
+            logger.info("notification_dispatch_skipped_deleted", notification_id=notification_id)
+            return {"notification_id": notification_id, "channels": [], "deliveries_created": 0}
         for channel in channels:
             delivery, created = NotificationDelivery.objects.get_or_create(
                 notification=notification,
