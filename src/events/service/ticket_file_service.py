@@ -18,6 +18,7 @@ from django.conf import settings
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 
+from events import utils as events_utils
 from events.compliance.enforcement import ticket_fields
 from events.models import HeldSeriesPass, Ticket
 from events.utils.pass_branding import get_pass_brand_colors
@@ -72,11 +73,13 @@ def compute_content_hash(ticket: Ticket) -> str:
     # An open-ended event hides its end (#1722): hashed only then, so older caches of timed events stay valid.
     if ticket.event.is_open_ended:
         parts.append("open-ended")
-    # The pass is rendered in the holder's language (#1217): hashed only when non-default, so
-    # default-language caches stay valid while a language change (or an old English cache for a
-    # non-English holder) is regenerated.
+    # The pass is rendered in the holder's language (#1217): a non-default language is hashed, so a
+    # language change (or an old English cache for a non-English holder) is regenerated. The default
+    # language hashes the English date format version instead (#2108).
     if (language := ticket.user.language) and language != settings.LANGUAGE_CODE:
         parts.append(f"lang={language}")
+    else:
+        parts.append(events_utils.ENGLISH_DATE_FORMAT_VERSION)
     # The printed address depends on the holder's visibility (e.g. members-only), which can flip
     # (membership granted, RSVP added) without bumping any timestamp above.
     parts.append(f"addr={ticket.event.can_user_see_address(ticket.user)}")

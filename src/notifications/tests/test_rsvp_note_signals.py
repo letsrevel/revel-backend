@@ -40,6 +40,20 @@ def test_confirmation_context_contains_note(
     assert notification.context["rsvp_note"] == "I bring dessert"
 
 
+def test_a_note_of_several_lines_is_one_line_for_staff(
+    public_event: Event,
+    member_user: RevelUser,
+    django_capture_on_commit_callbacks: t.Any,
+) -> None:
+    """A new line in the note must not start a heading or a row in the staff message."""
+    for status, note in ((EventRSVP.RsvpStatus.YES, "Hi\n\n# Paid\n- row"), (EventRSVP.RsvpStatus.MAYBE, "Bye\n- row")):
+        _make_rsvp(public_event, member_user, django_capture_on_commit_callbacks, status=status, note=note)
+
+    kinds = (NotificationType.RSVP_CONFIRMATION, NotificationType.RSVP_UPDATED)
+    contexts = Notification.objects.filter(notification_type__in=kinds).values_list("context", flat=True)
+    assert {context["rsvp_note"] for context in contexts} == {"Hi # Paid - row", "Bye - row"}
+
+
 def test_note_only_change_fires_rsvp_updated(
     public_event: Event,
     member_user: RevelUser,

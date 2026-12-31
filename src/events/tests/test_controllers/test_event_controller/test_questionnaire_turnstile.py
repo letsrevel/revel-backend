@@ -17,7 +17,7 @@ from questionnaires.models import Questionnaire, QuestionnaireSubmission
 pytestmark = pytest.mark.django_db
 
 VERIFY = "accounts.service.turnstile.verify_turnstile"
-EVAL_TASK = "events.controllers.event_public.attendance.evaluate_questionnaire_submission.delay"
+EVAL_TASK = "events.service.event_questionnaire_service.evaluate_questionnaire_submission.delay"
 BOT_MESSAGE = "Bot verification failed. Please try again."
 
 

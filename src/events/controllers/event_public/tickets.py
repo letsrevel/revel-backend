@@ -14,8 +14,10 @@ from common.schema import ErrorDetail
 from common.throttling import WriteThrottle
 from events import models, schema
 from events.controllers.permissions import CanPurchaseTicket
+from events.schema.day_member import DayMemberErrorSchema
 from events.service import (
     capacity_waiver,
+    day_member_notice,
     discount_code_service,
     ticket_group,
     tier_eligibility,
@@ -53,7 +55,7 @@ class EventPublicTicketsController(EventPublicBaseController):
     @route.get(
         "/{uuid:event_id}/tickets/tiers",
         url_name="tier_list",
-        response={200: list[schema.TicketTierSchema]},
+        response={200: list[schema.EventTicketTierSchema]},
     )
     def list_tiers(self, event_id: UUID) -> list[models.TicketTier]:
         """Get all visible ticket tiers for this event.
@@ -70,6 +72,7 @@ class EventPublicTicketsController(EventPublicBaseController):
         visible_tiers = list(
             models.TicketTier.objects.for_visible_event(event, user, event_token=event_token)
             .select_related("event__organization", "event__city")
+            .defer("event__checkboxes")  # ``tier.event`` is replaced below
             .with_venue_and_sector()
             .distinct()
             .order_by("display_order", "name")
@@ -93,7 +96,9 @@ class EventPublicTicketsController(EventPublicBaseController):
             event_is_full=remaining == 0,
             event_token=event_token,
         )
+        for_others = day_member_notice.day_member_tier_ids(visible_tiers)
         for tier in visible_tiers:
+            tier.day_members_allowed = tier.id in for_others  # type: ignore[attr-defined]
             tier._can_purchase = tier.id in eligible_ids  # type: ignore[attr-defined]
             tier._capacity_waived = tier.id in waived_ids  # type: ignore[attr-defined]
             # Share the one event instance, so the per-event invoicing flag (#1107) loads the org's
@@ -140,12 +145,13 @@ class EventPublicTicketsController(EventPublicBaseController):
         url_name="multi_tier_checkout",
         response={
             200: schema.BatchCheckoutResponse,
-            400: EventUserEligibility | ErrorDetail,
+            400: EventUserEligibility | ErrorDetail | schema.CheckboxErrorSchema | DayMemberErrorSchema,
             404: ErrorDetail,
-            # A cart sector deleted during the checkout (#1810).
-            409: ErrorDetail,
+            # A cart sector deleted during the checkout (#1810), or a changed checkbox.
+            409: schema.CheckboxErrorSchema | ErrorDetail,
             # Paid cart for an organizer whose country blocks paid ticketing (EU layer 1).
             422: ErrorDetail,
+            429: DayMemberErrorSchema | ErrorDetail,
         },
         auth=I18nJWTAuth(),
         throttle=WriteThrottle(),
@@ -165,6 +171,9 @@ class EventPublicTicketsController(EventPublicBaseController):
 
         `discount_code` is validated per group: a code need not discount every tier in
         the cart, only some — but if it matches none of them the request is rejected.
+
+        `note` is an optional plain-text message to the organizer for the whole purchase. It
+        needs the event's `accept_rsvp_notes`; without it, a request with a note gets 400.
 
         Returns 404 if any `tier_id` does not resolve to a tier of this event. On
         eligibility failure, returns 400 with eligibility details explaining what's
@@ -197,6 +206,7 @@ class EventPublicTicketsController(EventPublicBaseController):
                 pwyc_amount=g.pwyc_amount,
                 price_category_id=g.price_category_id,
                 accessible_required=g.accessible_required,
+                checkboxes=g.checkboxes,
             )
             for g in payload.items
         ]
@@ -216,6 +226,8 @@ class EventPublicTicketsController(EventPublicBaseController):
             discount_code=dc,
             discount_valid_tier_ids=valid_tier_ids,
             attribution=payload.attribution,
+            checkbox_answers=payload.checkboxes,
+            note=payload.note,
         )
         result = service.create_batch(billing_info=payload.billing_info)
 

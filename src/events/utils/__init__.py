@@ -25,6 +25,7 @@ from events.utils.erased_holder import pass_holder_name, ticket_holder_name
 from events.utils.pass_branding import get_pass_brand_colors
 
 if t.TYPE_CHECKING:
+    from events.utils.pass_identity import PassIdentity
     from accounts.models import RevelUser
     from events import models
     from events.models import HeldSeriesPass, Organization, OrganizationMember, Ticket
@@ -32,13 +33,18 @@ if t.TYPE_CHECKING:
 logger = structlog.get_logger(__name__)
 
 
+# Hashed into cached English ticket and series-pass files: raise it when the English date formats change,
+# so those files are rendered again (#2108).
+ENGLISH_DATE_FORMAT_VERSION = "en-dates=2"
+
+
 def default_date_format() -> str:
     """Return the translated default format for user-facing dates, resolved under the active language.
 
-    English: "Friday, February 6, 2026 at 7:00 PM CET". Locales translate the msgid to their own
-    word order and 24h clock (Django date-format characters).
+    English: "Friday, 6 February 2026 at 19:00 CET". Locales translate the msgid to their own
+    word order (Django date-format characters).
     """
-    return pgettext("datetime format", "l, F j, Y \\a\\t g:i A T")
+    return pgettext("datetime format", "l, j F Y \\a\\t H:i T")
 
 
 def get_user_timezone(user: "RevelUser") -> ZoneInfo | None:
@@ -215,11 +221,12 @@ def get_invitation_message(display_name: str, event: "models.Event") -> str:
         event: The event the invitation is for.
     """
     if event.invitation_message:
+        date_fmt = pgettext("date format", "j F Y")
         values = {
             "user_name": display_name,
             "event_name": event.name,
             "organization_name": event.organization.name,
-            "event_date": format_event_datetime(event.start, event, fmt="F j, Y") if event.start else "",
+            "event_date": format_event_datetime(event.start, event, fmt=date_fmt) if event.start else "",
         }
 
         def _substitute(match: re.Match[str]) -> str:
@@ -378,11 +385,12 @@ def _qr_code_base64(payload: str) -> str:
     return base64.b64encode(buffered.getvalue()).decode("utf-8")
 
 
-def create_ticket_pdf(ticket: "Ticket") -> bytes:
+def create_ticket_pdf(ticket: "Ticket", identity: "PassIdentity | None" = None) -> bytes:
     """Generates a PDF version of a ticket using weasyprint.
 
     Args:
         ticket: The Ticket object, expected to have related event, user, tier, etc., prefetched.
+        identity: What the file shows about its holder. None for the buyer's own file.
 
     Returns:
         The PDF content as bytes.
@@ -390,10 +398,12 @@ def create_ticket_pdf(ticket: "Ticket") -> bytes:
     from weasyprint import HTML
 
     from events.compliance.enforcement import ticket_fields
+    from events.utils.pass_identity import pass_identity
 
     event = ticket.event
+    identity = identity or pass_identity(ticket)
 
-    qr_code_base64 = _qr_code_base64(str(ticket.id))
+    qr_code_base64 = _qr_code_base64(identity.qr_payload)
 
     # Cover art with fallback priority: Event > EventSeries > Organization
     _logo_file, cover_art_file, _branding_source_name = _get_branding_assets(event)
@@ -405,15 +415,15 @@ def create_ticket_pdf(ticket: "Ticket") -> bytes:
         "event_name": event.name,
         "organization_name": event.organization.name,
         # An erased account shows the holder name kept on the ticket.
-        "user_display_name": ticket_holder_name(ticket),
-        "guest_name": ticket.guest_name,
+        "user_display_name": identity.holder_name,
+        "guest_name": identity.guest_name,
         "tier_name": ticket.tier.name,
         "start_datetime": format_event_datetime(event.start, event),
         # Respect the holder's address visibility (e.g. members-only address on a public ticketed event).
-        "address": event.full_address() if event.can_user_see_address(ticket.user) else "",
+        "address": event.full_address() if identity.show_address() else "",
         "qr_code_base64": qr_code_base64,
-        "ticket_id": str(ticket.id),
-        "ticket_id_short": str(ticket.id)[:8].upper(),
+        "ticket_id": identity.serial,
+        "ticket_id_short": identity.short_id,
         "cover_art_url": cover_art_data_uri,
         # Pending tickets get a visible marker so a downloaded PDF can't pass
         # for a paid ticket. Cleared automatically on activation: the status

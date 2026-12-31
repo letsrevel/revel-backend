@@ -2,6 +2,7 @@ from .attendance import EventPublicAttendanceController
 from .details import EventPublicDetailsController
 from .discovery import EventPublicDiscoveryController
 from .guest import EventPublicGuestController
+from .guest_questionnaires import EventPublicGuestQuestionnaireController, GuestQuestionnaireLinkController
 from .seating import EventPublicSeatingController
 from .tickets import EventPublicTicketsController
 
@@ -15,6 +16,8 @@ EVENT_PUBLIC_CONTROLLERS: list[type] = [
     EventPublicTicketsController,  # /{uuid:event_id}/tickets/...
     EventPublicSeatingController,  # /{uuid:event_id}/seating/...
     EventPublicGuestController,  # /{uuid:event_id}/.../public
+    EventPublicGuestQuestionnaireController,  # /{uuid:event_id}/questionnaires/public
+    GuestQuestionnaireLinkController,  # /guest-questionnaires/... (no event id)
 ]
 
 __all__ = [
@@ -24,5 +27,7 @@ __all__ = [
     "EventPublicTicketsController",
     "EventPublicSeatingController",
     "EventPublicGuestController",
+    "EventPublicGuestQuestionnaireController",
+    "GuestQuestionnaireLinkController",
     "EVENT_PUBLIC_CONTROLLERS",
 ]

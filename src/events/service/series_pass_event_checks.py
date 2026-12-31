@@ -146,6 +146,7 @@ def lock_events_and_find_full(events: t.Iterable[Event], user: RevelUser) -> Loc
     locked = (
         Event.objects.select_for_update(of=("self",))
         .select_related("venue")
+        .defer("checkboxes")
         .filter(pk__in=[event.pk for event in events])
         .order_by("pk")
     )

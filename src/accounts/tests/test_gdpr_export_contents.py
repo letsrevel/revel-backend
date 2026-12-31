@@ -109,6 +109,16 @@ def test_ticket_keeps_the_guest_name_only_when_it_is_the_holder(
     assert ("guest_name" in row) is kept
 
 
+def test_ticket_has_the_note_and_the_typed_pronouns(subject: RevelUser, event: Event) -> None:
+    tier = TicketTier.objects.create(event=event, name="General")
+    Ticket.objects.create(event=event, user=subject, tier=tier, note="I bring my dog.", guest_pronouns="they/them")
+
+    data, _ = export_via_api(subject)
+
+    (row,) = data["tickets"]
+    assert (row["note"], row["guest_pronouns"]) == ("I bring my dog.", "they/them")
+
+
 def test_given_ownership_transfer_leaves_out_the_other_address(
     subject: RevelUser, other: RevelUser, organization: Organization
 ) -> None:

@@ -11,7 +11,7 @@ from django.urls import reverse
 
 from accounts.models import RevelUser
 from conftest import RevelUserFactory
-from events.models import Blacklist, Event, EventRSVP, EventWaitList
+from events.models import Blacklist, Event, EventRSVP, EventWaitList, Ticket
 
 pytestmark = pytest.mark.django_db
 
@@ -39,6 +39,109 @@ def _force_lookup_misses(manager: t.Any, count: int) -> t.Iterator[None]:
 
 
 # ===== Tests for POST /events/{event_id}/waitlist/join =====
+
+
+def _give(event: Event, user: RevelUser, kind: str) -> None:
+    """Give the user an RSVP (``yes``/``maybe``/``no``) or a ticket (a ticket status)."""
+    if kind in EventRSVP.RsvpStatus.values:
+        EventRSVP.objects.create(event=event, user=user, status=kind)
+        return
+    tier = event.ticket_tiers.first()
+    assert tier is not None
+    Ticket.objects.create(event=event, user=user, tier=tier, guest_name="Guest", status=kind)
+
+
+class TestJoinWaitlistWithAPlace:
+    """A person who already has a place cannot join the waitlist."""
+
+    @staticmethod
+    def _setup(event: Event, member: RevelUser, other: RevelUser, kind: str, *, full: bool) -> str:
+        """Set the event mode from ``kind``, optionally fill it, and return the join URL."""
+        event.requires_ticket = kind not in EventRSVP.RsvpStatus.values
+        event.waitlist_open = True
+        event.max_attendees = 1 if full else 10
+        event.save()
+        if full:
+            _give(event, other, Ticket.TicketStatus.ACTIVE if event.requires_ticket else EventRSVP.RsvpStatus.YES)
+        _give(event, member, kind)
+        return reverse("api:join_waitlist", kwargs={"event_id": event.pk})
+
+    @pytest.mark.parametrize("full", [True, False])
+    @pytest.mark.parametrize(
+        "kind",
+        [
+            EventRSVP.RsvpStatus.YES,
+            Ticket.TicketStatus.ACTIVE,
+            Ticket.TicketStatus.CHECKED_IN,
+            Ticket.TicketStatus.PENDING,
+        ],
+    )
+    def test_person_with_a_place_is_rejected(
+        self,
+        member_client: Client,
+        member_user: RevelUser,
+        nonmember_user: RevelUser,
+        public_event: Event,
+        kind: str,
+        full: bool,
+    ) -> None:
+        url = self._setup(public_event, member_user, nonmember_user, kind, full=full)
+
+        with mock.patch("events.controllers.event_public.attendance.enqueue_waitlist_processing") as mocked:
+            resp = member_client.post(url)
+
+        assert resp.status_code == 400
+        assert resp.json()["detail"] == "You are already attending this event."
+        assert not EventWaitList.objects.filter(event=public_event, user=member_user).exists()
+        mocked.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "kind", [EventRSVP.RsvpStatus.MAYBE, EventRSVP.RsvpStatus.NO, Ticket.TicketStatus.CANCELLED]
+    )
+    def test_person_without_a_place_joins(
+        self,
+        member_client: Client,
+        member_user: RevelUser,
+        nonmember_user: RevelUser,
+        public_event: Event,
+        kind: str,
+    ) -> None:
+        url = self._setup(public_event, member_user, nonmember_user, kind, full=True)
+
+        with mock.patch("events.controllers.event_public.attendance.enqueue_waitlist_processing"):
+            resp = member_client.post(url)
+
+        assert resp.status_code == 200
+        assert EventWaitList.objects.filter(event=public_event, user=member_user).exists()
+
+    @pytest.mark.parametrize("kind", [EventRSVP.RsvpStatus.YES, Ticket.TicketStatus.ACTIVE])
+    def test_place_at_another_event_does_not_count(
+        self,
+        member_client: Client,
+        member_user: RevelUser,
+        nonmember_user: RevelUser,
+        public_event: Event,
+        private_event: Event,
+        kind: str,
+    ) -> None:
+        url = self._setup(public_event, member_user, nonmember_user, EventRSVP.RsvpStatus.NO, full=True)
+        _give(private_event, member_user, kind)
+
+        with mock.patch("events.controllers.event_public.attendance.enqueue_waitlist_processing"):
+            resp = member_client.post(url)
+
+        assert resp.status_code == 200
+
+    def test_person_already_on_the_waitlist_keeps_the_idempotent_answer(
+        self, member_client: Client, member_user: RevelUser, nonmember_user: RevelUser, public_event: Event
+    ) -> None:
+        url = self._setup(public_event, member_user, nonmember_user, EventRSVP.RsvpStatus.YES, full=True)
+        EventWaitList.objects.create(event=public_event, user=member_user)
+
+        resp = member_client.post(url)
+
+        assert resp.status_code == 200
+        assert resp.json()["message"] == "You are already on the waitlist for this event."
 
 
 class TestJoinWaitlist:

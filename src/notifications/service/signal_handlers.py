@@ -8,6 +8,7 @@ from django.dispatch import receiver
 
 from common.exception_logging import error_summary, traceback_without_text
 from notifications.enums import ERASED_ACCOUNT_EMAIL_TYPES
+from notifications.models import Notification
 from notifications.service.dispatcher import create_notification
 from notifications.signals import notification_requested
 
@@ -15,7 +16,7 @@ logger = structlog.get_logger(__name__)
 
 
 @receiver(notification_requested)
-def handle_notification_request(sender: t.Any, **kwargs: t.Any) -> None:
+def handle_notification_request(sender: t.Any, **kwargs: t.Any) -> Notification | None:
     """Handle notification_requested signal.
 
     Creates notification record and dispatches to async task.
@@ -31,6 +32,9 @@ def handle_notification_request(sender: t.Any, **kwargs: t.Any) -> None:
     Args:
         sender: Signal sender (usually the class that sent the signal)
         **kwargs: Signal arguments
+
+    Returns:
+        The stored notification, or None when nothing was stored. ``Signal.send`` gives it to the sender.
     """
     try:
         notification_type = kwargs.get("notification_type")
@@ -45,10 +49,10 @@ def handle_notification_request(sender: t.Any, **kwargs: t.Any) -> None:
                 sender=sender.__name__ if hasattr(sender, "__name__") else str(sender),
                 context_keys=sorted(map(str, context)) if isinstance(context, dict) else None,
             )
-            return
+            return None
 
         if user.erased_at and notification_type not in ERASED_ACCOUNT_EMAIL_TYPES:
-            return  # the dispatcher would drop it (#1476): store nothing
+            return None  # the dispatcher would drop it (#1476): store nothing
 
         # Create notification
         notification = create_notification(
@@ -69,6 +73,7 @@ def handle_notification_request(sender: t.Any, **kwargs: t.Any) -> None:
             user_id=str(user.id),
             sender=sender.__name__ if hasattr(sender, "__name__") else str(sender),
         )
+        return notification
     except Exception as e:
         # CRITICAL: Never let notification errors crash endpoints/signals
         user = kwargs.get("user")
@@ -81,3 +86,4 @@ def handle_notification_request(sender: t.Any, **kwargs: t.Any) -> None:
             error=error_summary(e),
             exception=traceback_without_text(e),
         )
+        return None

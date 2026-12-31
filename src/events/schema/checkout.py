@@ -4,18 +4,22 @@ import typing as t
 from decimal import Decimal
 from uuid import UUID
 
+from django.utils.translation import gettext_lazy as _
 from ninja import Schema
-from pydantic import EmailStr, Field, StringConstraints, field_validator
+from pydantic import EmailStr, Field, StringConstraints, field_validator, model_validator
 
 # --- Stripe Schemas ---
 # StripeOnboardingLinkSchema and StripeAccountStatusSchema live in common.schema
 # (shared with accounts/referral). Re-exported here for backwards compatibility.
 from common.country import normalize_country_code
+from common.schema import NoNul, StrippedString, validate_country_code
 from common.schema import StripeAccountStatusSchema as StripeAccountStatusSchema  # noqa: F401, E402
 from common.schema import StripeOnboardingLinkSchema as StripeOnboardingLinkSchema  # noqa: F401, E402
-from common.schema import StrippedString, validate_country_code
+from events.models.ticket import TICKET_NOTE_MAX_LENGTH
 
 from .attribution import AttributionPayloadMixin
+from .checkbox import CheckboxAnswers
+from .day_member import DayMemberInput
 from .ticket_detail import UserTicketSchema
 
 
@@ -39,12 +43,22 @@ class TicketPurchaseItem(Schema):
         default=None, max_length=255, description="Name of the ticket holder (optional unless the event requires it)"
     )
     seat_id: UUID | None = Field(default=None, description="Seat ID for USER_CHOICE seat assignment mode")
+    day_member: DayMemberInput | None = Field(
+        default=None, description="The other person who will use this ticket; null = the buyer's own ticket"
+    )
 
     @field_validator("guest_name", mode="after")
     @classmethod
     def _empty_name_to_none(cls, v: str | None) -> str | None:
         """One 'absent' representation downstream: whitespace-only input becomes None."""
         return v or None
+
+    @model_validator(mode="after")
+    def _person_has_no_guest_name(self) -> t.Self:
+        """A ticket for another person has no holder name: their name is stored with the person only (#2072)."""
+        if self.day_member is not None and self.guest_name is not None:
+            raise ValueError(str(_("Do not send a holder name for a ticket with another person.")))
+        return self
 
 
 class BuyerBillingInfoSchema(Schema):
@@ -102,6 +116,10 @@ class CheckoutGroupSchema(Schema):
     accessible_required: bool = Field(
         default=False, description="Accessible pool for this group's BEST_AVAILABLE block"
     )
+    checkboxes: CheckboxAnswers = []  # the boxes of this tier
+
+
+TicketNoteField = t.Annotated[str, StringConstraints(strip_whitespace=True, max_length=TICKET_NOTE_MAX_LENGTH), NoNul]
 
 
 class MultiTierCheckoutPayload(AttributionPayloadMixin):
@@ -110,6 +128,10 @@ class MultiTierCheckoutPayload(AttributionPayloadMixin):
     items: list[CheckoutGroupSchema] = Field(..., min_length=1, max_length=20)
     discount_code: str | None = Field(default=None, max_length=64)
     billing_info: BuyerBillingInfoSchema | None = Field(default=None)
+    checkboxes: CheckboxAnswers = []  # the boxes of the event
+    note: TicketNoteField = Field(
+        default="", description="Note to the organizer, for the whole purchase; needs the event's `accept_rsvp_notes`"
+    )
 
 
 class BatchCheckoutResponse(Schema):

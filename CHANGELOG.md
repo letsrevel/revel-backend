@@ -9,6 +9,162 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Added
+
+- The attendee export shows how each attendee answered the checkboxes of the event and of the ticket tier (#2085).
+  - Each different text has its own column, with "Accepted", "Not accepted" or "No answer".
+  - A new sheet, "Checkboxes", has the full texts.
+  - On a group ticket, only one row of the group has the answers.
+  - The file does not change for an event without stored answers.
+- **Ticket notes**: a buyer can add a note to a ticket purchase (#2116).
+  - A buyer can send one note to the organizer, with an account or as a guest, for free and paid tickets.
+  - The organizer turns it on for each event with the existing setting for RSVP notes, `accept_rsvp_notes`.
+  - The note has 200 characters at most.
+  - The limit of an RSVP note stays at 500.
+  - The organizer sees it in the ticket list, in the notification about the new ticket and in the attendee export.
+  - The buyer's privacy export contains it.
+  - A deleted account leaves no note on a ticket that stays.
+- **Guest pronouns**: a guest can give pronouns with an RSVP or a ticket (#2117).
+  - They are always optional.
+  - A new guest account gets them, and an existing one does not change.
+  - The organizer sees them in the ticket list and in the attendee export, on the guest's own ticket.
+  - A new name on the ticket removes them from the ticket.
+
+### Changed
+
+- English dates and times now show the day before the month and a 24-hour clock (#2108).
+  - For example: "Friday, 6 February 2026 at 19:00 CET".
+  - This applies to emails, notifications, documents and wallet passes.
+  - The other languages do not change, except in the notification digest email.
+  - The digest now uses the date format of each language, not one US format for all.
+- A guest can put more tickets in one cart when the names have non-Latin letters or emoji (#2116).
+- The attendee export has a "Note" column, also for the notes of RSVPs (#2116).
+- Ticket and RSVP notes are shown as plain text on one line in Telegram and in-app messages (#2116).
+
+### Fixed
+
+- Waitlist: the notice about a free place goes out only when a full event gets a free place (#2041).
+  - Before, it also went out when a ticket or an RSVP was deleted on an event that was not full.
+  - A delete of many tickets or RSVPs sends one notice for each event, not one for each row.
+  - A place that a running waitlist offer keeps counts as taken, as in the checkout.
+- Waitlist: the notice about a free place that is not reserved now says so (#2041).
+  - Before, it said that the person was selected from the waitlist.
+- Waitlist: a person whose offer notice could not be created gets it at the next hourly run, and never twice (#2045).
+- `GET /my-status` shows a remaining ticket to a person with a waitlist offer only on the tiers that the checkout sells them (#2048).
+- The ticket tier list no longer marks a best-available tier of a standing sector as open to a person with a waitlist offer (#2048).
+- Exports no longer fail when a text contains characters that a spreadsheet cannot store (#2085).
+- A listing on an outside platform now uses the venue capacity (#2042).
+  - A ticket type without its own quantity gets the lower of the event maximum and the venue capacity.
+  - An event with a venue capacity and no maximum can now list such a ticket type.
+  - A new venue capacity, or a delete of the venue, now updates an auto-synced listing of an event that has not ended.
+- A resume of an outside listing no longer puts a ticket type on sale that Revel does not list there (#2086).
+- The AI assistant preview for an event change mentions notifications only for changes that send them (#2016).
+- The name or the pronouns of a guest, or a ticket note, with a NUL character now give `422`, not a server error (#2116).
+
+## [3.39.1] - 2026-12-30
+
+### Fixed
+
+- The two wallet badges in ticket and membership emails no longer stick out of a phone screen (#2072).
+  - The second badge goes to a new line when there is no space for it.
+- The email to a person who gets a day membership ticket no longer shows double parentheses around the contact address (#2072).
+  - This was so in all languages except English, for an organizer without a verified contact address.
+
+## [3.39.0] - 2026-12-30
+
+### Added
+
+- **Checkboxes on events and ticket tiers**, for example to accept house rules (#2071).
+  - An organizer can add up to 3 to an event and up to 3 to each ticket tier, as markdown text.
+  - Each checkbox is required or optional.
+  - The buyer answers them at checkout or with a "yes" to the event, with an account or as a guest.
+  - A series pass asks for all its events at once.
+  - Revel stores each answer with the exact text and the time.
+  - A later edit by the organizer does not change a stored answer.
+  - A missing required checkbox gives `400` with the code `checkbox_required`.
+  - A checkbox that changed in the meantime gives `409` with the code `checkbox_changed`.
+  - Staff read the answers on the single ticket, RSVP and member register entry.
+  - The ticket and RSVP lists say only if there are answers.
+  - OAuth apps cannot read the answers.
+  - A "yes" in the Telegram bot gets a link to the event page when the event has a required checkbox.
+  - A ticket tier with a required checkbox is not listed on other platforms.
+    - For a tier that is already listed there, this counts from the next push to the platform.
+  - An event with a required checkbox cannot be on sale on other platforms, and a live sale there stops.
+  - The buyer's data export has the answers.
+- **Day memberships for other people**: one buyer can buy for up to 10 people (#2072).
+  - The organizer sets a limit of 1 to 10 on a tier that grants a day membership.
+  - A limit above 1 needs a confirmed organizer notice and a verified contact email.
+  - A cart item takes `day_member: {full_name, email}`, with an account or as a guest.
+  - Each person gets an email with their own QR code, PDF, wallet passes, the required checkbox texts and a delete link.
+  - The email names the buyer, and a guest without a name is named by their email address (not in the subject).
+  - The person gets an email when their ticket or the event is cancelled, and their data is then deleted.
+  - The checkout refuses a person who could not buy their own ticket (`day_member_refused`).
+  - A person becomes a day member only at the check-in.
+  - The data of a person who does not check in is deleted within 48 hours after the event, or after check-in closes if that is later.
+  - The buyer cannot change a person after the purchase.
+  - New routes: `GET|DELETE /day-member-pass`, `GET /day-member-pass/pdf`, `GET /day-member-pass/wallet/apple`, `GET /event-admin/{event_id}/day-member-notice`.
+  - New fields: `day_member` on buyer tickets, staff ticket lists and details, and check-in answers; `day_members_allowed` on the event tier list, `day_member_notice` on the staff tier, `acceptance_method` on register entries, `accepted_via` on their checkbox answers.
+  - Tier create and update take `day_member_notice_version`, from `GET /event-admin/{event_id}/day-member-notice`.
+  - The staff ticket search finds a person by name and by full email address, and the answer does not show the email.
+  - The check-in takes `confirm_person` and `without_membership`, and accepts the code `guest:<uuid>`.
+  - Error codes: `day_member_required`, `day_member_not_allowed`, `day_member_duplicate`, `day_member_is_buyer`, `day_member_declined`, `day_member_refused`, `day_member_limit` (429), `day_member_confirmed`, `day_member_notice_required`, `day_member_contact_required`.
+  - Check-in codes (409): `day_member_confirm_person`, `day_member_missing`, `day_member_not_informed`.
+  - OAuth apps see no person, and no MCP tool takes or returns one.
+  - The data export has the notices that the user confirmed, and only the state of each ticket for another person.
+
+### Changed
+
+- A tier that grants a day membership accepts a limit of 1 to 10 tickets per person, not only 1 (#2072).
+- A ticket for another person cannot be renamed, by its owner or by staff (`409`) (#2072).
+- A ticket for another person never uses an invitation waiver, and a member card scan never checks it in (#2072).
+- A notification digest delays only the email (#2077).
+  - Telegram and in-app notifications go out at once.
+  - Before, a person with a digest got no Telegram messages, except for the types that never wait for a digest.
+- Event reminders, event cancellations, event changes and waitlist offers never wait for a digest, on any channel (#2077).
+  - Each person can still turn these types off.
+- A person who already has a place at an event cannot join its waitlist (#2078).
+  - A place is a "yes", or a ticket that is not cancelled.
+  - An unpaid ticket counts while it is held.
+  - The access rules (`GET /events/access-rules`) say this too.
+  - `POST /events/{event_id}/waitlist/join` answers `400` with a `detail`.
+  - A person who is already on the waitlist still gets the `200` answer.
+
+### Fixed
+
+- A person with a digest and with email turned off gets the emails that a per-type setting asks for (#2077).
+  - They go out at once, because this person gets no digest email.
+- An email that was sent at once does not come again in the digest while its delivery is pending or failed (#2077).
+- Telegram notifications show no waitlist or sign-up buttons to a person who already has a place (#2078).
+  - A "yes" on an event without tickets gets the buttons "Not Going" and "Maybe".
+- Two online payments for the same event that complete at the same moment no longer block each other (#2072).
+  - Before, the tickets of one payment could stay pending until Stripe sent the event again.
+
+### Deployment
+
+- **Restore-only:** older code cannot read the new report codes of a platform listing, so its listing endpoints fail for an event with a required checkbox that is listed outside (#2071).
+  - After an image-only rollback, older code also cannot delete an RSVP, an event or an account that has checkbox answers.
+  - In that case, check for failed account deletions.
+- Migration `events/0185_ticket_checkboxes` adds two tables and four columns, and needs no backfill (#2071).
+  - It locks `events_event`, `events_tickettier`, `events_membershiprecord` and `events_ticket` in one transaction, and builds an index on `events_ticket`.
+  - Deploy it at a quiet time, because checkouts wait for it.
+  - A checkout at the same moment can make the migration fail.
+  - A failed migration changes nothing and can run again.
+- Migration `events/0186_ticket_day_members` adds two tables and the nullable column `membershiprecord.acceptance_method`, and needs no backfill (#2072).
+  - The column locks `events_membershiprecord`.
+  - The new foreign keys lock `events_ticket`, `events_tickettier`, `events_organization` and `accounts_reveluser` against writes until the transaction ends.
+  - Deploy it at a quiet time.
+- Migration `events/0187_erase_day_members_periodic_task` adds the hourly task `events.erase_unconfirmed_day_members` (#2072).
+- New optional settings: `DAY_MEMBER_RETENTION_HOURS`, `DAY_MEMBER_RETENTION_MARGIN_HOURS`, `DAY_MEMBER_MAX_PERSONS_PER_TIER`, `DAY_MEMBER_MAX_PERSONS_PER_BUYER_DAILY`, `DAY_MEMBER_MAX_EMAILS_PER_ADDRESS_DAILY`, `DAY_MEMBER_MAX_REFUSALS_DAILY` (#2072).
+- Deploy together with the frontend that supports day memberships for other people: the emails link to its pages (#2072).
+- After an image-only rollback, older code does not know the tickets for other people (#2072).
+  - A ticket that becomes active under older code gives the buyer a membership.
+  - A check-in shows the buyer, not the person.
+  - The person's QR code and links do not work, and the clean-up does not run.
+  - Older code can fail to delete a ticket, tier, event or account that has these rows.
+  - Before a rollback, set the limit of these tiers back to 1, which stops new sales.
+  - Then wait one hour, so that open guest links and unpaid online checkouts end: older code would give the buyer these tickets.
+  - Then cancel the pending tickets that have a person, before the older code runs.
+
 ## [3.38.1] - 2026-12-29
 
 ### Fixed

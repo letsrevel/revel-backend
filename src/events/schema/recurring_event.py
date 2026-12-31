@@ -10,6 +10,7 @@ from events.models import Event
 from events.models.event_series import MAX_GENERATION_WINDOW_WEEKS
 from events.utils.check_in_window import MAX_CHECK_IN_LEAD_MINUTES
 
+from .checkbox import CheckboxesEditSchema
 from .event import EventCreateSchema, EventVisibilitySettingsSchema, MinimalEventSchema
 from .org_visibility import ORG_VISIBILITY_DESCRIPTION, TargetOrgVisibility
 from .recurrence_rule import RecurrenceRuleCreateSchema, RecurrenceRuleSchema, RecurrenceRuleUpdateSchema
@@ -60,7 +61,7 @@ class RecurringEventCreateSchema(Schema):
         return value
 
 
-class TemplateEditSchema(Schema):
+class TemplateEditSchema(CheckboxesEditSchema):
     """Schema for editing a recurring series template event.
 
     Deliberately excludes fields that are per-occurrence state (start, end,
@@ -121,6 +122,7 @@ class TemplateEditSchema(Schema):
         "has no `check_in_starts_at`.",
     )
     can_attend_without_login: bool | None = None
+    accept_guest_questionnaires: bool | None = None
     require_ticket_names: bool | None = None
     is_open_ended: bool | None = None
     visibility_settings: EventVisibilitySettingsSchema | None = None

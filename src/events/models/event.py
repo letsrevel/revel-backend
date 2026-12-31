@@ -20,6 +20,7 @@ from events.utils.check_in_window import (
     MAX_CHECK_IN_LEAD_MINUTES,
     assert_event_change_keeps_check_in_open,
 )
+from events.utils.checkboxes import clean_checkboxes
 from events.utils.faq import clean_faq
 from events.utils.membership_access import visible_memberships
 from events.utils.schedule import validate_schedule
@@ -65,6 +66,10 @@ class EventQuerySet(models.QuerySet["Event"]):
         Duplicated events qualify (``occurrence_index`` is excluded from duplication, so it stays NULL).
         """
         return self.filter(is_template=False, occurrence_index__isnull=True)
+
+    def without_checkboxes(self) -> t.Self:
+        """Do not load the checkbox texts, for lists. Do not save such an instance: ``clean()`` reads them."""
+        return self.defer("checkboxes")
 
     def with_tags(self) -> t.Self:
         """Prefetch tags and related tag objects for max performance."""
@@ -315,6 +320,12 @@ class Event(
         db_default=Value([], output_field=models.JSONField()),
         help_text="Ordered list of FAQ entries (question, markdown answer). Public, like the description.",
     )
+    checkboxes = models.JSONField(
+        default=list,
+        blank=True,
+        db_default=Value([], output_field=models.JSONField()),
+        help_text="Up to 3 checkboxes ({text, required}) that a buyer or RSVP answers. Public, markdown text.",
+    )
     visibility_settings = models.JSONField(
         default=dict,
         blank=True,
@@ -389,7 +400,7 @@ class Event(
     potluck_open = models.BooleanField(default=False)
     accept_rsvp_notes = models.BooleanField(
         default=False,
-        help_text="Allow attendees to attach a short plain-text note to their RSVP.",
+        help_text="Allow attendees to attach a short plain-text note to their RSVP or ticket purchase.",
     )
     accept_invitation_requests = models.BooleanField(default=False)
     apply_before = models.DateTimeField(
@@ -403,6 +414,12 @@ class Event(
 
     can_attend_without_login = models.BooleanField(
         default=True, help_text="Allow users to RSVP or purchase tickets without creating an account"
+    )
+    accept_guest_questionnaires = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text="Let guests without an account answer the admission questionnaires of this event. "
+        "Needs can_attend_without_login.",
     )
     require_ticket_names = models.BooleanField(
         default=True,
@@ -833,6 +850,7 @@ class Event(
         except PydanticValidationError as exc:
             raise DjangoValidationError({"schedule": str(exc)}) from exc
         self.faq = clean_faq(self.faq)
+        self.checkboxes = clean_checkboxes(self.checkboxes)
 
         # Validate the visibility toggles (also guards the admin raw-JSON widget).
         try:

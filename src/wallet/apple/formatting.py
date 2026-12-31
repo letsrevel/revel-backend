@@ -168,12 +168,12 @@ def format_date_compact(dt: datetime, tz: ZoneInfo | None = None) -> str:
         tz: Optional timezone to convert to before formatting.
 
     Returns:
-        Formatted string like "Mar 1, 19:00" (English; other languages follow their locale).
+        Formatted string like "1 Mar, 19:00" (English; other languages follow their locale).
     """
     if tz:
         dt = dt.astimezone(tz)
-    # English: "Mar 1, 19:00"
-    return date_format(dt, pgettext("wallet compact datetime format", "M j, H:i"))
+    # English: "1 Mar, 19:00"
+    return date_format(dt, pgettext("wallet compact datetime format", "j M, H:i"))
 
 
 def format_date_year(dt: datetime, tz: ZoneInfo | None = None) -> str:
@@ -188,12 +188,12 @@ def format_date_year(dt: datetime, tz: ZoneInfo | None = None) -> str:
         tz: Optional timezone to convert to before formatting.
 
     Returns:
-        Formatted string like "Mar 1, 2025".
+        Formatted string like "1 Mar 2025".
     """
     if tz:
         dt = dt.astimezone(tz)
-    # English: "Mar 1, 2025"
-    return date_format(dt, pgettext("wallet date format", "M j, Y"))
+    # English: "1 Mar 2025"
+    return date_format(dt, pgettext("wallet date format", "j M Y"))
 
 
 def format_date_full(dt: datetime, tz: ZoneInfo | None = None) -> str:
@@ -204,12 +204,12 @@ def format_date_full(dt: datetime, tz: ZoneInfo | None = None) -> str:
         tz: Optional timezone to convert to before formatting.
 
     Returns:
-        Formatted string like "Jan 03, 2025 07:00 PM".
+        Formatted string like "3 Jan 2025, 19:00".
     """
     if tz:
         dt = dt.astimezone(tz)
-    # English: "Jan 03, 2025 07:00 PM"
-    return date_format(dt, pgettext("wallet full datetime format", "M d, Y h:i A"))
+    # English: "3 Jan 2025, 19:00"
+    return date_format(dt, pgettext("wallet full datetime format", "j M Y, H:i"))
 
 
 def format_price(price: Decimal | int | float, currency: str) -> str:

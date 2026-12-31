@@ -11,8 +11,6 @@ global defined in :mod:`api.api`. The reusable handler factories and the
 registration loop live in :mod:`common.exception_handlers`.
 """
 
-from django.utils.translation import gettext_lazy as _
-
 from common.exception_handlers import (
     ExceptionHandler,
     make_simple_handler,
@@ -20,6 +18,8 @@ from common.exception_handlers import (
     register_handlers,
 )
 from questionnaires.exceptions import (
+    CROSS_QUESTIONNAIRE_MESSAGE,
+    MISSING_MANDATORY_MESSAGE,
     CrossQuestionnaireOptionDependencyError,
     CrossQuestionnaireSectionError,
     CrossQuestionnaireSubmissionError,
@@ -32,10 +32,8 @@ from questionnaires.exceptions import (
 
 # Single source of truth for the exception → status mapping.
 HANDLERS: dict[type[Exception], ExceptionHandler] = {
-    CrossQuestionnaireSubmissionError: make_static_handler(
-        400, _("You submitted answers refer to a different questionnaire.")
-    ),
-    MissingMandatoryAnswerError: make_static_handler(400, _("You are missing mandatory answers.")),
+    CrossQuestionnaireSubmissionError: make_static_handler(400, CROSS_QUESTIONNAIRE_MESSAGE),
+    MissingMandatoryAnswerError: make_static_handler(400, MISSING_MANDATORY_MESSAGE),
     SectionIntegrityError: make_simple_handler(400),
     QuestionIntegrityError: make_simple_handler(400),
     # Parent class — MRO also covers FileOwnershipError, FileLimitExceededError,

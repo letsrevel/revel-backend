@@ -8,6 +8,7 @@ import structlog
 from django.db import transaction
 from django.db.models import Prefetch
 
+from questionnaires.exceptions import SubmissionDeletedError
 from questionnaires.llms.llm_interfaces import AnswerToEvaluate, EvaluationResponse, FreeTextEvaluator
 from questionnaires.utils.applicability import compute_applicable_ids
 
@@ -127,6 +128,9 @@ class SubmissionEvaluator:
         """Main entry point to run the entire evaluation process.
 
         This method is atomic to ensure the evaluation is an all-or-nothing operation.
+
+        Raises:
+            SubmissionDeletedError: The submission or its answers were deleted before the write.
         """
         logger.info(
             "questionnaire_evaluation_started",
@@ -141,6 +145,10 @@ class SubmissionEvaluator:
         # but the final result will be overridden if a mandatory question was missed.
         self._evaluate_mc_answers()
         self._evaluate_ft_answers_in_batch()
+        # Lock the submission only for the write, not during the LLM call.
+        locked = QuestionnaireSubmission.objects.select_for_update(of=("self",)).filter(pk=self.submission.pk).first()
+        if locked is None or locked.answers_deleted:
+            raise SubmissionDeletedError("The submission was deleted.")
         evaluation = self._create_or_update_evaluation()
         logger.info(
             "questionnaire_evaluation_completed",

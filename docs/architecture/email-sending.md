@@ -31,6 +31,19 @@ An erased account receives only `TICKET_CANCELLED`, `TICKET_REFUNDED`, `TICKET_R
 `SERIES_PASS_CANCELLED` and `EVENT_CANCELLED` (`ERASED_ACCOUNT_EMAIL_TYPES`), by email only, at the holder email kept on its
 tickets and passes (`email_policy.recipient_address`). The dispatcher drops every other type.
 
+## Emails that are not logged
+
+`send_email(log=False)` writes no `EmailLog` row and puts no subject in the log lines. A failed send is still logged.
+
+Use it when the address or the text must not be stored. The only users are the ticket email and the cancellation email to the person of a [ticket for another person](member-register.md#day-memberships-for-other-people) (#2072). That person can delete their data. An `EmailLog` row would keep the address and the body.
+
+These tasks also differ from other direct emails:
+
+- They check the [suppression list](#suppression-list), invitation opt-outs included, before they send.
+- For the ticket email, a suppressed address and a send that failed 3 retries set only `email_failed_at`. The buyer sees `not_sent` for both. The cancellation email deletes the data in both cases.
+- `List-Unsubscribe` of the ticket email points at the person's own page. In the cancellation email it is the contact address of the organizer, else the support address of the platform, else the privacy page.
+- The ticket email attaches files made in memory (`send_email(attachments=…)`). Use this only in a direct call: bytes cannot go through the broker.
+
 ## Sender identity
 
 Mail falls into two groups.
@@ -73,8 +86,8 @@ POSTing silently, so nothing is switched off by the click.
 `ticket_checked_in`, `payment_confirmation`, `questionnaire_evaluation_result`, the holder-facing
 `membership_*` types, `waitlist_spot_available`, the holder-facing `series_pass_*` types (purchase,
 extension, cancellation), and the subscriber-facing `subscription_*` types (renewal, payment failure,
-expiry, cancellation, renewal reminder, price migration, revival checkout). The guest RSVP and ticket
-confirmation emails follow the same rule. An organization is a tenant when it has an active
+expiry, cancellation, renewal reminder, price migration, revival checkout). The guest RSVP, ticket and
+questionnaire confirmation emails follow the same rule. An organization is a tenant when it has an active
 `custom_domain` **and** `custom_domain_enabled` is on; every other organization keeps
 `DEFAULT_FROM_EMAIL` for these types. Staff alerts (`staff_*`, the `rsvp_*` types, which go only to
 staff and owners) stay on the platform sender. The gate reads columns on the one organization lookup
@@ -155,9 +168,15 @@ email anyway, so the email delivery is marked failed and the in-app notification
 | `account_banned` | The user must learn why they lost access |
 | `system_announcement` | Terms of service, privacy policy and platform-wide notices |
 
-`TRANSACTIONAL_TYPES` is a wider set: it also holds the opt-out-able `staff_*` alert types, the
-custom-domain owner types, `staff_payment_disputed` and `staff_banned_buyer_paid`. Those skip the digest but are **not**
+`TRANSACTIONAL_TYPES` is a wider set: it also holds the opt-out-able staff ticket and payment alerts, `refund_failed`, the
+custom-domain and webhook-destination owner types, `membership_invitation_received`, and the types with a deadline
+(`event_reminder`, `event_cancelled`, `event_updated`, `waitlist_spot_available`). Those skip the digest but are **not**
 mandatory. Mandatory types get the preferences-page `List-Unsubscribe` with no one-click header.
+
+`GUEST_REQUIRED_EMAIL_TYPES` (`questionnaire_evaluation_result`) is mandatory by email for a guest only (#2118): silence, the
+email switch, a disabled type and the digest do not apply, and the header has no one-click. An account keeps its settings.
+The digest never contains it for a guest, because a digest row has no result and no links. When it still has no email delivery after
+one hour, the hourly digest task dispatches it again, for 24 hours and whatever the settings of the guest are.
 
 !!! danger "`system_announcement` is never promotional"
     Because nobody can opt out of it, `system_announcement` is reserved for Terms of Service,
@@ -172,14 +191,20 @@ which the dispatcher, the email channel and the digest all use.
 
 - **Silence all** (`silence_all_notifications`) stops every non-mandatory notification on every
   channel, in-app included. Mandatory types still arrive.
-- **Email channel off** stops email for every non-mandatory type.
+- **Email channel off** stops email for every non-mandatory type, except a type whose per-type channels include email.
 - **Per-type toggles** disable one type, or pin its channels.
 - **Unsubscribe page** (the footer link, `{frontend}/unsubscribe?token=…`): the user edits the
   global fields (silence, channels, digest) and only the fields they submit change. It no longer
   copies the submitted channels onto every type, which used to make a later re-enable ineffective.
   Migration `0028_unpin_unsubscribe_overrides` undoes those old per-type pins.
 - **Digest**: on an hourly, daily or weekly digest, types that are neither mandatory nor
-  transactional create the in-app notification now and their email waits for the digest. The digest only contains types the user
+  transactional go out by in-app and Telegram now and their email waits for the digest. When the email channel is off,
+  there is no digest, so an email that a per-type override asks for goes out at once. The digest leaves out every
+  notification that already has an email delivery, whatever its status: a failed one belongs to
+  `retry_failed_deliveries`, which takes failures of the last 24 hours with fewer than 5 attempts and no suppressed
+  address. After that, the email is not sent again. For a type that never waits for the digest, the period that the digest covers is one hour
+  earlier: the dispatcher may not have recorded the email of a fresh notification yet. One that still has no email
+  delivery after that hour is in the next digest, if it is still unread. The digest only contains types the user
   may still be emailed, and skips users who silenced everything, turned email off, or whose
   address is suppressed. Mandatory and transactional types (`MANDATORY_TYPES | TRANSACTIONAL_TYPES`) never wait for the digest.
 
@@ -279,7 +304,8 @@ opt-out); replays of the same event change nothing.
 - **What it blocks**: notification email and digests to users (invitation opt-outs excepted), and
   invitation email to addresses without an account (all reasons). A blocked notification delivery
   is marked `FAILED` with `metadata.suppression_reason` and is never retried. Account mail sent
-  outside the notification system (verification, password reset) is not checked.
+  outside the notification system (verification, password reset) is not checked. The email to the person of a
+  [ticket for another person](#emails-that-are-not-logged) is checked (all reasons).
 - **Feeding it**: the provider webhook at `POST /api/email-events/brevo`, inert unless
   `EMAIL_WEBHOOK_SECRET` is set (see [setup](../self-hosting/tiers.md#bounce-and-complaint-webhook)).
   Complaints keep the delivery `SENT` and set `metadata.complained`; bounces mark it `FAILED`.

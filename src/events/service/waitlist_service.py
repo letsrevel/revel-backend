@@ -138,7 +138,7 @@ def process_waitlist_for_event(event_id: uuid.UUID) -> ProcessResult:
         ]
     )
 
-    _dispatch_offer_notifications([o.id for o in offers])
+    dispatch_offer_notifications([o.id for o in offers])
 
     return ProcessResult(
         status="ok",
@@ -410,8 +410,8 @@ def enqueue_waitlist_processing(event_id: uuid.UUID) -> None:
     )
 
 
-def _dispatch_offer_notifications(offer_ids: list[uuid.UUID]) -> None:
-    """Dispatch WAITLIST_SPOT_AVAILABLE notifications for fresh offers at commit.
+def dispatch_offer_notifications(offer_ids: list[uuid.UUID]) -> None:
+    """Dispatch WAITLIST_SPOT_AVAILABLE notifications for offers at commit.
 
     Each offer has its own commit callback: a failed dispatch is logged with the offer id,
     and the other offers in the batch still get their notification (#1488).

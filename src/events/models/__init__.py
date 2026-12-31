@@ -2,6 +2,7 @@ from .announcement import Announcement
 from .attendee_invoice import AttendeeInvoice, AttendeeInvoiceCreditNote, AttendeeInvoiceStatus
 from .blacklist import Blacklist, WhitelistRequest
 from .bookmark import EventBookmark
+from .checkbox import CheckboxAcceptance, CheckboxAnswer, CheckboxText
 from .discount_code import DiscountCode
 from .dispute import Dispute
 from .event import (
@@ -29,6 +30,7 @@ from .membership import (
 )
 from .membership_record import (
     MembershipRecord,
+    MembershipRecordAcceptanceMethod,
     MembershipRecordEndedReason,
     MembershipRecordInviteStatus,
     MembershipRecordKind,
@@ -92,6 +94,12 @@ from .ticket import (
     TicketSaleSource,
     TicketTier,
 )
+from .ticket_day_member import (
+    DayMemberNoticeConfirmation,
+    TicketDayMember,
+    TicketDayMemberErasedReason,
+    TicketDayMemberState,
+)
 from .ticket_number import TicketNumberSequence
 from .user_note import OrganizationUserNote
 from .venue import PriceCategory, Venue, VenueSeat, VenueSector
@@ -116,8 +124,14 @@ __all__ = [
     # Blacklist
     "Blacklist",
     "CancellationSource",
+    # Checkboxes
+    "CheckboxAcceptance",
+    "CheckboxAnswer",
+    "CheckboxText",
     # Subscriptions
     "CustomerProfile",
+    # Day memberships for other people
+    "DayMemberNoticeConfirmation",
     # Discount codes
     "DiscountCode",
     "Dispute",
@@ -142,6 +156,7 @@ __all__ = [
     "MembershipPayment",
     "MembershipPaymentStatus",
     "MembershipRecord",
+    "MembershipRecordAcceptanceMethod",
     "MembershipRecordEndedReason",
     "MembershipRecordInviteStatus",
     "MembershipRecordKind",
@@ -201,6 +216,9 @@ __all__ = [
     "SubscriptionPaymentMethod",
     "Ticket",
     "TicketAttribution",
+    "TicketDayMember",
+    "TicketDayMemberErasedReason",
+    "TicketDayMemberState",
     "TicketNumberSequence",
     "TicketSaleSource",
     "TicketTier",

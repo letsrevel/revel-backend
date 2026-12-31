@@ -20,6 +20,7 @@ from events import models
 from events.compliance.enforcement import attendee_invoicing_active
 from events.models import TicketTier
 from events.models.ticket import MAX_CHECK_IN_OFFSET
+from events.utils.day_member_notice import current_confirmation
 from events.utils.refund_policy import (
     MAX_CANCELLATION_DEADLINE_MINUTES,
     RefundPolicy,
@@ -29,6 +30,8 @@ from events.utils.refund_policy import (
 )
 from events.utils.tier_pricing import painted_categories, parse_price_map, unsellable_zone_ids
 
+from .checkbox import CheckboxesEditSchema, CheckboxSchema
+from .day_member import DayMemberNoticeConfirmationSchema, DayMemberNoticeInput
 from .organization import MembershipTierSchema
 from .venue import TierPricingGapSchema, TierUnsellableZoneSchema, VenueSchema, VenueSectorSchema
 
@@ -333,6 +336,13 @@ class TicketTierSchema(ModelSchema):
         )
 
 
+class EventTicketTierSchema(TicketTierSchema):
+    """A tier in the tier list of ONE event. Nested and cross-event tiers never carry the checkbox texts."""
+
+    checkboxes: list[CheckboxSchema] = []
+    day_members_allowed: bool = False  # the buyer may enter other people (#2072)
+
+
 # ---- TicketTier Schemas for Admin CRUD ----
 
 # The per-seat-category price map (``{price_category_id: decimal-string}``).
@@ -359,7 +369,7 @@ class TicketTierPriceValidationMixin(Schema):
         return self
 
 
-class TicketTierCreateSchema(TicketTierPriceValidationMixin):
+class TicketTierCreateSchema(TicketTierPriceValidationMixin, CheckboxesEditSchema, DayMemberNoticeInput):
     name: OneToOneFiftyString
     description: StrippedString | None = None
     visibility: TicketTier.Visibility = TicketTier.Visibility.PUBLIC
@@ -452,7 +462,7 @@ class TicketTierCreateSchema(TicketTierPriceValidationMixin):
         return self
 
 
-class TicketTierUpdateSchema(TicketTierPriceValidationMixin):
+class TicketTierUpdateSchema(TicketTierPriceValidationMixin, CheckboxesEditSchema, DayMemberNoticeInput):
     name: OneToOneFiftyString | None = None
     description: StrippedString | None = None
     visibility: TicketTier.Visibility | None = None
@@ -588,6 +598,8 @@ class TicketTierDetailSchema(ModelSchema):
     pricing_gaps: list[TierPricingGapSchema] = Field(default_factory=list)
     unsellable_zones: list[TierUnsellableZoneSchema] = Field(default_factory=list)
     external_sales: list[ExternalSalesSchema] = Field(default_factory=list)
+    checkboxes: list[CheckboxSchema] = []
+    day_member_notice: DayMemberNoticeConfirmationSchema | None = None
 
     class Meta:
         model = TicketTier
@@ -626,6 +638,13 @@ class TicketTierDetailSchema(ModelSchema):
             "allow_user_cancellation",
             "cancellation_deadline_hours",
         ]
+
+    @staticmethod
+    def resolve_day_member_notice(obj: t.Any) -> t.Any:
+        """The newest confirmation of the organizer notice; a list prefetches the rows."""
+        if isinstance(obj, TicketTierDetailSchema):
+            return obj.day_member_notice
+        return current_confirmation(obj)
 
     @staticmethod
     def resolve_cancellation_deadline_minutes(obj: t.Any) -> int | None:

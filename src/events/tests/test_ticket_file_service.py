@@ -14,6 +14,7 @@ from django.utils import timezone
 
 from accounts.models import RevelUser
 from conftest import RevelUserFactory
+from events import utils as events_utils
 from events.models import Event, Organization, Ticket, TicketTier
 from events.service import ticket_file_service
 
@@ -649,3 +650,16 @@ class TestContentHashAddressVisibility:
         visible = ticket_file_service.compute_content_hash(ticket)
 
         assert hidden != visible
+
+
+@pytest.mark.parametrize(("language", "regenerates"), [("en", True), ("de", False)])
+def test_date_format_version_renders_only_english_caches_again(
+    language: str, regenerates: bool, ticket_with_tier: Ticket, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A new English date format must not leave old cached files in place (#2108)."""
+    ticket_with_tier.user.language = language
+    before = ticket_file_service.compute_content_hash(ticket_with_tier)
+
+    monkeypatch.setattr(events_utils, "ENGLISH_DATE_FORMAT_VERSION", "other")
+
+    assert (ticket_file_service.compute_content_hash(ticket_with_tier) != before) is regenerates

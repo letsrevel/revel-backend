@@ -66,6 +66,8 @@ def kept_holdings(user: "RevelUser", now: datetime) -> KeptHoldings:
 def snapshot_holders(user: "RevelUser", kept: KeptHoldings) -> None:
     """Copy the holder name and email onto the kept tickets and passes, before the account is anonymised.
 
+    It also clears the buyer's note and typed pronouns on the kept tickets.
+
     The kept name is the name that the organization already had. A ticket keeps a ``guest_name`` that is
     already set (it can name another person). A ticket without one gets the account name only when its
     organization knows the holder (``is_known_holder_id``): staff saw the profile name of that holder
@@ -78,9 +80,12 @@ def snapshot_holders(user: "RevelUser", kept: KeptHoldings) -> None:
     """
     name = (user.preferred_name or user.get_full_name()).strip()[:255]
     tickets = Ticket.objects.filter(pk__in=kept.ticket_ids)
-    tickets.update(holder_email=user.email)
-    # A group companion (#1770) is not the buyer: its blank name stays blank.
-    unnamed = tickets.filter(guest_name="").filter(Q(group_id__isnull=True) | Q(group_id=F("pk")))
+    # The note and the typed pronouns are the buyer's own words: they do not stay (#2116, #2117).
+    tickets.update(holder_email=user.email, note="", guest_pronouns="")
+    # A group companion (#1770) and the person of a day membership ticket (#2072) are not the buyer: no name.
+    unnamed = tickets.filter(guest_name="", day_member__isnull=True).filter(
+        Q(group_id__isnull=True) | Q(group_id=F("pk"))
+    )
     organization_ids = set(unnamed.values_list("event__organization_id", flat=True))
     known_to = [organization_id for organization_id in organization_ids if is_known_holder_id(organization_id, user.pk)]
     unnamed.filter(event__organization_id__in=known_to).update(guest_name=name)

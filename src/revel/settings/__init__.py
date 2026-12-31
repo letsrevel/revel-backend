@@ -15,3 +15,5 @@ from .oauth import *  # noqa: F403, F401
 from .turnstile import *  # noqa: F403, F401
 from .cloudflare import *  # noqa: F403, F401
 from .webhooks import *  # noqa: F403, F401
+from .day_members import *  # noqa: F403, F401
+from .guest_questionnaires import *  # noqa: F403, F401

@@ -78,7 +78,7 @@ def _build_workbook(export: FileExport) -> bytes:
     # ``.get``: rows created by an older web process (rolling deploy) carry no flag.
     include_merged = bool(export.parameters.get("include_merged", False))
 
-    qs = MembershipRecord.objects.filter(organization=organization).select_related("tier")
+    qs = MembershipRecord.objects.filter(organization=organization).select_related("tier").defer("accepted_checkboxes")
     if not include_merged:
         qs = qs.unmerged()
     if day is not None:

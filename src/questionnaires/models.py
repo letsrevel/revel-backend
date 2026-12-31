@@ -334,6 +334,11 @@ class QuestionnaireSubmission(TimeStampedModel):
             self.submitted_at = timezone.now()
 
     @property
+    def answers_deleted(self) -> bool:
+        """True when a guest deleted the content and only the rejected result stays (#2118)."""
+        return (self.metadata or {}).get("answers_deleted") is True
+
+    @property
     def source_event(self) -> SubmissionSourceEventMetadata | None:
         """The source event metadata if available."""
         if self.metadata and "source_event" in self.metadata:

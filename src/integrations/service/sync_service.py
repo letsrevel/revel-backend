@@ -538,14 +538,24 @@ def set_remote_paused(event: Event, provider_key: str, *, tier_id: UUID | None, 
         raise IntegrationError(
             IntegrationErrorCode.TIER_NOT_LINKED, str(_("This tier is not linked to the platform.")), status=404
         )
+    # A resume shows only what a push would show, so it reads the same mapping (#2086). A tier that is in
+    # neither ``mapped.tiers`` nor ``mapped.no_capacity`` has no entry and stays hidden.
+    hidden_by_tier: dict[UUID, bool] = {}
+    if not paused:
+        tier_links = {tl.tier_id: tl for tl in TierLink.objects.filter(event_link=link) if tl.tier_id is not None}
+        resumed = {tl.tier_id for tl in links}
+        mapped = mapper.map_event(
+            event,
+            remote_paused={tid: tl.remote_paused and tid not in resumed for tid, tl in tier_links.items()},
+            remote_tier_ids={tid: tl.remote_id for tid, tl in tier_links.items()},
+            paused_by_import={tid for tid, tl in tier_links.items() if tl.paused_by_import},
+        )
+        hidden_by_tier = {m.tier.id: m.remote.hidden for m in mapped.tiers} | mapped.no_capacity
     updated: list[UUID] = []
     failed: list[TierPauseFailureSchema] = []
     for index, tl in enumerate(links):
         tier = t.cast(TicketTier, tl.tier)
-        # Resuming clears the organizer's remote pause, but the class must stay hidden when the
-        # tier is unlisted or locally `sales_paused` — otherwise resume puts a tier on sale
-        # externally that nobody can buy on Revel.
-        hidden = mapper.tier_hidden(tier, paused, paused_by_import=tl.paused_by_import)
+        hidden = paused or hidden_by_tier.get(tier.id, True)
         try:
             provider.set_ticket_class_paused(token, link.remote_id, tl.remote_id, hidden)
         except ProviderError as e:

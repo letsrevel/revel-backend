@@ -4,14 +4,16 @@ import typing as t
 
 from aiogram.types import InlineKeyboardMarkup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
+from django.db.models import prefetch_related_objects
 
 from accounts.models import RevelUser
 from common.models import SiteSettings
 from events.models import Event, Organization, OrganizationMembershipRequest
 from events.service.event_manager import EligibilityService
+from events.utils.attendance import has_ticket_place, has_yes_rsvp
 from notifications.enums import NotificationType
 from notifications.models import Notification
-from telegram.keyboards import get_event_eligible_keyboard
+from telegram.keyboards import get_event_eligible_keyboard, get_event_place_keyboard
 
 
 def get_notification_keyboard(notification: Notification) -> InlineKeyboardMarkup | None:
@@ -134,7 +136,15 @@ def _get_event_keyboard(event_id: str, user: RevelUser) -> InlineKeyboardMarkup:
     Returns:
         InlineKeyboardMarkup with appropriate actions
     """
-    event = Event.objects.select_related("organization").prefetch_related("ticket_tiers").get(pk=event_id)
+    event = Event.objects.select_related("organization").get(pk=event_id)
+
+    # A user with a place gets no sign-up or waitlist actions, so skip the eligibility check.
+    if has_ticket_place(event.id, user.id):
+        return get_event_place_keyboard(event, can_cancel_rsvp=False)
+    if has_yes_rsvp(event.id, user.id):
+        return get_event_place_keyboard(event, can_cancel_rsvp=not event.requires_ticket)
+
+    prefetch_related_objects([event], "ticket_tiers")
     eligibility_service = EligibilityService(user=user, event=event)
     eligibility = eligibility_service.check_eligibility()
 

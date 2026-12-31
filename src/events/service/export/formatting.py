@@ -1,5 +1,6 @@
 """Shared Excel formatting utilities for export services."""
 
+import re
 import typing as t
 from uuid import UUID
 
@@ -54,13 +55,21 @@ MIN_WIDTH = 10
 MAX_WIDTH = 60
 
 
-def sanitize_cell(value: t.Any) -> t.Any:
-    """Neutralise spreadsheet/CSV formula injection (CWE-1236).
+# The characters that XML 1.0, and so an xlsx cell, cannot hold. openpyxl's own pattern misses the last two.
+_UNSTORABLE_CHARACTERS_RE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
 
-    Prefixes any string a spreadsheet app would interpret as a formula with a
-    literal apostrophe so it is rendered as inert text.
+
+def sanitize_cell(value: t.Any) -> t.Any:
+    """Make a text safe for a cell: no unstorable characters, no formula injection (CWE-1236).
+
+    Removes the characters that a spreadsheet cannot store, because one of them fails the whole file.
+    Then prefixes any string a spreadsheet app would interpret as a formula with a literal apostrophe,
+    so it is rendered as inert text. In this order: a removed character must not hide a formula.
     """
-    if isinstance(value, str) and value and value[0] in ("=", "+", "-", "@", "\t", "\r", "\n"):
+    if not isinstance(value, str):
+        return value
+    value = _UNSTORABLE_CHARACTERS_RE.sub("", value)
+    if value.startswith(("=", "+", "-", "@", "\t", "\r", "\n")):
         return "'" + value
     return value
 

@@ -13,6 +13,7 @@ from events.models import Event, EventRSVP, Ticket, TicketAttribution
 from events.service.holder_visibility import annotate_holder_known
 from events.utils.erased_holder import holder_email
 
+from .checkbox_columns import CheckboxColumns, load_checkbox_columns, write_checkboxes_sheet
 from .formatting import (
     auto_fit_columns,
     compute_pronoun_distribution,
@@ -61,9 +62,12 @@ def _build_attendee_workbook(export: FileExport) -> bytes:
 
     ticket_checked_in = sum(1 for tk in tickets if tk.status == Ticket.TicketStatus.CHECKED_IN)
 
+    checkboxes = load_checkbox_columns(tickets, rsvps)
+
     wb = Workbook()
     _write_summary_sheet(wb, event, tickets, rsvps, ticket_checked_in)
-    _write_attendees_sheet(wb, tickets, rsvps)
+    _write_attendees_sheet(wb, tickets, rsvps, checkboxes)
+    write_checkboxes_sheet(wb, checkboxes)
 
     buf = BytesIO()
     wb.save(buf)
@@ -117,7 +121,7 @@ def _write_summary_sheet(
     for row in summary_rows:
         ws.append(row)
     for pronouns, count in sorted_pronouns:
-        ws.append((f"  {pronouns}", count))
+        ws.append((sanitize_cell(f"  {pronouns}"), count))
 
     style_summary_sheet(ws)
 
@@ -138,7 +142,9 @@ _RSVP_STATUS_DISPLAY: dict[str, str] = {
 }
 
 
-def _write_attendees_sheet(wb: Workbook, tickets: list[Ticket], rsvps: list[EventRSVP]) -> None:
+def _write_attendees_sheet(
+    wb: Workbook, tickets: list[Ticket], rsvps: list[EventRSVP], checkboxes: CheckboxColumns
+) -> None:
     """Populate the Attendees sheet."""
     ws = wb.create_sheet("Attendees")
     headers = [
@@ -159,10 +165,12 @@ def _write_attendees_sheet(wb: Workbook, tickets: list[Ticket], rsvps: list[Even
         "UTM Medium",
         "UTM Campaign",
         "UTM Content",
+        "Note",
+        *checkboxes.headings,
     ]
     ws.append(headers)
 
-    for ticket in tickets:
+    for ticket, answers in zip(tickets, checkboxes.ticket_rows, strict=True):
         payment = getattr(ticket, "payment", None)
         seat_label = sanitize_cell(ticket.seat.label) if ticket.seat else ""
         is_checked_in = ticket.status == Ticket.TicketStatus.CHECKED_IN
@@ -179,7 +187,8 @@ def _write_attendees_sheet(wb: Workbook, tickets: list[Ticket], rsvps: list[Even
                 if ticket.user
                 else "",
                 sanitize_cell(holder_email(ticket)) if ticket.user else "",
-                sanitize_cell(ticket.user.pronouns) if known else "",
+                # What the guest typed for this ticket (#2117) wins over the profile.
+                sanitize_cell(ticket.guest_pronouns or (ticket.user.pronouns if known else "")),
                 "Ticket",
                 "",
                 sanitize_cell(ticket.tier.name) if ticket.tier else "",
@@ -192,10 +201,12 @@ def _write_attendees_sheet(wb: Workbook, tickets: list[Ticket], rsvps: list[Even
                 # Group tickets (#1770): members share the lead's id; the first 8 characters tell groups apart.
                 str(ticket.group_id)[:8] if ticket.group_id else "",
                 *(sanitize_cell(attribution.get(key, "")) for key in _ATTRIBUTION_KEYS),
+                sanitize_cell(ticket.note),
+                *checkboxes.cells(answers),
             ]
         )
 
-    for rsvp in rsvps:
+    for rsvp, answers in zip(rsvps, checkboxes.rsvp_rows, strict=True):
         rsvp_known = bool(rsvp.user) and rsvp.holder_known  # type: ignore[attr-defined]
         ws.append(
             [
@@ -213,6 +224,8 @@ def _write_attendees_sheet(wb: Workbook, tickets: list[Ticket], rsvps: list[Even
                 "",
                 "",
                 *([""] * len(_ATTRIBUTION_KEYS)),
+                sanitize_cell(rsvp.note),
+                *checkboxes.cells(answers),
             ]
         )
 

@@ -1,5 +1,7 @@
 """EventManager for handling RSVP and ticket operations."""
 
+import typing as t
+
 from django.conf import settings
 from django.db import transaction
 from django.shortcuts import get_object_or_404
@@ -16,11 +18,14 @@ from events.models import (
     Ticket,
     TicketTier,
 )
+from events.models.checkbox import CheckboxAnswer
+from events.schema.checkbox import CheckboxAnswerInput
+from events.service import checkbox_service
 from events.service.waitlist_service import enqueue_waitlist_processing
 from events.utils.visibility import is_shut_out
 from webhooks.service import org_events
 
-from .enums import NextStep, Reasons
+from .enums import NextStep, Reasons, StoredAnswers
 from .gates import EventStatusGate
 from .service import EligibilityService
 from .types import EventUserEligibility, UserIsIneligibleError
@@ -55,14 +60,24 @@ class EventManager:
     ensuring eligibility checks pass and there are no race conditions.
     """
 
-    def __init__(self, user: RevelUser, event: models.Event) -> None:
-        """Initialize the EventManager."""
+    def __init__(
+        self, user: RevelUser, event: models.Event, *, stored_answers: StoredAnswers = StoredAnswers.READ
+    ) -> None:
+        """Initialize the EventManager. ``stored_answers``: see :class:`EligibilityService`."""
         self.user = user
         self.event = event
-        self.eligibility_service = EligibilityService(user, event)
+        self.eligibility_service = EligibilityService(user, event, stored_answers=stored_answers)
 
     @transaction.atomic
-    def rsvp(self, answer: EventRSVP.RsvpStatus, bypass_eligibility_checks: bool = False, note: str = "") -> EventRSVP:
+    def rsvp(
+        self,
+        answer: EventRSVP.RsvpStatus,
+        bypass_eligibility_checks: bool = False,
+        note: str = "",
+        *,
+        checkbox_answers: t.Sequence[CheckboxAnswerInput] = (),
+        confirmed_answers: checkbox_service.ConfirmedAnswers | None = None,
+    ) -> EventRSVP:
         """RSVP to an event.
 
         A user can RSVP if an Event DOES not require a ticket, AND:
@@ -78,6 +93,10 @@ class EventManager:
             bypass_eligibility_checks: Whether to bypass eligibility checks.
             note: Optional attendee note; requires event.accept_rsvp_notes. Every call
                 overrides the stored note wholesale.
+            checkbox_answers: Answers to the boxes of the event (#2071). Read only for a "yes". A repeated "yes"
+                needs none when the stored answers cover the boxes that are required now.
+            confirmed_answers: Answers checked at an earlier request (guest confirmation). For a "yes" they
+                are stored as they are, in place of a check of ``checkbox_answers``.
 
         Returns:
             EventRSVP
@@ -86,12 +105,15 @@ class EventManager:
             UserIsIneligibleError
             HttpError: 400 when setting or changing a note while the event does not
                 accept RSVP notes.
+            CheckboxError: A "yes" does not accept a required box, or an answer does not fit the current
+                boxes (nothing is written). Not raised with ``confirmed_answers``.
             Http404: The event was deleted (#1824).
         """
         # First lock of the RSVP: delete_event locks the event FOR UPDATE, so an RSVP either sees it gone (404) or
         # commits before the delete reads the RSVPs. Without it, the insert fails at commit on its foreign key.
         locked = get_object_or_404(
-            models.Event.objects.select_for_update(no_key=True).only("pk", "status", "end"), pk=self.event.pk
+            models.Event.objects.select_for_update(no_key=True).only("pk", "status", "end", "checkboxes"),
+            pk=self.event.pk,
         )
         # The gates read the event before the lock: a cancel that committed since then counts too.
         for event in (self.event, self.eligibility_service.event):
@@ -131,6 +153,8 @@ class EventManager:
         if claims_seat:
             self._assert_capacity(use_tickets=False, tier=None)
 
+        entries = self._checkbox_entries(answer, locked, checkbox_answers, confirmed_answers, repeats_yes=has_yes_rsvp)
+
         previous_status = (
             EventRSVP.objects.filter(user=self.user, event=self.event).values_list("status", flat=True).first()
             if settings.WEBHOOKS_ORG_ENABLED
@@ -142,6 +166,13 @@ class EventManager:
             # The holder answering themselves makes the row theirs, even if staff created it.
             {"status": answer, "note": note, "source": EventRSVP.Source.SELF},
         )
+        checkbox_service.record_acceptance(
+            self.user,
+            entries,
+            event=self.event,
+            rsvp=rsvp,
+            answered_at=confirmed_answers.answered_at if confirmed_answers else None,
+        )
         if answer == EventRSVP.RsvpStatus.YES:
             self._claim_active_offer()
         elif has_yes_rsvp:
@@ -149,6 +180,40 @@ class EventManager:
             enqueue_waitlist_processing(self.event.id)
         org_events.emit_rsvp_updated(rsvp, previous_status)
         return rsvp
+
+    def _checkbox_entries(
+        self,
+        answer: EventRSVP.RsvpStatus,
+        locked: models.Event,
+        checkbox_answers: t.Sequence[CheckboxAnswerInput],
+        confirmed_answers: checkbox_service.ConfirmedAnswers | None,
+        *,
+        repeats_yes: bool,
+    ) -> list[CheckboxAnswer]:
+        """The checkbox entries to store with an RSVP (#2071). Only a "yes" has boxes.
+
+        Args:
+            answer: The RSVP status.
+            locked: The locked event row. An organizer edit of its boxes waits for this transaction.
+            checkbox_answers: The answers of this request.
+            confirmed_answers: Answers checked at an earlier request, used in place of a check.
+            repeats_yes: The person already says yes. Without answers (for example a note edit) this passes
+                when the stored answers cover the boxes that are required now.
+
+        Returns:
+            The entries; empty when there is nothing to store.
+
+        Raises:
+            CheckboxError: A required box is not accepted, or an answer does not fit the current boxes.
+        """
+        if answer != EventRSVP.RsvpStatus.YES:
+            return []
+        if confirmed_answers is not None:
+            return confirmed_answers.entries
+        if repeats_yes and not checkbox_answers and checkbox_service.accepted_before(self.user, locked):
+            return []
+        scope = checkbox_service.CheckboxScope.for_event(locked)
+        return checkbox_service.check_answers([checkbox_service.AnsweredList(checkbox_answers, [scope])])
 
     def _assert_not_stopped(self) -> None:
         """Refuse a new "yes" on a cancelled or finished event, for the owner and staff too.

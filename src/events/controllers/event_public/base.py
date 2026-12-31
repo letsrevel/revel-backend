@@ -9,14 +9,9 @@ from ninja_extra.exceptions import NotFound
 from common.controllers import UserAwareController
 from events import models
 from events.service import event_service
-from events.service.tokens import TokenRejection
+from events.service.tokens import TOKEN_GONE_MESSAGES, TokenRejection
 from questionnaires.models import Questionnaire
 from questionnaires.service import SubmissionService
-
-TOKEN_GONE_MESSAGES = {
-    "expired": _("This invitation link has expired."),
-    "used_up": _("This invitation link has reached its maximum number of uses."),
-}
 
 
 class EventPublicBaseController(UserAwareController):
@@ -43,6 +38,7 @@ class EventPublicBaseController(UserAwareController):
         """Get the queryset for discovery listings (hides UNLISTED from non-owner/non-staff users)."""
         return (
             models.Event.objects.full()
+            .without_checkboxes()
             .discoverable_for_user(self.maybe_user(), include_past=include_past)
             .with_user_bookmark(self.maybe_user())
         )

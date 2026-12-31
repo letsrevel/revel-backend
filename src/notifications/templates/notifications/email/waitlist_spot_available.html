@@ -6,8 +6,10 @@
 
 {% if context.is_cutoff_batch %}
 <p>{% trans "This is the final call — the waitlist has opened to everyone." %}</p>
-{% else %}
+{% elif context.offer_id %}
 <p>{% trans "You've been selected from the waitlist." %}</p>
+{% else %}
+<p>{% trans "The spot is not reserved for you: the first person to take it gets it." %}</p>
 {% endif %}
 
 {% if context.expires_at_formatted %}
@@ -23,7 +25,7 @@
 </div>
 
 <center>
-    <a href="{{ context.event_url }}" class="button">{% trans "Claim Your Spot" %}</a>
+    <a href="{{ context.event_url }}" class="button">{% if context.offer_id %}{% trans "Claim Your Spot" %}{% else %}{% trans "View Event" %}{% endif %}</a>
 </center>
 
 <p style="color: #666; font-size: 14px; margin-top: 30px;">{% trans "You're receiving this because you're on the waitlist for this event." %}</p>

@@ -765,7 +765,7 @@ def reserve_series_pass_payments(
         status = VatIdStatus.from_vies(billing_info.vat_id, None)  # never VIES-checked on this path
         billing_snapshot = _build_billing_snapshot(billing_info, False, False, status)
 
-    tier_map = TicketTier.objects.in_bulk([ticket.tier_id for ticket in tickets])
+    tier_map = TicketTier.objects.defer("checkboxes").in_bulk([ticket.tier_id for ticket in tickets])
     payments = []
     for i, ticket in enumerate(tickets):
         rate = get_effective_vat_rate(tier_map[ticket.tier_id], org)

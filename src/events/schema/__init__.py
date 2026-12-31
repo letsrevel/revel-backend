@@ -10,6 +10,15 @@ All schemas are re-exported here for backward compatibility.
 # Access rules
 from .access_rules import AccessRulesSchema
 
+# Checkboxes
+from .checkbox import (
+    CheckboxAnswerInput,
+    CheckboxAnswerSchema,
+    CheckboxErrorSchema,
+    CheckboxSchema,
+    RegisterCheckboxAnswerSchema,
+)
+
 # Announcement schemas
 from .announcement import (
     AnnouncementCreateSchema,
@@ -80,6 +89,7 @@ from .event import (
     EventComplianceSchema,
     EventCreateSchema,
     EventDetailSchema,
+    GeneratedEventSchema,
     EventDuplicateSchema,
     EventEditSchema,
     EventEditSlugSchema,
@@ -180,6 +190,7 @@ from .member_register import (
     MemberRegisterInvitePreviewSchema,
     MemberRegisterMergeSchema,
     MembershipRecordCreateSchema,
+    MembershipRecordDetailSchema,
     MembershipRecordEndSchema,
     MembershipRecordSchema,
     MembershipRecordUpdateSchema,
@@ -321,6 +332,7 @@ from .rsvp import (
     EventRSVPSchema,
     EventUserStatusResponse,
     GuestRSVPRequestSchema,
+    RSVPAdminDetailSchema,
     RSVPCreateSchema,
     RSVPDetailSchema,
     StaffRSVPSchema,
@@ -412,6 +424,20 @@ from .subscription_plan import (
 )
 from .subscription_plan_change import SubscriptionPlanChangeRefusedSchema
 
+from .guest_questionnaire import (
+    GuestAnswersPageSchema,
+    GuestAnswersState,
+    GuestQuestionnaireAnswersSchema,
+    GuestQuestionnaireConfirmedSchema,
+    GuestQuestionnaireErrorCode,
+    GuestQuestionnaireErrorSchema,
+    GuestQuestionnaireItemSchema,
+    GuestQuestionnaireListSchema,
+    GuestQuestionnaireRequestSchema,
+    GuestQuestionnaireResultItemSchema,
+    GuestTokenSchema,
+)
+
 # Ticket and payment schemas
 from .ticket import (
     AdminCancelTicketSchema,
@@ -438,6 +464,7 @@ from .ticket import (
     GuestActionPayload,
     GuestActionResponseSchema,
     GuestCheckoutGroupPayload,
+    GuestPronouns,
     GuestCheckoutResponseSchema,
     GuestMultiTierCheckoutPayload,
     GuestRSVPJWTPayloadSchema,
@@ -468,12 +495,14 @@ from .ticket import (
     TicketRefundSchema,
     TicketSeriesPassSchema,
     TicketTierCreateSchema,
+    EventTicketTierSchema,
     TicketTierDetailSchema,
     TicketTierSchema,
     TicketTierUpdateSchema,
     TierCategoryPriceSchema,
     TierSeatPricingSchema,
     ConfirmedTicketSchema,
+    StaffTicketSchema,
     StaffIssuedTicketSchema,
     UserTicketSchema,
     VATPreviewItemSchema,
@@ -527,6 +556,10 @@ from .waitlist import (
 )
 
 __all__ = [
+    "CheckboxAnswerInput",
+    "CheckboxAnswerSchema",
+    "CheckboxErrorSchema",
+    "CheckboxSchema",
     "AccessRulesSchema",
     "AdditionalResourceCreateSchema",
     "AdditionalResourceSchema",
@@ -604,6 +637,7 @@ __all__ = [
     "EventComplianceSchema",
     "EventCreateSchema",
     "EventDetailSchema",
+    "GeneratedEventSchema",
     "EventDietarySummarySchema",
     "EventDuplicateSchema",
     "EventEditSchema",
@@ -646,11 +680,23 @@ __all__ = [
     "GeneralUserPreferencesSchema",
     "GeneralUserPreferencesUpdateSchema",
     "GenerateSeriesEventsSchema",
+    "GuestAnswersPageSchema",
+    "GuestAnswersState",
+    "GuestQuestionnaireAnswersSchema",
+    "GuestQuestionnaireConfirmedSchema",
+    "GuestQuestionnaireErrorCode",
+    "GuestQuestionnaireErrorSchema",
+    "GuestQuestionnaireItemSchema",
+    "GuestQuestionnaireListSchema",
+    "GuestQuestionnaireRequestSchema",
+    "GuestQuestionnaireResultItemSchema",
+    "GuestTokenSchema",
     "GuestActionConfirmSchema",
     "GuestActionErrorSchema",
     "GuestActionPayload",
     "GuestActionResponseSchema",
     "GuestCheckoutGroupPayload",
+    "GuestPronouns",
     "GuestCheckoutResponseSchema",
     "GuestMultiTierCheckoutPayload",
     "GuestRSVPJWTPayloadSchema",
@@ -700,6 +746,7 @@ __all__ = [
     "MembershipPaymentUpdateSchema",
     "MembershipPaymentVoidSchema",
     "MembershipRecordCreateSchema",
+    "MembershipRecordDetailSchema",
     "MembershipRecordEndSchema",
     "MembershipRecordSchema",
     "MembershipRecordUpdateSchema",
@@ -785,6 +832,7 @@ __all__ = [
     "PublicPlanSchema",
     "QuestionnaireDuplicateSchema",
     "QuestionnaireSummarySchema",
+    "RSVPAdminDetailSchema",
     "RSVPCreateSchema",
     "RSVPDetailSchema",
     "StaffRSVPSchema",
@@ -801,6 +849,7 @@ __all__ = [
     "RefundPreviewCurrencyLine",
     "RefundSchema",
     "RefundWindowSchema",
+    "RegisterCheckboxAnswerSchema",
     "RegisterMatchSchema",
     "RegisterSubscriptionSummarySchema",
     "ReleaseSeatsRequest",
@@ -869,6 +918,7 @@ __all__ = [
     "TicketRefundSchema",
     "TicketSeriesPassSchema",
     "TicketTierCreateSchema",
+    "EventTicketTierSchema",
     "TicketTierDetailSchema",
     "TicketTierSchema",
     "TicketTierUpdateSchema",
@@ -884,6 +934,7 @@ __all__ = [
     "UserNoteUpsertSchema",
     "UserRSVPSchema",
     "ConfirmedTicketSchema",
+    "StaffTicketSchema",
     "StaffIssuedTicketSchema",
     "UserTicketSchema",
     "VATIdUpdateSchema",

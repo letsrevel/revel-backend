@@ -30,11 +30,13 @@ class EventsConfig(AppConfig):
 
         from common.fields import register_markdown_json_list
 
-        from .models import Event, EventSeries
+        from .models import Event, EventSeries, TicketTier
 
         register_markdown_json_list(Event, "schedule", "description")
         for model in (Event, EventSeries, Organization):
             register_markdown_json_list(model, "faq", "answer")
+        register_markdown_json_list(Event, "checkboxes", "text")
+        register_markdown_json_list(TicketTier, "checkboxes", "text")
 
         from .post_deploy import register_post_deploy_tasks
 

@@ -30,7 +30,7 @@ from events.models import (
     TicketAttribution,
     TicketTier,
 )
-from events.service import series_pass_event_checks, series_pass_service
+from events.service import checkbox_service, series_pass_checkboxes, series_pass_event_checks, series_pass_service
 from events.service.event_manager import UserIsIneligibleError
 from events.service.series_pass_questionnaires import check_series_questionnaires
 from events.service.series_pass_service import SeriesPassQuote
@@ -40,6 +40,7 @@ from notifications.signals.series_pass import send_series_pass_purchased
 from webhooks.service import org_events
 
 if t.TYPE_CHECKING:
+    from events.schema.checkbox import CheckboxAnswerInput
     from events.schema.ticket import BuyerBillingInfoSchema
 
 logger = structlog.get_logger(__name__)
@@ -118,6 +119,7 @@ class SeriesPassPurchaseService:
         locked_tiers = {
             tier.pk: tier
             for tier in TicketTier.objects.select_for_update()
+            .defer("checkboxes")
             .filter(pk__in=[link.tier_id for link in future_links])
             .order_by("pk")
         }
@@ -208,8 +210,10 @@ class SeriesPassPurchaseService:
 
     def _future_links(self, now: datetime) -> "QuerySet[SeriesPassTierLink]":
         """The covered events not yet started, without CANCELLED ones: they get no ticket (#1494)."""
-        return self.series_pass.tier_links.filter(event__start__gte=now).exclude(
-            event__status=Event.EventStatus.CANCELLED
+        return (
+            self.series_pass.tier_links.filter(event__start__gte=now)
+            .exclude(event__status=Event.EventStatus.CANCELLED)
+            .defer("event__checkboxes")
         )
 
     def _has_active_held_pass(self) -> bool:
@@ -252,11 +256,15 @@ class SeriesPassPurchaseService:
         billing_info: "BuyerBillingInfoSchema | None" = None,
         *,
         attribution: TicketAttribution | None = None,
+        checkbox_answers: "t.Sequence[CheckboxAnswerInput]" = (),
     ) -> HeldSeriesPass | tuple[HeldSeriesPass, UUID]:
         """Purchase the pass.
 
         ``attribution`` (#922) is stored on the HeldSeriesPass and inherited by every
         ticket materialised for it, now and on later backfills/extensions.
+
+        ``checkbox_answers`` (#2071) is one list for the boxes of all covered events and tiers. Tickets that
+        are issued later are not asked: the buyer is not there.
 
         Returns the HeldSeriesPass (free/offline) or ``(held_pass, reservation_id)``
         for ONLINE passes — the caller must POST the reservation_id to the
@@ -321,7 +329,10 @@ class SeriesPassPurchaseService:
         # One read of every covered event not yet started, the cancelled ones too: they are locked with the
         # others below, and their status under the lock is compared with this read (#1496).
         upcoming_links: list[SeriesPassTierLink] = list(
-            self.series_pass.tier_links.filter(event__start__gte=now).select_related("event").order_by("tier_id")
+            self.series_pass.tier_links.filter(event__start__gte=now)
+            .select_related("event")
+            .defer("event__checkboxes")
+            .order_by("tier_id")
         )
         future_links = [link for link in upcoming_links if link.event.status != Event.EventStatus.CANCELLED]
         self._assert_late_links_eligible(pre_links, future_links)
@@ -342,7 +353,12 @@ class SeriesPassPurchaseService:
         full_tier_event_ids = self._lock_tiers_and_find_full(future_links)
         self._lock_events_and_assert_unchanged(locked_pass, quote, upcoming_links, future_links, full_tier_event_ids)
 
+        # Read under the tier and event locks, in a new statement, so an edit that committed before them counts.
+        scopes = series_pass_checkboxes.read_scopes(self.series_pass.pk, [link.event_id for link in future_links])
+        answers = checkbox_service.check_answers([checkbox_service.AnsweredList(checkbox_answers, scopes)])
+
         held_pass = self._create_held_pass(quote.price, attribution)
+        acceptance = checkbox_service.record_acceptance(self.user, answers, held_pass=held_pass)
         method = self.series_pass.payment_method
         is_free = method == TicketTier.PaymentMethod.FREE or quote.price <= 0
         ticket_status = Ticket.TicketStatus.ACTIVE if is_free else Ticket.TicketStatus.PENDING
@@ -352,7 +368,7 @@ class SeriesPassPurchaseService:
         # authoritative (#644).
         ticket_price_paid = Decimal("0.00") if is_free else None
         tickets = series_pass_service.materialize_tickets(
-            held_pass, future_links, ticket_status, price_paid=ticket_price_paid
+            held_pass, future_links, ticket_status, price_paid=ticket_price_paid, checkbox_acceptance=acceptance
         )
 
         if future_links:

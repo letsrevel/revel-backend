@@ -57,6 +57,9 @@ Users can interact with events directly from Telegram callback queries:
 - Join waitlists
 - Request membership
 
+A person who already has a place (a "yes", or a ticket that is not cancelled) gets no buttons to sign up or to join the
+waitlist. A "yes" on an event without tickets gets "Not Going" and "Maybe", to change the answer.
+
 ### Superuser Broadcast
 
 Superusers can broadcast messages to all bot users via a dedicated FSM flow.

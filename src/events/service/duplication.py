@@ -19,7 +19,7 @@ from events.models import (
     TicketTier,
 )
 from events.models.mixins import IMAGE_PATH_FIELDS
-from events.service import venue_service
+from events.service import day_member_notice, venue_service
 from events.suppression import suppress_check_in_window_rules, suppress_default_tier_creation
 from events.utils.coverage_lock import lock_rows_key_share
 from events.utils.tier_pricing import is_below_online_minimum
@@ -281,6 +281,7 @@ def _duplicate_ticket_tiers(
     """
     if not new_event.requires_ticket:
         return
+    copies: list[tuple[TicketTier, TicketTier]] = []
     for tier in tiers:
         copy_kwargs: dict[str, t.Any] = {}
         for field in tier._meta.concrete_fields:
@@ -307,6 +308,9 @@ def _duplicate_ticket_tiers(
         # The ids come from the same snapshot as the tier row (see duplicate_event).
         new_tier.restricted_to_membership_tiers.set([pk for pk in getattr(tier, "restricted_ids") if pk is not None])
         new_tier.excluded_membership_tiers.set([pk for pk in getattr(tier, "excluded_ids") if pk is not None])
+        copies.append((tier, new_tier))
+    # Nobody is there to confirm for a generated occurrence: the copy keeps the confirmation (#2072).
+    day_member_notice.carry_confirmations(copies)
 
 
 def _duplicate_potluck_items(template_event: Event, new_event: Event) -> None:

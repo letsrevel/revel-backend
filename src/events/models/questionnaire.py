@@ -23,6 +23,7 @@ class OrganizationQuestionnaireQueryset(models.QuerySet["OrganizationQuestionnai
         event_qs = (
             Event.objects.exclude_templates()
             .select_related("city", "venue", "venue__city")
+            .without_checkboxes()
             .annotate(
                 is_future=models.Case(
                     models.When(start__gte=current_time, then=True),
@@ -176,6 +177,16 @@ class EventQuestionnaireSubmission(TimeStampedModel):
         choices=OrganizationQuestionnaire.QuestionnaireType.choices,
         max_length=20,
         db_index=True,
+    )
+    # A secret: no API response, export, admin form, log or notification context has it (not editable: no export).
+    # Text, no foreign key: staff can delete the link while a guest confirms, and neither of them must fail.
+    guest_link = models.CharField(
+        max_length=32,
+        blank=True,
+        default="",
+        db_default="",
+        editable=False,
+        help_text="The id of the invitation link that a guest sent the answers with. The result email uses it (#2118).",
     )
 
     class Meta:

@@ -4,6 +4,7 @@ import typing as t
 
 from django.contrib import admin
 from django.db import transaction
+from django.db.models import QuerySet
 from django.http import HttpRequest
 from unfold.admin import ModelAdmin
 
@@ -40,7 +41,11 @@ class MembershipRecordAdmin(ModelAdmin, OrganizationLinkMixin):  # type: ignore[
         "duplicate_claimant",
     ]
     exclude = ["invite_token"]  # a bearer secret: never shown or editable
-    readonly_fields = ["created_at", "updated_at"]
+    readonly_fields = ["accepted_checkboxes", "created_at", "updated_at"]  # the buyer's answers: never edited
+
+    def get_queryset(self, request: HttpRequest) -> QuerySet[models.MembershipRecord]:
+        """Load the copied checkbox texts only where they are shown (the change page), not for the list."""
+        return super().get_queryset(request).defer("accepted_checkboxes")  # type: ignore[no-any-return]
 
     def get_readonly_fields(self, request: HttpRequest, obj: models.MembershipRecord | None = None) -> t.Any:
         """Lock the account link on an existing entry: linking moves the subscription and the note (service only)."""

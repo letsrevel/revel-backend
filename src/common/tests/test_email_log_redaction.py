@@ -34,6 +34,7 @@ LINKS = {
     "member-register-invite": f"{BASE}/member-invite/{SECRET}",
     "org-membership-invite": f"{BASE}/join/org/{SECRET}",
     "event-claim-invitation": f"{BASE}/claim-invitation/{SECRET}",
+    "event-invitation": f"{BASE}/events/some-event?et={SECRET}",
     "signed-download": f"{BASE}/media/protected/export.zip?exp=1900000000&sig={SECRET}",
 }
 

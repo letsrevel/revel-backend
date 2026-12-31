@@ -23,6 +23,10 @@ from common.models import Legal, SiteSettings
 from common.schema import BannerSchema, FeaturesSchema, LegalSchema, ResponseOk, SSOProviderSchema, VersionResponse
 from common.throttling import AnonDefaultThrottle, UserDefaultThrottle
 from events.controllers.dashboard import DashboardController
+from events.controllers.day_members import (
+    DayMemberPassController,
+    EventAdminDayMembersController,
+)
 from events.controllers.event_admin import EVENT_ADMIN_CONTROLLERS
 from events.controllers.event_public import EVENT_PUBLIC_CONTROLLERS
 from events.controllers.event_series import EventSeriesController
@@ -208,6 +212,8 @@ api.register_controllers(
     MeMembershipApplicationsController,
     MeMembershipQuestionnaireController,
     MemberRegisterInvitesController,
+    DayMemberPassController,
+    EventAdminDayMembersController,
     OwnershipTransfersController,
     StripeWebhookController,
     TlsAskController,

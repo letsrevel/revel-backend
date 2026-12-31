@@ -237,6 +237,12 @@ TRANSACTIONAL_TYPES: frozenset[str] = frozenset(
         # The invitation expires, so it must not wait for a digest sweep.
         NotificationType.MEMBERSHIP_INVITATION_RECEIVED,
         NotificationType.SUBSCRIPTION_REVIVAL_CHECKOUT,
+        # Time-bound: the event starts or the waitlist offer expires (#2077). EVENT_UPDATED is sent only
+        # when the name, start, end, address or city changes. Users can still switch these off.
+        NotificationType.EVENT_REMINDER,
+        NotificationType.EVENT_CANCELLED,
+        NotificationType.EVENT_UPDATED,
+        NotificationType.WAITLIST_SPOT_AVAILABLE,
     }
 )
 
@@ -261,6 +267,10 @@ MANDATORY_TYPES: frozenset[str] = frozenset(
         NotificationType.SYSTEM_ANNOUNCEMENT,
     }
 )
+
+# Types that a guest always gets by email: a guest has no account and cannot see the result anywhere else.
+# Silence, the email switch, a disabled type and the digest do not apply. Accounts keep their settings.
+GUEST_REQUIRED_EMAIL_TYPES: frozenset[str] = frozenset({NotificationType.QUESTIONNAIRE_EVALUATION_RESULT})
 
 # The only types an erased account still receives, by email only, at the holder email kept on its tickets
 # and passes: the organizer can still cancel or refund them (#1476), and a refund that the holder was told

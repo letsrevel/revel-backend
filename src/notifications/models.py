@@ -12,7 +12,12 @@ from django.utils.translation import gettext_lazy as _
 from accounts.models import RevelUser
 from common.fields import MarkdownField
 from common.models import TimeStampedModel
-from notifications.enums import MANDATORY_TYPES, DeliveryStatus, NotificationType
+from notifications.enums import (
+    GUEST_REQUIRED_EMAIL_TYPES,
+    MANDATORY_TYPES,
+    DeliveryStatus,
+    NotificationType,
+)
 
 from .enums import DeliveryChannel
 from .types import NotificationTypeSetting
@@ -103,9 +108,12 @@ class Notification(TimeStampedModel):
         """Whether the recipient cannot opt out of this notification.
 
         Mandatory types (receipts, bans, platform notices) bind the person the transaction
-        belongs to. Staff alerts have their own (non-mandatory) types.
+        belongs to. Staff alerts have their own (non-mandatory) types. For a guest it also holds for the
+        types that a guest always gets (#2118).
         """
-        return self.notification_type in MANDATORY_TYPES
+        return self.notification_type in MANDATORY_TYPES or (
+            self.notification_type in GUEST_REQUIRED_EMAIL_TYPES and self.user.guest
+        )
 
 
 class NotificationDelivery(TimeStampedModel):
@@ -314,6 +322,7 @@ class NotificationPreference(TimeStampedModel):
             2. notification_type enabled check -> []
             3. notification_type_settings[type].channels (if specified) -> use these channels
             4. Otherwise -> use global enabled_channels
+            A guest always has EMAIL for GUEST_REQUIRED_EMAIL_TYPES, whatever steps 1-4 say.
 
         Args:
             notification_type: Notification type
@@ -328,14 +337,17 @@ class NotificationPreference(TimeStampedModel):
                     channels.append(required)
             return channels
 
-        if self.silence_all_notifications:
-            return []
-
-        # Check if notification type is enabled
-        if not self.is_notification_type_enabled(notification_type):
-            return []
-
-        return self._base_channels(notification_type)
+        # False also under silence_all_notifications.
+        channels = (
+            self._base_channels(notification_type) if self.is_notification_type_enabled(notification_type) else []
+        )
+        if (
+            notification_type in GUEST_REQUIRED_EMAIL_TYPES
+            and self.user.guest
+            and DeliveryChannel.EMAIL not in channels
+        ):
+            channels.append(DeliveryChannel.EMAIL)
+        return channels
 
     def _base_channels(self, notification_type: str) -> list[str]:
         """Per-type channel override if set, else the global ``enabled_channels``."""

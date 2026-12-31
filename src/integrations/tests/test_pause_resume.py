@@ -1,13 +1,14 @@
 """Remote pause/resume: synchronous, per tier or all, partial failures reported, remote_paused is the record."""
 
 import json
+import typing as t
 from decimal import Decimal
 
 import pytest
 from django.test.client import Client
 from django.urls import reverse
 
-from events.models import Event, TicketTier
+from events.models import Event, MembershipTier, TicketTier
 from integrations.enums import IntegrationErrorCode
 from integrations.exceptions import IntegrationError, ProviderError
 from integrations.models import EventLink, PlatformConnection, TierLink
@@ -201,6 +202,58 @@ def test_resume_keeps_a_purchase_restricted_tier_hidden(pushed: EventLink, fake_
     vip = pushed.event.ticket_tiers.get(name="VIP")
     vip.purchasable_by = TicketTier.PurchasableBy.MEMBERS
     vip.save(update_fields=["purchasable_by"])
+
+    sync_service.set_remote_paused(pushed.event, "fake", tier_id=None, paused=False)
+
+    assert _hidden(fake_provider, pushed.remote_id) == {"GA": False, "VIP": True}
+
+
+def _members_only(tier: TicketTier) -> None:
+    gold = MembershipTier.objects.create(organization=tier.event.organization, name="Gold")
+    tier.restricted_to_membership_tiers.add(gold)
+
+
+def _grants_day_membership(tier: TicketTier) -> None:
+    day = MembershipTier.objects.create(
+        organization=tier.event.organization, name="Day", kind=MembershipTier.Kind.TEMPORARY
+    )
+    tier.max_tickets_per_user = 1
+    tier.grants_membership_tier = day
+    tier.save()
+
+
+def _group(tier: TicketTier) -> None:
+    # Room for a group. ``Event.save()`` would add the default tier again.
+    Event.objects.filter(pk=tier.event_id).update(max_tickets_per_user=None)
+    tier.event.refresh_from_db()
+    _set(people_per_ticket=2)(tier)
+
+
+def _set(**fields: t.Any) -> t.Callable[[TicketTier], None]:
+    def change(tier: TicketTier) -> None:
+        for name, value in fields.items():
+            setattr(tier, name, value)
+        tier.save()
+
+    return change
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param(_members_only, id="members-only"),
+        pytest.param(_grants_day_membership, id="day-membership"),
+        pytest.param(_group, id="group"),
+        pytest.param(_set(payment_method=TicketTier.PaymentMethod.AT_THE_DOOR), id="offline"),
+        pytest.param(_set(currency="USD"), id="other-currency"),
+    ],
+)
+def test_resume_keeps_a_tier_hidden_that_the_push_no_longer_lists(
+    pushed: EventLink, fake_provider: FakeProvider, change: t.Callable[[TicketTier], None]
+) -> None:
+    """The resume reads the same rule as the push (#2086)."""
+    sync_service.set_remote_paused(pushed.event, "fake", tier_id=None, paused=True)
+    change(pushed.event.ticket_tiers.get(name="VIP"))
 
     sync_service.set_remote_paused(pushed.event, "fake", tier_id=None, paused=False)
 

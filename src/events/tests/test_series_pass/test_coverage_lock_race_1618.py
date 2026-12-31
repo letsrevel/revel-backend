@@ -24,9 +24,10 @@ from django.utils import timezone
 from ninja_jwt.tokens import RefreshToken
 
 from accounts.models import RevelUser
-from events.exceptions import SeriesPassCoverageError
-from events.models import Event, SeriesPass, SeriesPassTierLink, TicketTier
+from events.exceptions import SeriesPassCoverageError, SeriesPassHasHoldersError
+from events.models import Event, SeriesPass, SeriesPassTierLink, Ticket, TicketTier
 from events.service import series_pass_service
+from events.service.series_pass_purchase import SeriesPassPurchaseService
 from events.tests.test_cancel_race_1431_1450 import _assert_waits_on_lock, _Pause, _Runner
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -275,3 +276,34 @@ def test_a_tier_change_locks_a_pass_that_was_linked_while_it_waited(series_pass:
     assert runner.outcome["tier"][0] == "ok", runner.outcome["tier"]
     status, exc = runner.outcome["pass"]
     assert status == "err" and isinstance(exc, ValidationError), runner.outcome["pass"]
+
+
+def test_a_link_removal_waits_for_a_purchase_and_is_then_refused(
+    series_pass: SeriesPass, three_upcoming: list[Event], revel_user: RevelUser
+) -> None:
+    """A removal in the middle of a purchase would give a ticket whose checkboxes nobody asked (#2071)."""
+    link = SeriesPassTierLink.objects.get(series_pass=series_pass, event=three_upcoming[0])
+
+    def purchase() -> None:
+        fresh = SeriesPass.objects.select_related("event_series__organization__city").get(pk=series_pass.pk)
+        SeriesPassPurchaseService(fresh, RevelUser.objects.get(pk=revel_user.pk)).purchase()
+
+    def remove() -> None:
+        series_pass_service.remove_tier_link(SeriesPass.objects.get(pk=series_pass.pk), link)
+
+    # The event locks are the last ones before the purchase reads the boxes.
+    pause = _Pause(lambda sql: "FOR UPDATE" in sql and 'FROM "events_event"' in sql)
+    runner = _Runner()
+    runner.start("purchase", purchase, pause)
+    try:
+        assert pause.reached.wait(timeout=10), "the purchase never locked the events"
+        _assert_waits_on_lock(runner.start("remove", remove))
+    finally:
+        pause.release.set()
+        runner.join()
+
+    assert runner.outcome["purchase"][0] == "ok", runner.outcome["purchase"]
+    status, exc = runner.outcome["remove"]
+    assert status == "err" and isinstance(exc, SeriesPassHasHoldersError), runner.outcome["remove"]
+    assert SeriesPassTierLink.objects.filter(pk=link.pk).exists()
+    assert Ticket.objects.filter(event=three_upcoming[0], user=revel_user).exists()

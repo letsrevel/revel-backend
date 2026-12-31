@@ -18,7 +18,12 @@ from common.controllers import DistinctSearching, UserAwareController
 from common.signing import get_file_url
 from common.throttling import UserDefaultThrottle, WriteThrottle
 from events import filters, models, schema
-from events.service import dashboard_service, event_service, ticket_group, ticket_guest_name_service
+from events.service import (
+    dashboard_service,
+    event_service,
+    ticket_group,
+    ticket_guest_name_service,
+)
 from events.service.attendee_invoice_service import ensure_credit_note_pdf_exists, ensure_pdf_exists
 from oauth.permissions import RequireScope
 
@@ -223,6 +228,7 @@ class DashboardController(UserAwareController):
         # full() select costs ~600ms of Postgres *planning* time per request (#880).
         qs = (
             models.Ticket.objects.full()
+            .without_checkboxes()
             .user_facing()
             .with_group_members()
             .filter(user=self.user())

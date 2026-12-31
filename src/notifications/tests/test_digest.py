@@ -81,7 +81,8 @@ class TestGetPendingNotificationsForDigest:
         digest_notifications: list[Notification],
     ) -> None:
         """Test that only notifications after 'since' are included."""
-        # Arrange - Set 'since' to after first notification
+        # Arrange - A type that waits for the digest; set 'since' to after first notification
+        Notification.objects.update(notification_type=NotificationType.EVENT_OPEN)
         since = digest_notifications[0].created_at + timedelta(minutes=5)
 
         # Act

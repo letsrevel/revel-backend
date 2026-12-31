@@ -45,7 +45,11 @@ def push_event_link(self: t.Any, link_id: str) -> None:
     from integrations.models import EventLink
     from integrations.service import sync_service
 
-    link = EventLink.objects.select_related("event", "connection", "event__organization").filter(id=link_id).first()
+    link = (
+        EventLink.objects.select_related("event", "connection", "event__organization", "event__venue")
+        .filter(id=link_id)
+        .first()
+    )
     if link is None:
         logger.info("integration_push_skipped_missing_link", link_id=link_id)
         return

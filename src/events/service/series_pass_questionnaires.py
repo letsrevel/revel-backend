@@ -245,6 +245,7 @@ def _check(
         series_pass.tier_links.filter(event__start__gte=now)
         .exclude(event__status=Event.EventStatus.CANCELLED)
         .select_related("event")
+        .defer("event__checkboxes")
     )
     anchor = _anchor_event(links, now)
     if anchor is None:

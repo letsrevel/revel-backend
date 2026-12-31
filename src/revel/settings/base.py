@@ -269,6 +269,9 @@ TIME_ZONE = "Europe/Vienna"
 
 USE_I18N = True
 
+# Overrides Django's US date formats for English only (#2108).
+FORMAT_MODULE_PATH = "revel.formats"
+
 USE_TZ = True
 
 # Static files (CSS, JavaScript, Images)

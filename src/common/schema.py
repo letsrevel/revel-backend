@@ -6,7 +6,17 @@ import typing as t
 
 from django.contrib.auth.models import AnonymousUser
 from ninja import ModelSchema, Schema
-from pydantic import AfterValidator, AwareDatetime, EmailStr, StringConstraints, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    AwareDatetime,
+    EmailStr,
+    GetCoreSchemaHandler,
+    GetJsonSchemaHandler,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
+from pydantic_core import CoreSchema
 
 from common.constants import is_valid_country_code
 from common.country import normalize_country_code
@@ -19,7 +29,24 @@ if t.TYPE_CHECKING:
     from accounts.models import RevelUser
 
 
-StrippedString = t.Annotated[str, StringConstraints(strip_whitespace=True)]
+class _NoNul:
+    """Refuse a NUL character: PostgreSQL cannot store it, so the write would fail with a 500.
+
+    A pattern on the string itself, because a validator function around it changes the error of a length limit on an
+    optional field. The pattern is not in the OpenAPI schema.
+    """
+
+    def __get_pydantic_core_schema__(self, source: t.Any, handler: GetCoreSchemaHandler) -> CoreSchema:
+        return t.cast(CoreSchema, {**handler(source), "pattern": r"^[^\x00]*$"})
+
+    def __get_pydantic_json_schema__(self, schema: CoreSchema, handler: GetJsonSchemaHandler) -> dict[str, t.Any]:
+        json_schema = handler(schema)
+        json_schema.pop("pattern", None)
+        return json_schema
+
+
+NoNul = _NoNul()
+StrippedString = t.Annotated[str, StringConstraints(strip_whitespace=True), NoNul]
 OneToSixtyFourString = t.Annotated[str, StringConstraints(min_length=1, max_length=64, strip_whitespace=True)]
 OneToOneFiftyString = t.Annotated[str, StringConstraints(min_length=1, max_length=150, strip_whitespace=True)]
 

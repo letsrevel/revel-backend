@@ -64,6 +64,11 @@ class MappedEvent:
     has_listable: bool
 
 
+def has_required_checkbox(obj: Event | TicketTier) -> bool:
+    """Whether the event or tier has a required checkbox (#2071). A sale outside asks none."""
+    return any(box["required"] for box in obj.checkboxes)
+
+
 def _access_block(event: Event, screened: bool | None) -> EventNotEligible | None:
     """Why an event that is no draft is not open to everybody, so an outside platform cannot sell it."""
     if event.event_type != Event.EventType.PUBLIC:
@@ -75,6 +80,11 @@ def _access_block(event: Event, screened: bool | None) -> EventNotEligible | Non
     if event.visibility not in Event.Visibility.publicly_accessible():
         return EventNotEligible(
             IntegrationErrorCode.EVENT_HIDDEN, _("Only public or unlisted events can be listed externally.")
+        )
+    if has_required_checkbox(event):
+        return EventNotEligible(
+            IntegrationErrorCode.EVENT_REQUIRED_CHECKBOX,
+            _("Events with a required checkbox cannot be listed externally."),
         )
     if screened is None:
         screened = (
@@ -191,11 +201,11 @@ def _venue(event: Event) -> RemoteVenue | None:
 
 
 def tier_hidden(tier: TicketTier, remote_paused: bool, *, paused_by_import: bool = False) -> bool:
-    """Whether the remote ticket class must be hidden. The single source of this rule.
+    """Whether the class of a tier must be hidden, when no skip rule of ``map_event`` applies.
 
-    Read by ``map_event`` on every push and by ``sync_service.set_remote_paused`` on resume, so
-    clearing the organizer's remote pause can never un-hide a tier that is unlisted or locally
-    ``sales_paused``, or has become limited to members, invitees or non-members (#1332).
+    Read by ``map_event``, which the push and ``sync_service.set_remote_paused`` (resume) both use. A resume
+    keeps a skipped tier hidden (#2086). The exception is a tier in ``MappedEvent.no_capacity``: its class
+    takes the answer of this function.
 
     ``paused_by_import`` (``TierLink.paused_by_import``) means that Revel cannot sell the tier, not that the
     organizer stopped the sale. A pause by the delete of a membership tier still counts: the tier was restricted.
@@ -213,8 +223,8 @@ def _tier_skip_before_currency(tier: TicketTier, event: Event) -> tuple[Integrat
     if tier.price_type != TicketTier.PriceType.FIXED:
         return IntegrationErrorCode.TIER_VARIABLE_PRICE, _("Pay-what-you-can tiers cannot be listed externally.")
     # Precedence when several reasons match (first wins): variable price, restricted to membership
-    # tiers (tier_members_only), grants a day membership (tier_grants_membership), non-public
-    # purchasable_by (tier_purchase_restricted), then seated / offline / capacity.
+    # tiers (tier_members_only), grants a day membership (tier_grants_membership), a required checkbox
+    # (tier_required_checkbox), non-public purchasable_by (tier_purchase_restricted), then seated / offline / capacity.
     # `restricted_to_membership_tiers` is prefetched by map_event()'s queryset, so `.exists()`
     # here reuses that prefetch cache (0 queries per tier) — chaining a `.filter()` on it
     # instead would bypass the cache and reintroduce an N+1 across tiers.
@@ -224,6 +234,11 @@ def _tier_skip_before_currency(tier: TicketTier, event: Event) -> tuple[Integrat
     if tier.grants_membership_tier_id:
         return IntegrationErrorCode.TIER_GRANTS_MEMBERSHIP, _(
             "Not listed: this tier grants a day membership, which can only be issued through Revel."
+        )
+    # Nobody would give the required answer. A required checkbox of the event is in ``_access_block``.
+    if has_required_checkbox(tier):
+        return IntegrationErrorCode.TIER_REQUIRED_CHECKBOX, _(
+            "Not listed: this ticket has a required checkbox, which can only be answered on Revel."
         )
     # The platform cannot check membership or invitations, so only tiers anyone may buy are listed (#1332).
     if tier.purchasable_by != TicketTier.PurchasableBy.PUBLIC:
@@ -239,7 +254,7 @@ def _tier_skip_before_currency(tier: TicketTier, event: Event) -> tuple[Integrat
         return IntegrationErrorCode.TIER_OFFLINE_PAYMENT, _(
             "Tiers paid offline or at the door cannot be listed externally."
         )
-    if tier.total_quantity is None and event.max_attendees == 0:
+    if tier.total_quantity is None and event.effective_capacity == 0:
         return IntegrationErrorCode.TIER_NO_CAPACITY, _(
             "Set a quantity on the tier or a maximum attendance on the event."
         )
@@ -299,7 +314,7 @@ def map_event(
                 no_capacity[tier.id] = hidden
             report.append(SyncReportEntry(scope="tier", tier_id=tier.id, tier_name=tier.name, code=code, detail=detail))
             continue
-        quantity = tier.total_quantity if tier.total_quantity is not None else event.max_attendees
+        quantity = tier.total_quantity if tier.total_quantity is not None else event.effective_capacity
         mapped.append(
             MappedTier(
                 tier=tier,

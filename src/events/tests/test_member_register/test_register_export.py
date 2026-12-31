@@ -180,6 +180,17 @@ def test_formula_injection_sanitized(organization: Organization, organization_ow
     assert not str(row[1]).startswith("+")
 
 
+def test_unstorable_characters_do_not_fail_the_export(
+    organization: Organization, organization_owner_user: RevelUser
+) -> None:
+    _rec(organization, "A\x0bB")
+    export = _export(organization, organization_owner_user)
+
+    generate_member_register_export(export.id)
+
+    assert _rows(export, "Register")[1][0] == "AB"
+
+
 def test_failure_marks_failed(organization: Organization, organization_owner_user: RevelUser) -> None:
     export = _export(organization, organization_owner_user)
     export.parameters = {"org_id": "00000000-0000-0000-0000-000000000000", "active_on": None}

@@ -273,7 +273,7 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - boundary: a tool that returns a buyer, ticket or user field next to a bucket, or attribution for an event the caller cannot manage, is a valid finding. Per-recipient tags that an organizer puts in their own links are the organizer's data, not a leak by the tool.
 
 ## Questionnaire answers stay out of MCP and behind Turnstile (#1822)
-- behaviour: the two answer routes (`submit_questionnaire`, `submit_membership_questionnaire`) take session JWTs only and need a `turnstile_token` for a `ready` submission when Turnstile is configured. Cloudflare rejections fail the request. During a Cloudflare outage, a 5xx, or an `internal-error`, the shared verifier accepts any nonempty token without checking it (deliberate fail-open). Draft saves skip the token (autosave cannot use a single-use token). No MCP tool, OAuth/MCP access token or API/app token may answer or submit a questionnaire. A client with a session JWT can call the routes. `test_no_tool_answers_a_questionnaire` guards the catalog.
+- behaviour: the two answer routes (`submit_questionnaire`, `submit_membership_questionnaire`) take session JWTs only and need a `turnstile_token` for a `ready` submission when Turnstile is configured. Cloudflare rejections fail the request. During a Cloudflare outage, a 5xx, or an `internal-error`, the shared verifier accepts any nonempty token without checking it (deliberate fail-open). Draft saves skip the token (autosave cannot use a single-use token). The guest route `submit_guest_questionnaires` (#2118) is anonymous, refuses a signed-in caller and needs a `turnstile_token` for every request when Turnstile is configured. No MCP tool, OAuth/MCP access token or API/app token may answer or submit a questionnaire. A client with a session JWT can call the routes. `test_no_tool_answers_a_questionnaire` guards the catalog.
 - boundary: a tool or app-token route that answers a questionnaire, an LLM evaluation started before the token check, or a `ready` submission accepted without a token while Turnstile is on is a valid finding. Turnstile on draft saves, poll votes or organizer editing is out of scope.
 - reference: maintainer decision 2026-12-10.
 
@@ -332,10 +332,10 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - reference: `docs/architecture/eligibility-pipeline.md` ("One ticket over the limit").
 
 ## A Revel draft neither stops nor starts an outside sale
-- behaviour: a live platform listing of a draft event keeps selling, because an imported event starts as a draft while its sale runs on the platform. The import sets public or unlisted visibility from the platform, so to publish the event keeps the sale. When the organizer chose private visibility, to publish it stops the sale. A push of the draft leaves hidden ticket classes hidden, also when the tier is no longer paused in Revel, until the organizer resumes the listing or opens the event.
+- behaviour: a live platform listing of a draft event keeps selling, because an imported event starts as a draft while its sale runs on the platform. The import sets public or unlisted visibility from the platform, so to publish the event keeps the sale. When the organizer chose private visibility or added a required event checkbox, to publish it stops the sale. A push of the draft leaves hidden ticket classes hidden, also when the tier is no longer paused in Revel, until the organizer resumes the listing or opens the event.
 - behaviour: a tier that the import paused (`TierLink.paused_by_import`) stays on sale outside until the organizer pauses the listing, or resumes the tier and pauses it again. A tier that is skipped only for `tier_no_capacity` keeps its class on the platform. A push does not change or delete that class, but it can hide or show it.
 - behaviour: a class that is not free and has no price is not imported. Like every class that Revel does not manage, it stays on sale on the platform after a stop, and the report names it.
-- boundary: a live listing of a non-draft event that is private, members-only, hidden, closed, cancelled or screened by a questionnaire and is never stopped is a valid finding (a cancelled event with auto-sync on is cancelled by the push).
+- boundary: a live listing of a non-draft event that is private, members-only, hidden, closed, cancelled screened by a questionnaire or with a required event checkbox, and is never stopped is a valid finding (a cancelled event with auto-sync on is cancelled by the push).
 - reference: ADR-0017 (amendment 2026-12-28).
 
 ## `name_check_pending` does not read the account
@@ -353,3 +353,84 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - behaviour: a "yes" that staff record in the seconds before the task runs becomes "no". A second new entry that matches the same person ends the "yes" again. If the task is lost, the "yes" stays until staff change it. A phone number change of an account does not start the task, and neither does a verified email or Telegram connect that matches only an entry linked to another account.
 - boundary: a new ban by one of the two ways (blacklist entry, BANNED on the member page) that does not start the task, a place that is not given to the waitlist, or a person who can say "yes" themselves after the ban is a valid finding.
 - reference: `docs/architecture/waitlist.md` ("After a ban").
+
+## Checkbox answers: who is asked, and when
+- behaviour: a guest confirmation by email stores the answers of the request and does not check the current checkboxes. A box that was added, edited or made required in the hour of the link does not block it. A token from before #2071 has no answers, so a required box refuses it.
+- behaviour: box office sales and comps, staff RSVPs and pass tickets issued after the purchase have no answers and are never refused for a required box. An optional box that the client does not send passes and is not stored.
+- behaviour: a repeated "yes" with an account needs no answers when the newest stored ones accept every box required now. A guest "yes" is always asked.
+- behaviour: OAuth apps with the scope of the route see `has_checkbox_answers` on tickets and RSVPs. The answers are `null` for them.
+- behaviour: the attendee export has the checkbox answers for everyone who can export (`manage_event`), also without `manage_tickets` or `invite_to_event` (owner decision 2026-12-30). An OAuth app can start the export but cannot read its result.
+- behaviour: register copies of the answers stay after the ticket, the event or the account is deleted, like the other acceptance evidence.
+- behaviour: a required checkbox that is added to a tier with a live outside listing counts from the next push. With auto-sync off, the class stays on sale until the organizer pushes, as for the other tier-level listing rules. A required checkbox on the event stops the sale at once.
+- boundary: a self-service path that issues a ticket or saves a "yes" past a required box, a stored text that comes from the request, an answer that changes after it is stored, or an answer in an API list, an app token response or an MCP tool is a valid finding.
+- reference: `docs/architecture/checkboxes.md`.
+
+## Day memberships for other people: the ban rule
+- behaviour: the checkout refuses a person who could not buy their own ticket (`day_member_refused`), with one answer for every reason. So a buyer can conclude that something blocks this person (owner decision). At most 5 refused checkouts in 24 h limit the testing of a list.
+- behaviour: a similar name stops the checkout unless the address belongs to a trusted account of the organization (active member, whitelisted, staff or owner). So the answer can depend on the account of the address (owner decision). Refusals for similar names count for the same limit, for guests too.
+- behaviour: a ban after the purchase does not touch the ticket. At the check-in a banned person is let in without a membership, and staff see `banned`. The buyer sees `checked_in` in each case.
+- boundary: an answer that tells the reasons apart, a register record for a banned person, a state after the purchase that shows a ban to the buyer, or a ban flag for an OAuth app token is still a bug.
+- reference: `docs/architecture/member-register.md` (Day memberships for other people); #2072.
+
+## Day memberships for other people: what stays on the row
+- behaviour: a `TicketDayMember` row stays after a deletion, without personal data: it marks the ticket as "for another person". Keyed hashes of declined addresses stay until the clean-up. A confirmed row keeps its random `code`, so that a second scan says "already checked in".
+- boundary: a name or email on an `erased` or `confirmed` row, a hash that survives the clean-up, or a way to turn such a ticket into the buyer's own is still a bug.
+- reference: `docs/architecture/member-register.md` (Day memberships for other people); #2072.
+
+## Day memberships for other people: who sees an address
+- behaviour: the ticket search of staff finds a waiting person by the full email address only (upper and lower case ignored), not by a part of it. The search by the buyer's email also matches parts. The answers do not show the address before the check-in (owner decision).
+- behaviour: the email and the page of the person name a guest buyer without a name by their email address, but never in the subject (owner decision). A buyer with an account and without a name is never named by an address.
+- boundary: the person's address in a staff answer, a search with an app token that finds a person, a hit on a part of the person's address, a hit after the deletion or cancellation, or the buyer's address in the subject, on the row or in a log is still a bug.
+- reference: `docs/architecture/member-register.md` (Day memberships for other people); #2072.
+
+## Day memberships for other people: cancellation email and saved files
+- behaviour: the cancellation email is sent once and can be lost (a crash, a broker failure, a cancellation during the send of the ticket email). It can come twice only when the mail server took the message and the connection ended before its answer: a failed send is tried again, because a lost email is worse than a second copy. The data is deleted in each case.
+- behaviour: a downloaded PDF or a saved wallet pass keeps the person's name after a deletion. Its code no longer works. There is no wallet update service.
+- behaviour: a cancelled event that opens again leaves its tickets for other people without a person. The buyer's own waitlist offer can be used for another person.
+- boundary: two cancellation emails for another reason, a name or address that stays longer than the clean-up, a file with the ticket id or data of the buyer, or a stored file of the person is still a bug.
+- reference: `docs/architecture/member-register.md` (Files of the person, Cancellation); #2072.
+
+## Day memberships for other people: suppressed and failed emails look the same
+- behaviour: `events.send_day_member_email` sets only `email_failed_at` for a suppressed address and for a send that failed all retries. The buyer sees `not_sent` for both.
+- boundary: any answer that tells the two apart, or a send to a suppressed address, is still a bug.
+- reference: `docs/architecture/email-sending.md` (Emails that are not logged); #2072.
+
+## Day memberships for other people: neutral answer for a declined address
+- behaviour: an unconfirmed guest who pays online and enters an address that declined gets `day_member_limit`, not `day_member_declined`. The caller did not prove their address.
+- boundary: the address must still be refused. An answer that tells an anonymous caller what another address holds is still a bug.
+- reference: `events/service/day_member_rules.py`; #2072.
+
+## Day memberships for other people: the organizer notice on copies and new versions
+- behaviour: a copied tier (duplicate, recurring occurrence) gets the confirmation of its source within the same organization, with the same user, time and version. A new notice version does not stop tiers that are on sale; it is asked at the next change that needs a confirmation.
+- boundary: a confirmation that moves to another organization, a tier without any confirmation that takes a person, or an app token that confirms is still a bug.
+- reference: `events/service/day_member_notice.py`; #2072.
+
+## A new guest account gets the typed name and pronouns at the request
+- behaviour: an anonymous guest RSVP or checkout that creates the guest account stores the typed first name, last name and pronouns on it at once, before the email link is confirmed. A later guest request never changes them (owner decision: the pronouns are treated like the name). A paid online guest gets no email link, so a write at the confirmation would lose them.
+- boundary: a guest request that changes a stored name or pronouns, also an empty value, is still a bug. So is an unconfirmed paid guest whose profile staff can see: they see only what is on the ticket.
+- reference: `events/service/guest.py` (`get_or_create_guest_user`); #2117.
+
+## The attendee export shows the notes and the typed pronouns to everyone who can export
+- behaviour: the attendee export has the note of a ticket purchase, the note of an RSVP and the pronouns that a guest typed for a ticket. Everyone who can export (`manage_event`) sees them, also without `manage_tickets` or `invite_to_event` (owner decision 2026-12-30, the same rule as for the checkbox answers). An OAuth app can start the export but cannot read its result.
+- boundary: the profile pronouns of an unknown or erased holder in the export, or a note or typed pronouns in an app token response, a webhook, an MCP tool, the ticket PDF or the check-in, is still a bug.
+- reference: `events/service/export/attendee_export.py`, `docs/architecture/exports.md`; #2116, #2117.
+
+## Questionnaire answers of guests: the same answer for every address
+- behaviour: `POST /events/{event_id}/questionnaires/public` answers "check your email" for every address that can use a guest action, also when the person answered before, is approved or rejected, or got 3 emails in 24 h (then no email goes out). A full account gets `guest_account_exists` and a banned address 403, as in the other guest routes (owner decisions 2026-12-30).
+- behaviour: with the event setting on, an anonymous RSVP "yes" or a cart that is not online gets the same answer for every address, and the click on the email link checks the questionnaire. An online cart (also one that a code brings to zero) is refused with "questionnaire missing", also for an approved guest, until the confirmation before a payment exists.
+- behaviour: after the deadline every address is refused, also one whose invitation by email waives the deadline. Only the waiver of the invitation link in the request counts.
+- behaviour: `POST /guest-questionnaires/confirm` returns the invitation link token of the request (`event_token`) while the pending answers exist, so the page can open a private event. The requester had the link and gave it for this address (lead decision 2026-12-30). The uses of a link limit the places, not the number of people who send answers. An expired or used confirmation token returns none.
+- behaviour: a person with a ban in the organization gets the same answer at the request, and `guest_questionnaires_closed` at the click. The request must not show the ban.
+- boundary: any response, status, error or link use of an anonymous request that depends on the stored answers of the address is a bug. So is an online cart request that passes on an approval. A tier that becomes online between the request and the click is no finding: the click proved the address.
+- reference: `events/service/guest_questionnaires.py`, `StoredAnswers` in `events/service/event_manager/enums.py`; #2118.
+
+## Questionnaire answers of guests: the delete link
+- behaviour: the link has no expiry and also works after the guest becomes an account or the event is deleted. While a submission of the request exists, it deletes all answers of the person to that questionnaire, later ones too. After that, later answers have only their own link. With `per_event=False` the approval ends on every event. Tickets, RSVPs and member register entries stay.
+- behaviour: a rejected submission keeps its row and verdict without any content, so the attempt limit and the waiting time still count (owner decision 2026-12-30). An approved or pending one is deleted, and the person can answer again. Staff cannot evaluate a submission without content through the API. The Django admin (superusers) does not stop it.
+- boundary: a GET that deletes, a link that reaches the answers of another person or of another questionnaire, or content that stays on a rejected submission is still a bug.
+- reference: `events/service/guest_questionnaires.py` (`delete_answers`); #2118.
+
+## The questionnaire result always goes to a guest by email
+- behaviour: for a guest, `QUESTIONNAIRE_EVALUATION_RESULT` ignores silence, the email switch, a disabled type and the digest (owner decision 2026-12-30). A guest cannot see the result anywhere else. A suppressed address still gets nothing.
+- boundary: an account that gets it against its settings, or another type that ignores the settings of a guest, is a bug.
+- reference: `GUEST_REQUIRED_EMAIL_TYPES` in `notifications/enums.py`; #2118.

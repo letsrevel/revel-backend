@@ -11,6 +11,7 @@ from pydantic import AwareDatetime, EmailStr, Field, field_validator
 from common.schema import OffsetBoundedDatetime
 from events.models import (
     MembershipRecord,
+    MembershipRecordAcceptanceMethod,
     MembershipRecordEndedReason,
     MembershipRecordInviteStatus,
     MembershipRecordKind,
@@ -22,6 +23,8 @@ from events.models import (
 )
 from events.service import member_register_linking as linking
 from events.service.name_check import register_name_check_pending
+
+from .checkbox import RegisterCheckboxAnswerSchema
 
 _FULL_NAME_MAX = 255
 
@@ -66,6 +69,8 @@ class MembershipRecordSchema(ModelSchema):
     valid_from: AwareDatetime
     valid_until: AwareDatetime | None = None
     accepted_at: AwareDatetime | None = None
+    # ``check_in_staff``: staff told the person; it does not say that the person read the texts (#2072).
+    acceptance_method: MembershipRecordAcceptanceMethod | None = None
     created_at: AwareDatetime
     has_account: bool
     invited_at: AwareDatetime | None = None
@@ -184,6 +189,12 @@ class MembershipRecordSchema(ModelSchema):
     def resolve_invite_blocked_reason(obj: MembershipRecord) -> str | None:
         """Why the entry cannot be invited (translated), or null when it can."""
         return linking.invite_blocked_reason(obj)
+
+
+class MembershipRecordDetailSchema(MembershipRecordSchema):
+    """One register entry, with its copy of the checkbox answers behind a day membership (#2071)."""
+
+    accepted_checkboxes: list[RegisterCheckboxAnswerSchema]
 
 
 class MembershipRecordCreateSchema(Schema):

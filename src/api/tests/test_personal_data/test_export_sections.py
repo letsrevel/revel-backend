@@ -265,6 +265,18 @@ def test_x11_answers_invitations_requests_waitlist_and_holds(full_export: Snapsh
     rsvp = _only(data["rsvps"], event=ids["rsvp_event"])
     assert (rsvp["status"], rsvp["note"]) == ("yes", _value(full_export, "me-rsvp-note"))
     assert _only(data["rsvps"], event=ids["staff_rsvp_event"])["status"] == "yes"
+    [boxes] = data["checkbox_acceptances"]
+    assert (boxes["event"], boxes["rsvp"]) == (ids["rsvp_event"], rsvp["id"])
+    assert [(answer["text"], answer["required"], answer["accepted"]) for answer in boxes["answers"]] == [
+        ("mk-box-rules", True, True),
+        ("mk-box-photos", False, False),
+    ]
+    assert boxes["answered_at"]
+    assert "user" not in boxes
+    [notice] = data["day_member_notice_confirmations"]
+    assert (notice["tier_name"], notice["version"]) == ("mk-day-tier", "1")
+    assert notice["confirmed_at"]
+    assert "user" not in notice
     [invitation] = data["invitations"]
     assert invitation["event"] == ids["invited_event"]
     assert invitation["custom_message"] == _value(full_export, "about-invitation-message")

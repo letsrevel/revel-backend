@@ -7,6 +7,7 @@ from django.db.models import QuerySet
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
+from ninja.errors import HttpError
 
 from accounts.models import RevelUser
 from questionnaires.models import (
@@ -229,15 +230,12 @@ class SubmissionService:
             CrossQuestionnaireSubmissionError: If answers reference questions from another questionnaire.
             MissingMandatoryAnswerError: If mandatory applicable questions are not answered (READY only).
         """
-        all_question_ids = set(mc_questions.keys()) | set(ft_questions.keys()) | set(fu_questions.keys())
+        mc_ids = {a.question_id for a in submission_schema.multiple_choice_answers}
+        ft_ids = {a.question_id for a in submission_schema.free_text_answers}
+        fu_ids = {a.question_id for a in submission_schema.file_upload_answers}
 
-        submitted_question_ids = {
-            *[a.question_id for a in submission_schema.multiple_choice_answers],
-            *[a.question_id for a in submission_schema.free_text_answers],
-            *[a.question_id for a in submission_schema.file_upload_answers],
-        }
-
-        if not submitted_question_ids.issubset(all_question_ids):
+        # Each list against the questions of its own type: a text answer to a multiple-choice question has no column.
+        if not (mc_ids <= mc_questions.keys() and ft_ids <= ft_questions.keys() and fu_ids <= fu_questions.keys()):
             raise CrossQuestionnaireSubmissionError("Some answers do not belong to this questionnaire.")
 
         # Each selected option must belong to the multiple-choice question it is paired with.
@@ -342,12 +340,37 @@ class SubmissionService:
         ]
         FreeTextAnswer.objects.bulk_create(ft_answers)
 
+    def validate(
+        self, submission_schema: QuestionnaireSubmissionSchema
+    ) -> tuple[
+        dict[UUID, MultipleChoiceQuestion],
+        dict[UUID, FreeTextQuestion],
+        dict[UUID, FileUploadQuestion],
+    ]:
+        """Check the answers against the questionnaire. It writes nothing.
+
+        Args:
+            submission_schema: The submission data.
+
+        Returns:
+            The multiple-choice, free-text and file-upload questions by id.
+
+        Raises:
+            CrossQuestionnaireSubmissionError: If answers reference questions from another questionnaire.
+            DisallowedMultipleAnswersError: If a single-answer question gets more than one option.
+            MissingMandatoryAnswerError: If mandatory applicable questions are not answered (READY only).
+        """
+        mc_questions, ft_questions, fu_questions = self._collect_all_questions()
+        self._validate_submission(submission_schema, mc_questions, ft_questions, fu_questions)
+        return mc_questions, ft_questions, fu_questions
+
     @transaction.atomic
     def submit(
         self,
         user: RevelUser,
         submission_schema: QuestionnaireSubmissionSchema,
         source_event: SubmissionSourceEventMetadata | None = None,
+        guest_batch: str | None = None,
     ) -> QuestionnaireSubmission:
         """Perform a questionnaire submission.
 
@@ -355,14 +378,16 @@ class SubmissionService:
             user: The user submitting the questionnaire.
             submission_schema: The submission data.
             source_event: Optional event context metadata (stored in submission.metadata).
+            guest_batch: Id of the request of a guest that sent these answers (stored in submission.metadata).
         """
-        mc_questions, ft_questions, fu_questions = self._collect_all_questions()
-        self._validate_submission(submission_schema, mc_questions, ft_questions, fu_questions)
+        mc_questions, ft_questions, fu_questions = self.validate(submission_schema)
 
         # Build metadata dict if source_event is provided
-        metadata: dict[str, SubmissionSourceEventMetadata] | None = None
+        metadata: dict[str, t.Any] | None = None
         if source_event:
             metadata = {"source_event": source_event}
+        if guest_batch:
+            metadata = {**(metadata or {}), "guest_batch": guest_batch}
 
         status = submission_schema.status
 
@@ -504,8 +529,19 @@ class SubmissionService:
     def evaluate_submission(
         self, submission_id: UUID, payload: EvaluationCreateSchema, evaluator: RevelUser
     ) -> QuestionnaireEvaluation:
-        """Create or update an evaluation for a submission."""
-        submission = get_object_or_404(QuestionnaireSubmission, id=submission_id, questionnaire=self.questionnaire)
+        """Create or update an evaluation for a submission.
+
+        Raises:
+            HttpError: 400 if the guest deleted the answers (#2118).
+        """
+        # The row lock: a delete of the answers runs before or after this write, not during it.
+        submission = get_object_or_404(
+            QuestionnaireSubmission.objects.select_for_update(of=("self",)),
+            id=submission_id,
+            questionnaire=self.questionnaire,
+        )
+        if submission.answers_deleted:
+            raise HttpError(400, str(_("The guest deleted these answers, so you cannot evaluate them.")))
 
         evaluation, created = QuestionnaireEvaluation.objects.update_or_create(
             submission=submission,

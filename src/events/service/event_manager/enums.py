@@ -5,6 +5,17 @@ from enum import StrEnum
 from django.utils.translation import gettext_noop
 
 
+class StoredAnswers(StrEnum):
+    """What an eligibility check does with the questionnaire answers that are stored for the person."""
+
+    READ = "read"
+    """The questionnaire rules use them."""
+    DEFER = "defer"
+    """The questionnaire rules pass. A later check with READ applies them."""
+    IGNORE = "ignore"
+    """The person counts as one who has not answered."""
+
+
 class ReasonCode(StrEnum):
     """Stable machine-readable identifiers for eligibility reasons.
 

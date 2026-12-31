@@ -13,6 +13,7 @@ from common.fields import MarkdownField, ProtectedFileField
 from common.models import TimeStampedModel
 from events.utils import apple_wallet_configured, get_event_timezone, google_wallet_configured
 from events.utils.check_in_window import assert_tier_has_time_to_check_in
+from events.utils.checkboxes import clean_checkboxes
 from events.utils.coverage_lock import lock_row, lock_rows
 from events.utils.purchase_rules import tier_rule_stricter_than_pass
 from events.utils.ticket_tier_groups import validate_group_tier
@@ -321,6 +322,13 @@ class TicketTier(TimeStampedModel, VisibilityMixin):
         ),
     )
 
+    checkboxes = models.JSONField(
+        default=list,
+        blank=True,
+        db_default=models.Value([], output_field=models.JSONField()),
+        help_text="Up to 3 checkboxes ({text, required}) that a buyer of this tier answers. Public, markdown text.",
+    )
+
     objects = TicketTierManager()
 
     def _validate_sales_window(self) -> None:
@@ -436,7 +444,7 @@ class TicketTier(TimeStampedModel, VisibilityMixin):
         super().clean_fields(exclude={*(exclude or ()), "grants_membership_tier"})
 
     def _validate_grants_membership_tier(self) -> None:
-        """Validate the day-membership grant: TEMPORARY tier of this org, one ticket per person, no member gating."""
+        """Validate the day-membership grant: TEMPORARY tier of this org, a ticket limit, no member gating."""
         if not self.grants_membership_tier_id:
             return
         # Queried, not dereferenced: a nonexistent id must be a ValidationError, not RelatedObjectDoesNotExist.
@@ -453,14 +461,10 @@ class TicketTier(TimeStampedModel, VisibilityMixin):
             raise DjangoValidationError(
                 {"purchasable_by": _("A ticket tier that grants a membership cannot be restricted to members.")}
             )
-        if self.max_tickets_per_user != 1:
-            raise DjangoValidationError(
-                {
-                    "max_tickets_per_user": _(
-                        "A ticket tier that grants a membership must be limited to one ticket per person."
-                    )
-                }
-            )
+        most = settings.DAY_MEMBER_MAX_PERSONS_PER_TIER
+        if not 1 <= (self.max_tickets_per_user or 0) <= most:  # more than one: for other people (#2072)
+            message = str(_("A ticket tier that grants a membership must allow 1 to {} tickets per person."))
+            raise DjangoValidationError({"max_tickets_per_user": message.format(most)})
         # No check against restricted_to_membership_tiers: those already require MEMBERS/INVITED_AND_MEMBERS,
         # which the purchasable_by rule above rejects.
 
@@ -585,6 +589,7 @@ class TicketTier(TimeStampedModel, VisibilityMixin):
         self._validate_series_pass_rules()
         self._validate_free_price()
         validate_group_tier(self)
+        self.checkboxes = clean_checkboxes(self.checkboxes)
 
     def _validate_free_price(self) -> None:
         """Refuse a FREE tier with a price; only for a new row or a changed price or payment method."""
@@ -672,6 +677,9 @@ class TicketTier(TimeStampedModel, VisibilityMixin):
         return f"{self.name} for event {self.event.name}"
 
 
+TICKET_NOTE_MAX_LENGTH = 200  # shorter than an RSVP note: the emailed link of a guest cart carries it
+
+
 class Ticket(PreserveTicketNumberMixin, TimeStampedModel):
     """A ticket for a specific user to a specific event."""
 
@@ -702,6 +710,20 @@ class Ticket(PreserveTicketNumberMixin, TimeStampedModel):
         max_length=255,
         blank=True,
         help_text="Name of the ticket holder (may differ from purchasing user).",
+    )
+    guest_pronouns = models.CharField(
+        max_length=100,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="Pronouns that a guest typed at the checkout. Only on the buyer's own ticket (#2117).",
+    )
+    note = models.CharField(
+        max_length=TICKET_NOTE_MAX_LENGTH,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="The buyer's note to the organizer (#2116). The same on every ticket of the purchase.",
     )
     # Snapshot, not input (as MembershipRecord.email): not an EmailField, so full_clean never rejects it.
     holder_email = models.CharField(max_length=254, blank=True, default="", db_default="", editable=False)
@@ -829,6 +851,16 @@ class Ticket(PreserveTicketNumberMixin, TimeStampedModel):
         "Set when a paid ticket is cancelled — 0.00 means the organizer kept the money (#1010); "
         "null means nothing was collected (or the ticket is not cancelled). "
         "Online (Stripe) refunds are tracked on Payment.refund_amount instead.",
+    )
+
+    checkbox_acceptance = models.ForeignKey(
+        "events.CheckboxAcceptance",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="tickets",
+        editable=False,
+        help_text="The checkbox answers of the purchase (#2071); shared by all its tickets.",
     )
 
     # Fiscal ticket number (EU layer 1): per organization, assigned without gaps when the ticket is

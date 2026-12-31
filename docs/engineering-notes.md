@@ -253,6 +253,12 @@ One global order, everywhere a transaction locks more than one of these:
 → `VenueSeat` (pk order) → `Ticket` (pk order)
 → `DiscountCode` (pk order) → `MembershipRecord` → `TicketNumberSequence` (org-id order)**
 
+`TicketDayMember` (#2072) comes after its `Ticket`: lock the ticket, then the row. The check-in takes `Payment`, tier,
+`Ticket`, `TicketDayMember`, `Event`, `MembershipRecord`. Its `Event` lock after the ticket is the same as in the
+day-membership grant on a ticket save. The delete link, the cancellation of an event and the clean-up take `Ticket`, then the
+row. The clean-up skips a locked ticket (`SKIP LOCKED`). `day_member_email.queue_for_tickets` locks only rows, in pk
+order. See [member-register](architecture/member-register.md#day-memberships-for-other-people).
+
 The skipped-fiscal-document digest (`notify_skipped_documents`, #1913) locks the `Organization` row (`FOR NO KEY UPDATE`), then the organization's unnotified `SkippedFiscalDocument` rows (`FOR UPDATE SKIP LOCKED`). An organization delete takes the same order. The digest's `Notification` inserts take `FOR KEY SHARE` on the recipient `RevelUser` rows at commit; that mode does not conflict with the account lock (`FOR NO KEY UPDATE`).
 
 The register transfer lock (#1950) is a transaction-scoped advisory lock on (organization, account). It comes after the `RevelUser` row and before the subscription, member and record rows. See `member_register_subscriptions.lock_register_transfer` and [member-register](architecture/member-register.md#subscriptions-on-entries-without-an-account).
@@ -530,11 +536,27 @@ organization's `TicketNumberSequence`, and the sequence lock is held until commi
 any path that also locks tiers must lock them **before** it issues (numbers) tickets, and bulk
 issuers call `day_membership_service.on_tickets_issued` **before** `assign_ticket_numbers`
 (the `post_save` receivers run in that order too).
-Checkout already does (`create_batch` locks tiers, then writes tickets). The series-pass
-paths call `backfill_missing_tickets` (which locks tiers) before activating the pass's
-pending tickets, both in `confirm_held_pass_payment` and in the Stripe
-`checkout.session.completed` handler (`_activate_series_passes` runs before the
-payments loop). Reversing either would let two transactions wait on each other.
+Checkout already does (`create_batch` locks tiers, then writes tickets). The two series-pass
+activations (`confirm_held_pass_payment` and the Stripe `checkout.session.completed` handler) lock
+the tiers and events of the backfill and of the pending tickets together, before the backfill (below).
+
+A path that issues tickets **in several steps** first takes all its tier and event locks with
+`ticket_number_service.lock_parents_before_issue` (#2072): the `TicketTier` rows (`FOR KEY SHARE`), then the `Event`
+rows (`FOR NO KEY UPDATE`), both in pk order, before the `Ticket` locks and before the first number. The two paths are
+the `checkout.session.completed` handler and `confirm_held_pass_payment`. Both call it through
+`series_pass_holder_service.lock_before_activation`, before the backfill of a pass, because the backfill numbers
+tickets. With a pass, that function first locks the `SeriesPass` row (then no link can be added), and it includes the
+tiers and events of the links to backfill. If there are such links, all the tiers are locked `FOR UPDATE`, the mode
+of the backfill, so no tier lock is raised later. There are two reasons for the early locks:
+
+- The receivers keep the order for one ticket only. The second ticket would lock its event for the day membership
+  after the first ticket took the sequence.
+- An issued ticket is updated twice in one transaction (status, then number). At the second update Postgres queues
+  the foreign-key checks of the row again, although no key changed, because this transaction wrote the old version.
+  At the commit they take `KEY SHARE` on the tier and the event, while the sequence is still held. A checkout
+  locks tier, event and sequence in that order `FOR UPDATE`, so the two could wait on each other.
+
+For the same reason the day-membership grant locks the event `FOR NO KEY UPDATE`, which does not block `KEY SHARE`.
 
 `DiscountCode` rows are locked **after the tiers**: `apply_discount` runs after the tier lock and
 the ticket inserts in checkout, so every path that gives uses back
@@ -565,6 +587,74 @@ A group ticket is N `Ticket` rows with one `group_id` (the lead's id). See
   An online cart that the buyer's discount code or PWYC amount brings to zero goes to `_free_checkout` instead: every member is stamped `0.00` and no `Payment` is written.
 - A new ticket-cancel path must cascade with `ticket_group.cancel_companions` under the group lock (`ticket_group.lock_group`), before the lead's save.
 - The group lock follows the global order: `Payment` rows of all members, then `TicketTier`, then `Ticket` rows of all members, each in pk order.
+
+## Checkboxes: the text comes from the server (#2071)
+
+See [Checkboxes](architecture/checkboxes.md).
+
+- A new path that sells a ticket or records a "yes" for the person themselves must call `checkbox_service.check_answers` on the locked rows and store the result with `record_acceptance`. Without answers a required box refuses: that is the safe default.
+- Never build a stored answer from request text. The request has only ids and ticks.
+- `Event.checkboxes`, `TicketTier.checkboxes` and `MembershipRecord.accepted_checkboxes` can be long. A query for a list must `defer` them, also through a join. Do not save an instance that was loaded without them: `clean()` reads the column.
+- Insert `CheckboxText` rows in id order (`store_shown_texts`), so that two checkouts cannot deadlock on the unique index.
+- A bulk writer of tickets sets `checkbox_acceptance` before `bulk_create`: `on_tickets_issued` copies the answers from it to the member register.
+
+## The buyer's note and the guest's pronouns on a ticket (#2116, #2117)
+
+- `Ticket.note` is the same on every ticket of a purchase. The switch is `Event.accept_rsvp_notes`, as for an RSVP:
+  a request with a note gets 400 when it is off, and a guest confirmation drops the note.
+- The limit is 200 characters (`TICKET_NOTE_MAX_LENGTH`). An RSVP note has 500.
+- `Ticket.guest_pronouns` is on one ticket at most. No row marks the ticket of the buyer, so
+  `service/guest_pronouns.py` picks it at the request: the first ticket that is not for another person, is not a
+  companion in a group ticket, and has no name or the name that the guest typed. If all tickets
+  name other people, no ticket gets the pronouns.
+- A rename to a different name clears the pronouns on the ticket.
+- Staff read both in the ticket list and in the attendee export. They are null on the single-ticket GET, which the
+  door scanner reads, and for OAuth app tokens.
+- The emailed link of a guest cart carries the note, and the token has a limit of 4096 characters. So
+  `service/guest_tokens.py` writes non-ASCII text as UTF-8. The default JSON encoder escapes it, and then a note of
+  200 emoji is too long for the link even with one ticket.
+
+## Questionnaire answers of guests (#2118)
+
+A guest can answer the admission questionnaires of an event without an account when `can_attend_without_login` and
+`accept_guest_questionnaires` are on. The code is in `events/service/guest_questionnaires.py` (the flow),
+`guest_answers_store.py` (Redis, locks, email limit) and `guest_answers_tokens.py` (the two links).
+
+- **The request writes nothing to the database.** The answers wait 24 h in the cache under a random id of the request
+  (`batch`), never under the address. A flush of the cache loses them, and the click then answers `guest_questionnaires_expired`.
+- **The click makes everything in one transaction:** the guest account and all submissions, or nothing. It
+  uses the token last. A refusal leaves the link and the waiting answers as they were. The switches, the file rule and the
+  deadline are checked again, and the event must be visible to the guest as to an account: no draft, and no ban in the
+  organization. A ban shows only here, never at the request.
+- **The click reads the invitation link and does not claim it.** The RSVP or the ticket claims it, so a link with one use
+  covers both. Its visibility and its waiver of the deadline count only while it is valid. The answer returns the token
+  (`event_token`) to the page while the pending answers exist. Never log it.
+- **The confirmation token** is a JWT of its own type with the event and the `batch`. It has no address and no user id.
+- **The delete link** is signed and has no expiry. It uses the key list of the unsubscribe links, so it outlives a rotation
+  of `SECRET_KEY`. `batch` is in
+  `QuestionnaireSubmission.metadata["guest_batch"]`. While a submission of the request
+  exists, the link covers every final submission of that person for that questionnaire, later ones too, in the scope of
+  `per_event`. After that, later answers have only their own link. It also works after the event is deleted and after the
+  guest becomes an account.
+- **A rejected submission is not deleted.** Its answers, score, comments and evaluation data go, and
+  `metadata["answers_deleted"]` is set. The row and the verdict stay, so `max_attempts` and `can_retake_after` still count
+  (owner decision). The evaluator locks the submission before it writes and stops when the answers are gone. Staff
+  cannot evaluate it either.
+- **An anonymous RSVP or checkout does not depend on the stored answers.** `StoredAnswers` says what the eligibility check
+  does with them: `DEFER` (the click checks them), `IGNORE` (the person counts as not answered) or `READ`. A cart with an
+  online tier is `IGNORE`: a paid online cart has no email click, and the check does not wait for the total. Every new anonymous caller of `EventManager` must choose one.
+- **The result email of an approved guest carries the invitation link**, so a private event or tier opens. `EventQuestionnaireSubmission.guest_link` keeps the
+  link of the request. The email adds it as `?et=` while it is valid, when the email is made (plain text, no foreign key: staff can delete the link at any moment). It is a secret: the stored link is in no
+  API response, export, log or notification context, and the delete link removes it too. Only the answer of the confirmation
+  has the token of the request (`event_token`), in a success and in some refusals.
+- **A guest RSVP or checkout on such an event only tries the claim of the link** in an `atomic()` block that it rolls back
+  (a manual savepoint would keep the queued notice). The
+  emailed token carries the link and the click claims it. So a refused click costs no use, and the use count does not
+  depend on what is stored for an address. The click checks again that the guest can see the event and the tiers. With the setting off, the request claims the link, as before.
+- **Locks.** Advisory locks of class `7314005`: the `batch`, then the address. Then the `RevelUser` row and the
+  submission locks (class `7314003`) in the order of the questionnaire ids. The delete takes the
+  `batch`, the submission locks in the same order, then the submission rows in pk order, and then the result notices in pk
+  order. The result notice is stored under the submission row, and its dispatch locks only the notice.
 
 ## Row locks across Stripe calls (refund paths)
 
@@ -1184,7 +1274,8 @@ reads `kept_holdings` under those locks:
 No kept holdings: `user.delete()`, as before. Otherwise `account_erasure.erase_account_keeping_holdings`
 runs in the same transaction:
 
-1. Copy the holder email onto the kept tickets (`holder_email`) and the holder name and email onto the kept
+1. Clear the buyer's `note` and `guest_pronouns` on the kept tickets.
+   Copy the holder email onto the kept tickets (`holder_email`) and the holder name and email onto the kept
    passes (`holder_name`, `holder_email`). A ticket keeps a `guest_name` that is already set. A ticket with a
    blank `guest_name` gets the account name only when its organization knows the holder
    (`holder_visibility.is_known_holder_id`): staff saw that name before the erasure. For any other holder (an
@@ -1207,8 +1298,8 @@ runs in the same transaction:
    safety net.
 4. Walk every relation to `RevelUser` (`get_candidate_relations_to_delete`, so hidden M2M through rows
    too) and give each the outcome of `user.delete()`: CASCADE rows deleted, SET_NULL columns nulled,
-   PROTECT rows refuse. The exceptions are the kept tickets, passes and their payments, and
-   `NotificationPreference` (kept and **not** silenced: the event-cancel audience skips silenced accounts,
+   PROTECT rows refuse. The exceptions are the kept tickets, passes and their payments, the
+   checkbox answers (`CheckboxAcceptance`) behind a kept ticket or pass, and `NotificationPreference` (kept and **not** silenced: the event-cancel audience skips silenced accounts,
    and the dispatcher already drops every type but the five cancellation and refund emails). Tickets go first because of the `RESTRICT`. If a kept row
    is gone afterwards, the task raises and the transaction rolls back.
 5. Anonymise the row: placeholder `username`/`email` (`erased-<id>@erased.invalid`), names, phone, bio,

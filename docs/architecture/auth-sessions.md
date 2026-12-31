@@ -177,7 +177,7 @@ Enabling or disabling 2FA (`POST /otp/verify`, `POST /otp/disable`) needs the ac
 `accounts/service/turnstile.py`, configured in `revel/settings/turnstile.py`.
 
 - It is **on only when both** `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` are set. A half-configured pair is treated as off (with a warning), so a typo cannot block every sign-up.
-- It gates **registration**, **guest RSVP** (`/events/{id}/rsvp/{answer}/public`) and **guest checkout** (`/events/{id}/checkout/public`). Each takes a `turnstile_token` in its payload; a missing or rejected token is a `400`.
+- It gates **registration**, **guest RSVP** (`/events/{id}/rsvp/{answer}/public`), **guest checkout** (`/events/{id}/checkout/public`) and **questionnaire answers of guests** (`/events/{id}/questionnaires/public`). Each takes a `turnstile_token` in its payload; a missing or rejected token is a `400`.
 - It fails **closed** on a missing or rejected token (and on any 4xx from Cloudflare), and fails **open** when Cloudflare is unreachable or reports a 5xx or `internal-error`: an outage is not attacker-controlled, and blocking every real sign-up during one is the worse failure.
 - On a [custom domain](white-label.md), the widget only renders on hostnames in its allowlist. The hostname must be listed for sign-up, guest RSVP and guest checkout alike; Revel keeps the list in step automatically. See [Turnstile](../guides/white-label/operators.md#turnstile).
 

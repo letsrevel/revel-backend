@@ -1,6 +1,7 @@
 import enum
 import typing as t
 from datetime import datetime
+from uuid import UUID
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils.translation import gettext_lazy as _
@@ -10,6 +11,7 @@ if t.TYPE_CHECKING:
     from django_stubs_ext import StrPromise
 
     from events.models import Organization
+    from events.models.checkbox import CheckboxAnswer
 
 
 class InvalidResourceStateError(DjangoValidationError):
@@ -22,6 +24,11 @@ class GuestEmailConfirmationRequired(Exception):
     Raised inside the checkout's atomic block, so every write the attempt made rolls back. Internal: the guest
     checkout turns it into the ordinary "check your email" response; it never reaches a client.
     """
+
+    def __init__(self, checkbox_answers: list["CheckboxAnswer"]) -> None:
+        """Carry the checkbox entries (#2071), checked under the row locks, for the confirmation token."""
+        self.checkbox_answers = checkbox_answers
+        super().__init__()
 
 
 class AlreadyMemberError(Exception):
@@ -258,6 +265,115 @@ class GuestCartTooLargeError(GuestActionError):
 
     code = GuestActionErrorCode.CART_TOO_LARGE
     message = _("Your cart is too large for guest checkout. Please log in or split your purchase.")
+
+
+class GuestQuestionnaireErrorCode(str, enum.Enum):
+    """Stable codes for a refusal. The frontend uses the code, not the translated ``detail``."""
+
+    CLOSED = "guest_questionnaires_closed"
+    DEADLINE = "guest_questionnaires_deadline_passed"
+    EXPIRED = "guest_questionnaires_expired"
+    REFUSED = "guest_questionnaire_refused"
+
+
+class GuestQuestionnaireError(Exception):
+    """Base for a refusal of the questionnaire answers of a guest (#2118)."""
+
+    code: t.ClassVar[GuestQuestionnaireErrorCode]
+    message: t.ClassVar["StrPromise"]
+
+    def __init__(
+        self,
+        detail: str | None = None,
+        *,
+        questionnaire_id: UUID | None = None,
+        questionnaire_name: str | None = None,
+    ) -> None:
+        """Carry an own translated text and the questionnaire that the refusal is about."""
+        self.detail = detail
+        self.questionnaire_id = questionnaire_id
+        self.questionnaire_name = questionnaire_name
+        # The confirm route sets these, so the page can link back to the event.
+        self.event_name: str | None = None
+        self.event_slug: str | None = None
+        self.organization_slug: str | None = None
+        # The invitation link of the request, so the page can open a private event. Never log it.
+        self.event_token: str | None = None
+        super().__init__()
+
+
+class GuestQuestionnairesClosedError(GuestQuestionnaireError):
+    """The event does not take the answers of guests now."""
+
+    code = GuestQuestionnaireErrorCode.CLOSED
+    message = _("Guests cannot answer the questionnaires of this event at this time.")
+
+
+class GuestQuestionnaireDeadlineError(GuestQuestionnaireError):
+    """The application deadline of the event has passed."""
+
+    code = GuestQuestionnaireErrorCode.DEADLINE
+    message = _("The application deadline has passed.")
+
+
+class GuestQuestionnaireExpiredError(GuestQuestionnaireError):
+    """The answers behind a confirmation link are gone."""
+
+    code = GuestQuestionnaireErrorCode.EXPIRED
+    message = _("This link has expired. Please send your answers again.")
+
+
+class GuestQuestionnaireRefusedError(GuestQuestionnaireError):
+    """One questionnaire does not take these answers. ``detail`` says why."""
+
+    code = GuestQuestionnaireErrorCode.REFUSED
+    message = _("Questionnaire not found for this event.")
+
+
+class CheckboxErrorCode(str, enum.Enum):
+    """Stable discriminators for refused checkbox answers (#2071). Renaming a value is a breaking change."""
+
+    REQUIRED = "checkbox_required"
+    DUPLICATE = "checkbox_duplicate"
+    CHANGED = "checkbox_changed"
+
+
+class CheckboxError(Exception):
+    """Base for a purchase or RSVP refused because of its checkbox answers.
+
+    The handler renders ``message`` (lazy, so it is in the request's language), ``code`` and the ids.
+    """
+
+    code: t.ClassVar[CheckboxErrorCode]
+    message: t.ClassVar["StrPromise"]
+    status_code: t.ClassVar[int] = 400
+
+    def __init__(self, checkbox_ids: t.Iterable[UUID]) -> None:
+        """Store the ids of the boxes concerned."""
+        self.checkbox_ids = list(checkbox_ids)
+        super().__init__(self.code.value)
+
+
+class CheckboxRequiredError(CheckboxError):
+    """A required box is missing or not accepted."""
+
+    code = CheckboxErrorCode.REQUIRED
+    message = _("Please accept all required checkboxes.")
+
+
+class CheckboxDuplicateError(CheckboxError):
+    """The same id was sent twice in one list."""
+
+    code = CheckboxErrorCode.DUPLICATE
+    message = _("A checkbox was sent more than once.")
+
+
+class CheckboxChangedError(CheckboxError):
+    """An id is not current: the box was edited or removed."""
+
+    code = CheckboxErrorCode.CHANGED
+    message = _("The checkboxes have changed. Please load the page again and check them.")
+    status_code = 409
 
 
 class MembershipApprovalRefusalCode(str, enum.Enum):

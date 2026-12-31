@@ -56,9 +56,12 @@ def nudge_open_waitlists_task() -> dict[str, t.Any]:
 
     Hourly safety net against soft-locks where a batch fully claims without a follow-up trigger.
     The processor is idempotent (Event row lock + ``available <= 0`` early-return).
+
+    It also queues the notice again for each running offer without one (#2045), whoever made the offer. The notice
+    task sends at most one for each offer. An event that is not open or has ended gets none: nobody can use the offer.
     """
-    from events.models import Event
-    from events.service.waitlist_service import enqueue_waitlist_processing
+    from events.models import Event, WaitlistOffer
+    from events.service.waitlist_service import dispatch_offer_notifications, enqueue_waitlist_processing
 
     event_ids = list(
         Event.objects.filter(
@@ -69,13 +72,32 @@ def nudge_open_waitlists_task() -> dict[str, t.Any]:
     for event_id in event_ids:
         enqueue_waitlist_processing(event_id)
 
-    logger.info("nudge_open_waitlists_done", events_nudged=len(event_ids))
+    now = timezone.now()
+    offer_ids = list(
+        WaitlistOffer.objects.filter(
+            status=WaitlistOffer.WaitlistOfferStatus.PENDING,
+            notified_at__isnull=True,
+            expires_at__gt=now,
+            event__status=Event.EventStatus.OPEN,
+            event__end__gt=now,
+            user__erased_at__isnull=True,  # an erased account gets no notification
+        ).values_list("id", flat=True)
+    )
+    dispatch_offer_notifications(offer_ids)
+
+    logger.info("nudge_open_waitlists_done", events_nudged=len(event_ids), notices_queued=len(offer_ids))
     return {"events_nudged": len(event_ids)}
 
 
 @shared_task(name="events.send_waitlist_offer_notification")
+@transaction.atomic
 def send_waitlist_offer_notification_task(offer_id: str) -> dict[str, t.Any]:
-    """Dispatch WAITLIST_SPOT_AVAILABLE for a single offer. Transactional class (mirrors TICKET_CREATED)."""
+    """Dispatch WAITLIST_SPOT_AVAILABLE for a single offer, once. Transactional class (mirrors TICKET_CREATED).
+
+    The first run and the repeat of the hourly job can overlap: the offer row lock puts them in sequence, and the
+    second one finds ``notified_at``. It is set only together with a stored notification, so a failure leaves the
+    offer to the next hourly run.
+    """
     from uuid import UUID as _UUID
 
     from django.contrib.humanize.templatetags.humanize import naturaltime
@@ -83,16 +105,25 @@ def send_waitlist_offer_notification_task(offer_id: str) -> dict[str, t.Any]:
     from events.models import WaitlistOffer
     from events.utils import format_event_datetime, get_event_timezone
     from notifications.enums import NotificationType
+    from notifications.models import Notification
     from notifications.signals import notification_requested
 
     try:
-        offer = WaitlistOffer.objects.select_related("user", "event__organization").get(pk=_UUID(offer_id))
+        offer = (
+            WaitlistOffer.objects.select_for_update(of=("self",), no_key=True)
+            .select_related("user", "event__organization")
+            .get(pk=_UUID(offer_id))
+        )
     except WaitlistOffer.DoesNotExist:
         logger.warning("send_waitlist_offer_notification_missing", offer_id=offer_id)
         return {"status": "skipped", "offer_id": offer_id}
 
     if offer.status != WaitlistOffer.WaitlistOfferStatus.PENDING:
         logger.info("send_waitlist_offer_notification_non_pending", offer_id=offer_id, status=offer.status)
+        return {"status": "skipped", "offer_id": offer_id}
+
+    if offer.notified_at is not None:
+        logger.info("send_waitlist_offer_notification_already_sent", offer_id=offer_id)
         return {"status": "skipped", "offer_id": offer_id}
 
     if offer.expires_at <= timezone.now():
@@ -119,12 +150,18 @@ def send_waitlist_offer_notification_task(offer_id: str) -> dict[str, t.Any]:
         "is_cutoff_batch": offer.is_cutoff_batch,
     }
 
-    notification_requested.send(
+    responses = notification_requested.send(
         sender=WaitlistOffer,
         user=offer.user,
         notification_type=NotificationType.WAITLIST_SPOT_AVAILABLE,
         context=context,
     )
+
+    if not any(isinstance(response, Notification) for _receiver, response in responses):
+        # The receiver logs its error and does not raise it. A database error leaves the transaction unusable.
+        transaction.set_rollback(True)
+        logger.error("send_waitlist_offer_notification_failed", offer_id=offer_id)
+        return {"status": "failed", "offer_id": offer_id}
 
     offer.notified_at = timezone.now()
     offer.save(update_fields=["notified_at"])

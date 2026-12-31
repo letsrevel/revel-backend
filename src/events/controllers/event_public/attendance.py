@@ -34,14 +34,14 @@ from events.service.event_manager import (
 )
 from events.service.ticket_service import UserEventStatus
 from events.service.waitlist_service import enqueue_waitlist_processing
-from questionnaires.models import Questionnaire, QuestionnaireSubmission
+from events.utils.attendance import has_place
+from questionnaires.models import QuestionnaireSubmission
 from questionnaires.schema import (
     QuestionnaireSchema,
     QuestionnaireSubmissionOrEvaluationSchema,
     QuestionnaireSubmissionResponseSchema,
     QuestionnaireSubmissionSchema,
 )
-from questionnaires.tasks import evaluate_questionnaire_submission
 
 from .base import EventPublicBaseController
 
@@ -128,7 +128,11 @@ class EventPublicAttendanceController(EventPublicBaseController):
     @route.post(
         "/{uuid:event_id}/rsvp/{answer}",
         url_name="rsvp_event",
-        response={200: schema.EventRSVPSchema, 400: EventUserEligibility | ErrorDetail},
+        response={
+            200: schema.EventRSVPSchema,
+            400: EventUserEligibility | ErrorDetail | schema.CheckboxErrorSchema,
+            409: schema.CheckboxErrorSchema,
+        },
         auth=I18nJWTAuth(),
         throttle=WriteThrottle(),
     )
@@ -148,10 +152,15 @@ class EventPublicAttendanceController(EventPublicBaseController):
         chars) when the event has ``accept_rsvp_notes`` enabled; each submission overrides the
         stored note (omitted/empty = cleared). Returns 400 if a note is sent while the event does
         not accept notes.
+
+        A "yes" needs an entry in ``checkboxes`` for every required checkbox of the event: else 400 with the
+        code ``checkbox_required``, or 409 ``checkbox_changed`` when a text changed. A repeated "yes" needs no
+        entries when the required ones were accepted before. "No" and "maybe" ignore them.
         """
         event = self.get_one(event_id)
         manager = EventManager(self.user(), event)
-        return manager.rsvp(answer, note=payload.note if payload else "")
+        payload = payload or schema.RSVPNoteSchema()
+        return manager.rsvp(answer, note=payload.note, checkbox_answers=payload.checkboxes)
 
     @route.post(
         "/{uuid:event_id}/bookmark",
@@ -201,8 +210,9 @@ class EventPublicAttendanceController(EventPublicBaseController):
 
         Allows users to join the event waitlist when the event is at capacity. Users will be
         notified when spots become available. Returns 400 if the event doesn't have an open
-        waitlist, 409 if the event has available capacity (the FE should refresh and let the
-        user register directly), or a 4xx eligibility error if some other gate blocks the user.
+        waitlist or you already have a place, 409 if the event has available capacity (the FE should
+        refresh and let the user register directly), or a 4xx eligibility error if some other gate
+        blocks the user.
         """
         event = self.get_one(event_id)
 
@@ -218,13 +228,17 @@ class EventPublicAttendanceController(EventPublicBaseController):
         # Run the full eligibility pipeline. We only proceed to join the waitlist
         # when the *only* obstacle is capacity (the user could otherwise register).
         eligibility = EligibilityService(user, event).check_eligibility()
+        waitlist_next_steps = {NextStep.JOIN_WAITLIST, NextStep.WAIT_FOR_OPEN_SPOT}
+        # A gate that blocks the user (a ban, for example) answers first, below.
+        if (eligibility.allowed or eligibility.next_step in waitlist_next_steps) and has_place(event.id, user.id):
+            raise HttpError(400, str(_("You are already attending this event.")))
+
         if eligibility.allowed:
             # Event has capacity right now — the user must have been looking at a
             # stale page. Tell the FE (via 409 Conflict) to refresh and register
             # directly.
             raise HttpError(409, str(_("Event has available capacity. Please refresh and register directly.")))
 
-        waitlist_next_steps = {NextStep.JOIN_WAITLIST, NextStep.WAIT_FOR_OPEN_SPOT}
         if eligibility.next_step not in waitlist_next_steps:
             # Some other gate blocks them (blacklist, invitation required, etc.).
             # They couldn't claim an offer even if they got one.
@@ -379,12 +393,8 @@ class EventPublicAttendanceController(EventPublicBaseController):
         )
 
         # Trigger automatic evaluation only for questionnaires that require it
-        if not is_feedback and org_questionnaire.requires_evaluation:
-            evaluation_mode = questionnaire_service.questionnaire.evaluation_mode
-            if submission.status == QuestionnaireSubmission.QuestionnaireSubmissionStatus.READY and evaluation_mode in (
-                Questionnaire.QuestionnaireEvaluationMode.AUTOMATIC,
-                Questionnaire.QuestionnaireEvaluationMode.HYBRID,
-            ):
-                transaction.on_commit(lambda: evaluate_questionnaire_submission.delay(str(db_submission.pk)))
+        event_questionnaire_service.queue_evaluation(
+            db_submission, org_questionnaire, questionnaire_service.questionnaire
+        )
 
         return QuestionnaireSubmissionResponseSchema.from_orm(db_submission)

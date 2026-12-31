@@ -156,6 +156,7 @@ class EventPublicDetailsController(EventPublicBaseController):
                 status=models.Announcement.AnnouncementStatus.SENT,
             )
             .select_related("organization", "event")
+            .defer("event__checkboxes")
             .order_by("-sent_at")
         )
 

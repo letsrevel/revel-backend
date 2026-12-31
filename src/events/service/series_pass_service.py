@@ -105,7 +105,9 @@ def get_quote(
     Every other non-OPEN status of an upcoming covered event blocks.
     """
     now = now or timezone.now()
-    links = series_pass.tier_links.select_related("event__venue__city", "event__city", "event__organization")
+    links = series_pass.tier_links.select_related("event__venue__city", "event__city", "event__organization").defer(
+        "event__checkboxes"
+    )
     upcoming = [
         link.event for link in links if link.event.start >= now and link.event.status != Event.EventStatus.CANCELLED
     ]

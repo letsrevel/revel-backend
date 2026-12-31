@@ -36,6 +36,8 @@ from events.models import (
 from events.models.ticket import COMP_SALE_SOURCES, CancellationSource
 from events.service import (
     capacity_waiver,
+    checkbox_cleanup,
+    day_member_notice,
     discount_code_service,
     small_business_scheme_service,
     ticket_group,
@@ -137,7 +139,11 @@ def get_user_event_status(event: Event, user: RevelUser) -> UserEventStatus | Ev
     # Get all user's tickets for this event using the optimized full() queryset. Every row counts toward the
     # limits (a group holds N places); only ``tickets``, without the companions, is returned (#1770).
     all_tickets = list(
-        Ticket.objects.full().with_group_members().filter(event=event, user_id=user.id).order_by("-created_at")
+        Ticket.objects.full()
+        .without_checkboxes()
+        .with_group_members()
+        .filter(event=event, user_id=user.id)
+        .order_by("-created_at")
     )
     tickets = [tk for tk in all_tickets if not tk.is_group_companion]  # the user sees a group as one ticket
 
@@ -169,15 +175,18 @@ def get_user_event_status(event: Event, user: RevelUser) -> UserEventStatus | Ev
     # Calculate event-level capacity remaining (once, to avoid N+1)
     # Uses effective_capacity (min of max_attendees and venue.capacity) and counts like the checkout
     event_capacity_remaining: int | None = None
+    offer_only = False  # full for everybody else: the user's waitlist offer keeps the one place
     if (effective_cap := event.effective_capacity) > 0:
-        event_capacity_remaining = max(0, event_seats_available(event, user, effective_cap, lock_rows=False))
-        if not event_capacity_remaining and capacity_waiver.holds_waitlist_offer(event, user):
-            event_capacity_remaining = 1  # the offer keeps one place
+        free = event_seats_available(event, user, effective_cap, exclude_own_offer=False, lock_rows=False)
+        holds_offer = capacity_waiver.holds_waitlist_offer(event, user)
+        offer_only = holds_offer and free <= 0
+        event_capacity_remaining = 0 if offer_only else max(0, free + holds_offer)
 
     # Get eligible tiers (can purchase) and all visible tiers for this user
     eligible_tiers = tier_eligibility.get_eligible_tiers(event, user)
     eligible_tier_ids = {t.id for t in eligible_tiers}
     waived = set() if user_event_count else capacity_waiver.waived_tier_ids(event, user, eligible_tiers)
+    offered = capacity_waiver.offer_tier_ids(event, user, eligible_tiers) if offer_only else set()
     visible_tiers = list(TicketTier.objects.for_visible_event(event, user))
 
     remaining_list: list[TierRemainingTickets] = []
@@ -189,6 +198,8 @@ def get_user_event_status(event: Event, user: RevelUser) -> UserEventStatus | Ev
             capacity = event_capacity_remaining
             if tier.id in waived and (tier_sold_out or capacity == 0):
                 capacity, tier_sold_out = 1, False  # the invitation's one ticket over the limit
+            elif tier.id in offered:
+                capacity = 1
             service = BatchTicketService(event, tier, user)
             remaining = service.get_remaining_tickets(
                 tier,
@@ -383,12 +394,15 @@ def _assert_zero_rate_has_exemption_reason(tier: TicketTier, org: Organization) 
 
 
 @transaction.atomic
-def create_ticket_tier(event: Event, payload: "TicketTierCreateSchema") -> TicketTier:
+def create_ticket_tier(
+    event: Event, payload: "TicketTierCreateSchema", *, confirming_user: RevelUser | None = None
+) -> TicketTier:
     """Create a ticket tier from a typed payload, validating online prerequisites and M2M restrictions.
 
     Args:
         event: The event for this ticket tier.
         payload: The validated ``TicketTierCreateSchema`` payload.
+        confirming_user: Who may confirm the day member notice; None for an app token.
 
     Returns:
         The newly-created tier, re-fetched via ``with_venue_and_sector()`` for serialization.
@@ -398,6 +412,7 @@ def create_ticket_tier(event: Event, payload: "TicketTierCreateSchema") -> Ticke
         BillingInfoRequiredError: When the tier is online-payment with platform fees and the
             org has incomplete billing info.
         HttpError 404: If any provided membership tier ID is invalid or belongs to another org.
+        DayMemberContactRequiredError, DayMemberNoticeRequiredError: see ``enforce_tier_rules``.
 
     Note:
         ``category_prices`` semantics mirror ``update_ticket_tier``: null/omitted leaves the
@@ -411,6 +426,7 @@ def create_ticket_tier(event: Event, payload: "TicketTierCreateSchema") -> Ticke
     check_online_tier_prerequisites(event.organization, payload.payment_method)
 
     payload_dict = payload.model_dump(exclude_unset=True, mode="json")
+    notice_version = payload_dict.pop("day_member_notice_version", None)
     restricted_to_membership_tiers_ids = payload_dict.pop("restricted_to_membership_tiers_ids", None)
     excluded_membership_tiers_ids = payload_dict.pop("excluded_membership_tiers_ids", None)
     _drop_null_category_prices(payload_dict)
@@ -446,6 +462,7 @@ def create_ticket_tier(event: Event, payload: "TicketTierCreateSchema") -> Ticke
     if changed:
         # Validate M2M relationships (TicketTier.clean() checks membership tiers and purchasable_by logic)
         tier.full_clean()
+    day_member_notice.enforce_tier_rules(tier, old_limit=None, version=notice_version, user=confirming_user)
 
     return TicketTier.objects.with_venue_and_sector().get(pk=tier.pk)
 
@@ -510,12 +527,15 @@ def _assert_online_minimum(tier: TicketTier) -> None:
 
 
 @transaction.atomic
-def update_ticket_tier(tier: TicketTier, payload: "TicketTierUpdateSchema") -> TicketTier:
+def update_ticket_tier(
+    tier: TicketTier, payload: "TicketTierUpdateSchema", *, confirming_user: RevelUser | None = None
+) -> TicketTier:
     """Update a ticket tier from a typed payload, validating online prerequisites and M2M restrictions.
 
     Args:
         tier: The ``TicketTier`` instance to update.
         payload: The validated ``TicketTierUpdateSchema`` payload.
+        confirming_user: Who may confirm the day member notice; None for an app token.
 
     Returns:
         The updated tier, re-fetched via ``with_venue_and_sector()`` for serialization.
@@ -527,6 +547,7 @@ def update_ticket_tier(tier: TicketTier, payload: "TicketTierUpdateSchema") -> T
             with platform fees but the org has incomplete billing info.
         django.core.exceptions.ValidationError: If the update leaves an ONLINE tier below the online minimum (400).
         HttpError 404: If any provided membership tier ID is invalid or belongs to another org.
+        DayMemberContactRequiredError, DayMemberNoticeRequiredError: see ``enforce_tier_rules``.
 
     Note:
         ``restricted_to_membership_tiers_ids`` and ``excluded_membership_tiers_ids`` semantics:
@@ -553,8 +574,10 @@ def update_ticket_tier(tier: TicketTier, payload: "TicketTierUpdateSchema") -> T
     if locked is None:
         raise Http404
     tier = locked
+    old_limit = tier.max_tickets_per_user
 
     payload_dict = payload.model_dump(exclude_unset=True, mode="json")
+    notice_version = payload_dict.pop("day_member_notice_version", None)
     restricted_to_membership_tiers_ids = payload_dict.pop("restricted_to_membership_tiers_ids", None)
     excluded_membership_tiers_ids = payload_dict.pop("excluded_membership_tiers_ids", None)
     _drop_null_category_prices(payload_dict)
@@ -621,6 +644,7 @@ def update_ticket_tier(tier: TicketTier, payload: "TicketTierUpdateSchema") -> T
     elif links_changed:
         # Validate M2M relationships (TicketTier.clean() checks membership tiers and purchasable_by logic)
         tier.full_clean()
+    day_member_notice.enforce_tier_rules(tier, old_limit=old_limit, version=notice_version, user=confirming_user)
 
     return TicketTier.objects.with_venue_and_sector().get(pk=tier.pk)
 
@@ -655,6 +679,10 @@ def delete_tickets(tickets: QuerySet[Ticket]) -> None:
     for tier_id, count in sorted(holding.items()):
         TicketTier.objects.filter(pk=tier_id).update(quantity_sold=Greatest(F("quantity_sold") - count, Value(0)))
     Ticket.objects.filter(pk__in=[ticket.pk for ticket in locked]).delete()
+    # Only an unfinished checkout takes its answers with it (#2071).
+    checkbox_cleanup.delete_orphaned_acceptances(
+        [ticket.checkbox_acceptance_id for ticket in locked if ticket.status == Ticket.TicketStatus.PENDING]
+    )
     for event_id in sorted({ticket.event_id for ticket in locked if ticket.tier_id in holding}):
         enqueue_waitlist_processing(event_id)
 

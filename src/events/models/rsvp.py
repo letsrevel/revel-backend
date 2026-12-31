@@ -19,7 +19,7 @@ class EventRSVPQuerySet(models.QuerySet["EventRSVP"]):
 
     def with_event_details(self) -> t.Self:
         """Prefetch event with venue and city for MinimalEventSchema."""
-        return self.select_related("event", "event__venue", "event__city")
+        return self.select_related("event", "event__venue", "event__city").defer("event__checkboxes")
 
     def with_org_membership(self, organization_id: UUID) -> t.Self:
         """Prefetch user's membership for a specific organization."""

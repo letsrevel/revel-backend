@@ -11,6 +11,7 @@ from asgiref.sync import sync_to_async
 
 from accounts.models import RevelUser
 from common.exception_logging import error_summary, traceback_without_text
+from events.exceptions import CheckboxError
 from events.models import (
     Event,
     EventInvitationRequest,
@@ -22,6 +23,8 @@ from events.service import event_service, organization_service, whitelist_servic
 from events.service.event_manager import EligibilityService, EventManager, NextStep, UserIsIneligibleError
 from events.service.membership_manager import MembershipApplicationIneligibleError
 from events.service.waitlist_service import enqueue_waitlist_processing
+from events.utils.attendance import has_place
+from events.utils.frontend_urls import frontend_base_url_for
 from telegram.keyboards import PENDING_STATUS_CALLBACK, get_event_eligible_keyboard
 from telegram.middleware import AuthorizationMiddleware
 from telegram.models import TelegramUser
@@ -87,6 +90,17 @@ async def cb_handle_rsvp(callback: CallbackQuery, user: RevelUser, tg_user: Tele
         await callback.message.answer(
             f"❌ Sorry, you are not eligible to RSVP for <b>{escape(event.name)}</b>.\n\n"
             f"Reason: {e.eligibility.reason}",
+            parse_mode="HTML",
+        )
+        await callback.answer()
+        return
+    except CheckboxError:
+        # The bot cannot show the checkboxes of the event (#2071): only a "yes" gets here.
+        # The platform origin, as for the links of the keyboards.
+        url = f"{await sync_to_async(frontend_base_url_for)(None)}/events/{event.id}"
+        await callback.message.answer(
+            f"☑️ <b>{escape(event.name)}</b> asks you to accept something before you say yes.\n\n"
+            f'Please <a href="{escape(url)}">RSVP on the event page</a>.',
             parse_mode="HTML",
         )
         await callback.answer()
@@ -227,6 +241,17 @@ async def cb_handle_join_waitlist(callback: CallbackQuery, user: RevelUser, tg_u
         # join the waitlist and squat scarce capacity via PENDING offers (and waitlist invisible
         # events), since waitlist selection trusts membership without re-checking eligibility.
         eligibility = await sync_to_async(lambda: EligibilityService(user, event).check_eligibility())()
+        waitlist_next_steps = {NextStep.JOIN_WAITLIST, NextStep.WAIT_FOR_OPEN_SPOT}
+        # A gate that blocks the user (a ban, for example) answers first, below.
+        if (eligibility.allowed or eligibility.next_step in waitlist_next_steps) and await sync_to_async(has_place)(
+            event.id, user.id
+        ):
+            await callback.message.answer(
+                f"ℹ️ You are already attending <b>{escape(event.name)}</b>!", parse_mode="HTML"
+            )
+            await callback.answer()
+            return
+
         if eligibility.allowed:
             await callback.message.answer(
                 f"✅ <b>{escape(event.name)}</b> has spots available — you can register directly!",
@@ -235,7 +260,7 @@ async def cb_handle_join_waitlist(callback: CallbackQuery, user: RevelUser, tg_u
             await callback.answer()
             return
 
-        if eligibility.next_step not in {NextStep.JOIN_WAITLIST, NextStep.WAIT_FOR_OPEN_SPOT}:
+        if eligibility.next_step not in waitlist_next_steps:
             await callback.message.answer(
                 f"❌ Sorry, you are not eligible to join the waitlist for <b>{escape(event.name)}</b>.\n\n"
                 f"Reason: {eligibility.reason}",

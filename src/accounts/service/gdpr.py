@@ -27,7 +27,6 @@ import enum
 import io
 import json
 import typing as t
-import unicodedata
 import zipfile
 from uuid import UUID, uuid4
 
@@ -44,6 +43,7 @@ from simple_history.models import registered_models
 from simple_history.utils import get_history_manager_for_model
 
 from accounts.models import ReferralPayout, ReferralPayoutStatement, RevelUser, UserDataExport
+from accounts.utils.profile import normalized_name
 from common.exception_logging import error_summary, traceback_without_text
 from common.signing import generate_signed_url, is_protected_path
 from questionnaires.models import (
@@ -204,10 +204,6 @@ def _serialize_owned_organizations(user: RevelUser) -> list[dict[str, t.Any]]:
     return [_dump(org, exclude=("members", "staff_members")) for org in user.owned_organizations.all()]
 
 
-def _normalized_name(name: str) -> str:
-    return unicodedata.normalize("NFC", " ".join(name.split()).casefold())
-
-
 def _is_other_name(name: str, user: RevelUser) -> bool:
     """Whether a typed name is filled in and is not one of the user's own names or addresses.
 
@@ -217,17 +213,22 @@ def _is_other_name(name: str, user: RevelUser) -> bool:
         return False
     own = (user.preferred_name, user.get_full_name(), user.get_display_name(), user.username, user.email)
     # Cut to the column width: a register row stores at most 255 characters of an own name.
-    return _normalized_name(name) not in {_normalized_name(value[:255]) for value in own}
+    return normalized_name(name) not in {normalized_name(value[:255]) for value in own}
 
 
 def _serialize_tickets(user: RevelUser) -> list[dict[str, t.Any]]:
     """Tickets the user holds; ``guest_name`` stays only when it is one of the user's own names.
 
-    A buyer types a name for each ticket, so it can be the name of another person.
+    A buyer types a name for each ticket, so it can be the name of another person. For a ticket that another
+    person will use (#2072), only ``day_member_state`` is added: the rest of that row is the person's data.
     """
+    from events.service import day_member_view
+
     rows = []
-    for ticket in user.tickets.all():
+    for ticket in user.tickets.select_related("day_member"):
         row = _dump(ticket)
+        if day_member := day_member_view.for_buyer(ticket):  # not the stored state, which would show a ban
+            row["day_member_state"] = day_member.state.value
         if _is_other_name(ticket.guest_name, user):
             del row["guest_name"]
         rows.append(row)
@@ -609,6 +610,9 @@ EXPORT_RULES: dict[str, ExportRule] = {
     "tickets": ExportRule(include=True, serializer=_serialize_tickets),
     "payments": ExportRule(include=True),
     "rsvps": ExportRule(include=True),
+    "checkbox_acceptances": ExportRule(include=True, exclude_fields=("user",)),
+    # The organizer notices that the user confirmed for a ticket tier (#2072).
+    "day_member_notice_confirmations": ExportRule(include=True, exclude_fields=("user",)),
     "invitations": ExportRule(include=True),
     "event_questionnaire_submissions": ExportRule(include=True),
     "event_bookmarks": ExportRule(include=True),

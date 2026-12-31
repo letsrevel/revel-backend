@@ -16,8 +16,11 @@ from common.models import SiteSettings
 from events.models import (
     Event,
     EventInvitationRequest,
+    EventRSVP,
     Organization,
     OrganizationMembershipRequest,
+    Ticket,
+    TicketTier,
 )
 from notifications.enums import NotificationType
 from notifications.models import Notification
@@ -101,6 +104,183 @@ def test_event_notification_without_event_id_has_no_keyboard(notified_user: Reve
     notification = _notify(notified_user, NotificationType.EVENT_OPEN, {"event_name": "No id"})
 
     assert get_notification_keyboard(notification) is None
+
+
+# --- People who already have a place ---
+
+ELIGIBILITY_TYPES = [
+    NotificationType.EVENT_OPEN,
+    NotificationType.EVENT_UPDATED,
+    NotificationType.EVENT_REMINDER,
+    NotificationType.INVITATION_RECEIVED,
+    NotificationType.WAITLIST_SPOT_AVAILABLE,
+]
+
+_RSVP_KINDS = {"yes": EventRSVP.RsvpStatus.YES, "maybe": EventRSVP.RsvpStatus.MAYBE, "no": EventRSVP.RsvpStatus.NO}
+_TICKET_KINDS = {
+    "active": Ticket.TicketStatus.ACTIVE,
+    "pending": Ticket.TicketStatus.PENDING,
+    "cancelled": Ticket.TicketStatus.CANCELLED,
+}
+
+
+@pytest.fixture
+def guest(django_user_model: type[RevelUser]) -> RevelUser:
+    """A recipient who does not own the organization: owners skip the capacity and access gates."""
+    return django_user_model.objects.create_user(username="guest@example.com", email="guest@example.com")
+
+
+def _set_mode(event: Event, *, requires_ticket: bool, max_attendees: int) -> None:
+    """Switch the event between RSVP and ticket mode, with an open waitlist."""
+    event.requires_ticket = requires_ticket
+    event.waitlist_open = True
+    event.max_attendees = max_attendees
+    event.save()
+    TicketTier.objects.filter(event=event).update(sales_paused=False)
+
+
+def _respond(event: Event, user: RevelUser, kind: str) -> None:
+    """Give the user an RSVP or a ticket of the given kind (``none`` gives nothing)."""
+    if kind in _RSVP_KINDS:
+        EventRSVP.objects.create(event=event, user=user, status=_RSVP_KINDS[kind])
+    elif kind in _TICKET_KINDS:
+        tier = TicketTier.objects.filter(event=event).first() or TicketTier.objects.create(event=event, name="GA")
+        Ticket.objects.create(event=event, user=user, tier=tier, guest_name="Guest", status=_TICKET_KINDS[kind])
+
+
+def _fill(event: Event) -> None:
+    """Let somebody else take the only place."""
+    other = RevelUser.objects.create_user(username="other@example.com", email="other@example.com", password="pw")
+    _respond(event, other, "active" if event.requires_ticket else "yes")
+
+
+def _buttons(user: RevelUser, event: Event, notification_type: NotificationType) -> list[tuple[t.Any, ...]]:
+    """Every button of the notification's keyboard as (text, callback_data, web app URL)."""
+    markup = get_notification_keyboard(_notify(user, notification_type, {"event_id": str(event.pk)}))
+    assert markup is not None
+    return [
+        (button.text, button.callback_data, button.web_app.url if button.web_app else None)
+        for row in markup.inline_keyboard
+        for button in row
+    ]
+
+
+def _details(event: Event) -> tuple[str, None, str]:
+    return ("🎉 Event details", None, f"{SiteSettings.get_solo().frontend_base_url}/events/{event.pk}")
+
+
+def _cancel_rsvp(event: Event) -> list[tuple[str, str, None]]:
+    return [("❌ Not Going", f"rsvp:{event.pk}:no", None), ("🤔 Maybe", f"rsvp:{event.pk}:maybe", None)]
+
+
+@pytest.mark.parametrize("notification_type", ELIGIBILITY_TYPES)
+@pytest.mark.parametrize(("kind", "requires_ticket"), [("yes", False), ("active", True), ("pending", True)])
+def test_full_event_offers_no_waitlist_to_a_person_with_a_place(
+    guest: RevelUser, kb_event: Event, notification_type: NotificationType, kind: str, requires_ticket: bool
+) -> None:
+    """The person's own place fills the event: they must not be offered the waitlist."""
+    _set_mode(kb_event, requires_ticket=requires_ticket, max_attendees=1)
+    _respond(kb_event, guest, kind)
+
+    expected: list[tuple[t.Any, ...]] = [_details(kb_event)]
+    if kind == "yes":
+        expected += _cancel_rsvp(kb_event)
+    assert _buttons(guest, kb_event, notification_type) == expected
+
+
+def test_yes_rsvp_on_an_event_with_free_places_can_be_cancelled(guest: RevelUser, kb_event: Event) -> None:
+    """No "Going" button for somebody who already said yes."""
+    _set_mode(kb_event, requires_ticket=False, max_attendees=10)
+    _respond(kb_event, guest, "yes")
+
+    buttons = _buttons(guest, kb_event, NotificationType.EVENT_REMINDER)
+
+    assert buttons == [_details(kb_event), *_cancel_rsvp(kb_event)]
+
+
+@pytest.mark.parametrize("kinds", [("yes",), ("yes", "active")])
+def test_place_on_a_ticketed_event_gets_details_only(guest: RevelUser, kb_event: Event, kinds: tuple[str, ...]) -> None:
+    """A YES RSVP on a ticketed event has no RSVP actions."""
+    _set_mode(kb_event, requires_ticket=True, max_attendees=10)
+    for kind in kinds:
+        _respond(kb_event, guest, kind)
+
+    assert _buttons(guest, kb_event, NotificationType.EVENT_REMINDER) == [_details(kb_event)]
+
+
+def test_ticket_on_an_rsvp_event_wins_over_the_yes_rsvp(guest: RevelUser, kb_event: Event) -> None:
+    """A ticket holder gets no RSVP actions, whatever the event mode."""
+    _set_mode(kb_event, requires_ticket=False, max_attendees=10)
+    _respond(kb_event, guest, "yes")
+    _respond(kb_event, guest, "active")
+
+    assert _buttons(guest, kb_event, NotificationType.EVENT_REMINDER) == [_details(kb_event)]
+
+
+@pytest.mark.parametrize(
+    ("event_type", "callback_prefix"),
+    [
+        (Event.EventType.PRIVATE, "request_invitation"),
+        (Event.EventType.MEMBERS_ONLY, "become_member"),
+    ],
+)
+@pytest.mark.parametrize("kind", ["none", "yes", "active", "pending"])
+def test_gated_event_asks_only_a_person_without_a_place(
+    guest: RevelUser,
+    kb_event: Event,
+    event_type: Event.EventType,
+    callback_prefix: str,
+    kind: str,
+) -> None:
+    """A person with a place is not asked to request an invitation or to join."""
+    kb_event.event_type = event_type
+    kb_event.accept_invitation_requests = True
+    _set_mode(kb_event, requires_ticket=kind != "yes", max_attendees=10)
+    Organization.objects.filter(pk=kb_event.organization_id).update(
+        visibility=Organization.Visibility.PUBLIC, accept_membership_requests=True
+    )
+    _respond(kb_event, guest, kind)
+
+    callbacks = [button[1] for button in _buttons(guest, kb_event, NotificationType.EVENT_UPDATED)]
+
+    assert any(c and c.startswith(f"{callback_prefix}:") for c in callbacks) is (kind == "none")
+
+
+@pytest.mark.parametrize(
+    ("kind", "requires_ticket"),
+    [("none", False), ("maybe", False), ("no", False), ("none", True), ("cancelled", True)],
+)
+def test_full_event_still_offers_the_waitlist_without_a_place(
+    guest: RevelUser, kb_event: Event, kind: str, requires_ticket: bool
+) -> None:
+    """MAYBE, NO and a cancelled ticket hold no place."""
+    _set_mode(kb_event, requires_ticket=requires_ticket, max_attendees=1)
+    _fill(kb_event)
+    _respond(kb_event, guest, kind)
+
+    assert _buttons(guest, kb_event, NotificationType.EVENT_REMINDER) == [
+        _details(kb_event),
+        ("⌛ Join Waitlist", f"join_waitlist:{kb_event.pk}", None),
+    ]
+
+
+@pytest.mark.parametrize(("kind", "requires_ticket", "queries"), [("active", True, 2), ("yes", False, 3)])
+def test_keyboard_query_count_for_a_person_with_a_place(
+    guest: RevelUser,
+    kb_event: Event,
+    django_assert_num_queries: t.Any,
+    kind: str,
+    requires_ticket: bool,
+    queries: int,
+) -> None:
+    """The event and the ticket lookup, plus the RSVP lookup without a ticket: no eligibility check."""
+    _set_mode(kb_event, requires_ticket=requires_ticket, max_attendees=1)
+    _respond(kb_event, guest, kind)
+    notification = _notify(guest, NotificationType.EVENT_REMINDER, {"event_id": str(kb_event.pk)})
+    SiteSettings.get_solo()  # warm the solo cache
+
+    with django_assert_num_queries(queries):
+        get_notification_keyboard(notification)
 
 
 # --- Organizer action notifications ---

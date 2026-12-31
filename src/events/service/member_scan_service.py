@@ -67,7 +67,8 @@ def scan_member_code(
     tickets = list(
         Ticket.objects.user_facing()
         .select_related("tier", "held_pass__series_pass")
-        .filter(event=event, user_id=member.user_id)
+        # A ticket for another person (#2072) is not the member's: their card never checks it in.
+        .filter(event=event, user_id=member.user_id, day_member__isnull=True)
         .exclude(status=Ticket.TicketStatus.CANCELLED)
     )
     if len(tickets) == 1:

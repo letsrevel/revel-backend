@@ -18,29 +18,34 @@ def tiers_prefetch() -> "Prefetch[str, TicketTierQuerySet, str]":
     """Prefetch ``tiers`` with what the nested ``TicketTierSchema`` reads per tier (#1107)."""
     from .ticket import TicketTier
 
-    return Prefetch("tiers", queryset=TicketTier.objects.get_queryset().with_event_compliance())
+    tiers = TicketTier.objects.get_queryset().with_event_compliance().defer("checkboxes", "event__checkboxes")
+    return Prefetch("tiers", queryset=tiers)
 
 
 class EventInvitationQueryset(models.QuerySet["EventInvitation"]):
     def with_related(self) -> t.Self:
         """Prefetch related objects for invitations."""
-        return self.select_related("event", "user").prefetch_related(tiers_prefetch())
+        return self.select_related("event", "user").defer("event__checkboxes").prefetch_related(tiers_prefetch())
 
     def with_event_details(self) -> t.Self:
         """Prefetch event with its nested relations for list views."""
-        return self.select_related(
-            "event",
-            "event__organization",
-            "event__event_series",
-            "event__city",
-            "user",
-        ).prefetch_related(
-            tiers_prefetch(),
-            Prefetch(
-                "event__tags",
-                queryset=TagAssignment.objects.select_related("tag"),
-                to_attr="prefetched_tagassignments",
-            ),
+        return (
+            self.select_related(
+                "event",
+                "event__organization",
+                "event__event_series",
+                "event__city",
+                "user",
+            )
+            .defer("event__checkboxes")
+            .prefetch_related(
+                tiers_prefetch(),
+                Prefetch(
+                    "event__tags",
+                    queryset=TagAssignment.objects.select_related("tag"),
+                    to_attr="prefetched_tagassignments",
+                ),
+            )
         )
 
     def for_user(self, user: RevelUser) -> t.Self:
@@ -171,18 +176,22 @@ class EventInvitationRequestQuerySet(models.QuerySet["EventInvitationRequest"]):
 
         Includes: organization, city, venue, event_series, and tags.
         """
-        return self.select_related(
-            "user",
-            "event",
-            "event__organization",
-            "event__city",
-            "event__venue",
-            "event__event_series",
-        ).prefetch_related(
-            Prefetch(
-                "event__tags",
-                queryset=TagAssignment.objects.select_related("tag"),
-                to_attr="prefetched_tagassignments",
+        return (
+            self.select_related(
+                "user",
+                "event",
+                "event__organization",
+                "event__city",
+                "event__venue",
+                "event__event_series",
+            )
+            .defer("event__checkboxes")
+            .prefetch_related(
+                Prefetch(
+                    "event__tags",
+                    queryset=TagAssignment.objects.select_related("tag"),
+                    to_attr="prefetched_tagassignments",
+                )
             )
         )
 

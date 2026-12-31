@@ -14,7 +14,7 @@ from events.models import Event, EventRSVP
 from events.service.holder_visibility import is_known_holder
 from notifications.enums import NotificationType
 from notifications.service.eligibility import get_staff_for_notification
-from notifications.service.notification_helpers import format_event_datetime, notify_org_staff
+from notifications.service.notification_helpers import format_event_datetime, notify_org_staff, one_line
 
 logger = structlog.get_logger(__name__)
 
@@ -64,7 +64,7 @@ def _build_rsvp_context(rsvp: EventRSVP) -> dict[str, t.Any]:
     if hasattr(rsvp, "dietary_restrictions") and rsvp.dietary_restrictions:
         context["dietary_restrictions"] = rsvp.dietary_restrictions
     if rsvp.note:
-        context["rsvp_note"] = rsvp.note
+        context["rsvp_note"] = one_line(rsvp.note)
 
     return context
 
@@ -125,7 +125,7 @@ def _send_rsvp_updated_notifications(rsvp: EventRSVP) -> None:
         "user_email": rsvp.user.email,
     }
     if rsvp.note:
-        context["rsvp_note"] = rsvp.note
+        context["rsvp_note"] = one_line(rsvp.note)
 
     # Add optional fields if available
     if hasattr(rsvp, "guest_count"):

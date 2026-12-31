@@ -47,6 +47,11 @@ def get_event_location_for_user(event: Event, user: RevelUser | AnonymousUser) -
     return "", ""
 
 
+def one_line(text: str) -> str:
+    """Typed text on one line: a newline must not start a new row in the Markdown or text templates."""
+    return " ".join(text.split())
+
+
 def notify_org_staff(
     *,
     organization_id: UUID,

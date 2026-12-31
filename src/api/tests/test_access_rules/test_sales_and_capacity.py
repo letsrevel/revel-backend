@@ -42,6 +42,7 @@ from events.models import (
     TicketTier,
     Venue,
     VenueSeat,
+    VenueSector,
     WaitlistOffer,
 )
 from events.tests.cart_helpers import to_cart
@@ -766,21 +767,18 @@ def test_the_limit_of_one_tier_leaves_the_other_tier_to_the_holder_of_an_offer(o
 def _set_seat_state(
     organizer: Organizer, event: Event, seat: VenueSeat, state: str, *, holder: RevelUser, another: RevelUser
 ) -> None:
-    """Block, close or hold the seat, make it accessible, or move the event away from its venue."""
+    """Block, close or hold the seat, make it accessible or its sector standing, or move the event."""
     if state == "blocked":
         EventSeatOverride.objects.create(event=event, seat=seat, status=EventSeatOverride.OverrideStatus.KILLED)
-    elif state == "inactive":
-        VenueSeat.objects.filter(pk=seat.pk).update(is_active=False)
-    elif state == "accessible":
-        VenueSeat.objects.filter(pk=seat.pk).update(is_accessible=True)
-    elif state == "free-without-an-event-venue":
-        _move(event, venue=None)
-    elif state == "free-in-a-venue-the-event-left":
-        _move(event, venue_id=organizer.hall().venue_id)
+    elif state in ("inactive", "accessible"):
+        VenueSeat.objects.filter(pk=seat.pk).update(is_active=state != "inactive", is_accessible=state == "accessible")
+    elif state == "in-a-sector-that-became-standing":
+        VenueSector.objects.filter(pk=seat.sector_id).update(kind=VenueSector.Kind.STANDING)
+    elif state.startswith("free-"):
+        _move(event, venue_id=None if state == "free-without-an-event-venue" else organizer.hall().venue_id)
     elif state.startswith("held"):
-        owner, now = holder if state == "held-by-the-holder" else another, timezone.now()
-        until = now + timedelta(minutes=5)
-        SeatHold.objects.create(event=event, seat=seat, user=owner, acquired_at=now, expires_at=until)
+        owner, until = holder if state == "held-by-the-holder" else another, timezone.now() + timedelta(minutes=5)
+        SeatHold.objects.create(event=event, seat=seat, user=owner, acquired_at=timezone.now(), expires_at=until)
 
 
 def _price_one_zone(tier: TicketTier, seat: VenueSeat, place: str) -> str:
@@ -818,6 +816,7 @@ def _price_one_zone(tier: TicketTier, seat: VenueSeat, place: str) -> str:
         ("best_available", "in-no-zone", False),
         ("best_available", "free-without-an-event-venue", False),
         ("best_available", "free-in-a-venue-the-event-left", False),
+        ("best_available", "in-a-sector-that-became-standing", False),
     ],
 )
 def test_the_tier_list_and_the_checkout_agree_on_the_last_seat_for_a_person_with_an_offer(

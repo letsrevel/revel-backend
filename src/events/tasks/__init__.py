@@ -22,11 +22,20 @@ from events.tasks.custom_domains import (
     reconcile_turnstile_hostnames,
     sync_custom_domains_task,
 )
+from events.tasks.day_member_cancellation import (
+    cancel_day_members_of_event,
+    send_day_member_cancelled_email,
+)
+from events.tasks.day_members import (
+    erase_unconfirmed_day_members,
+    send_day_member_email,
+)
 from events.tasks.exports import (
     generate_attendee_export_task,
     generate_member_register_export_task,
     generate_questionnaire_export_task,
 )
+from events.tasks.guest_questionnaires import send_guest_questionnaire_confirmation
 from events.tasks.invoicing import (
     calculate_referral_payouts,
     deliver_attendee_credit_note_task,
@@ -80,6 +89,10 @@ from events.tasks.waitlist import (
 
 __all__ = [
     "end_yes_rsvps_of_banned_task",
+    "erase_unconfirmed_day_members",
+    "send_day_member_email",
+    "cancel_day_members_of_event",
+    "send_day_member_cancelled_email",
     "link_blacklist_entries_for_user_task",
     "recover_blacklist_links",
     "auto_link_member_records",
@@ -128,6 +141,7 @@ __all__ = [
     "reconcile_turnstile_hostnames",
     "sync_custom_domains_task",
     "send_event_refund_summary_task",
+    "send_guest_questionnaire_confirmation",
     "send_guest_rsvp_confirmation",
     "send_guest_ticket_confirmation",
     "send_invoice_email_task",

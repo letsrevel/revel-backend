@@ -11,7 +11,13 @@ from common.utils import on_commit_independent
 from events.models import Ticket, TicketSaleSource, TicketTier, VenueSeat
 from events.models.discount_code import DiscountCode
 from events.schema import TicketPurchaseItem
-from events.service import day_membership_service, ticket_number_service
+from events.service import (
+    checkbox_service,
+    day_member_rules,
+    day_member_service,
+    day_membership_service,
+    ticket_number_service,
+)
 from events.service.batch_ticket_service.context import BatchTicketContext
 from events.service.seating.pricing import TicketPrice
 from events.tasks import build_attendee_visibility_flags
@@ -69,7 +75,12 @@ class TicketWriterMixin(BatchTicketContext):
             List of created Ticket objects.
         """
         default_name = self._default_guest_name()
+        # The purchase's one row of checkbox answers (#2071), if it says anything about a ticket of this tier.
+        acceptance = self.checkbox_acceptance
+        if acceptance and not checkbox_service.answers_for_ticket(acceptance.answers, self.event.pk, tier.pk):
+            acceptance = None
 
+        pronouns = self.guest_pronouns if self.guest_pronouns and self.guest_pronouns.tier_id == tier.pk else None
         size = tier.people_per_ticket
         tickets: list[Ticket] = []
         lead: Ticket | None = None
@@ -82,7 +93,12 @@ class TicketWriterMixin(BatchTicketContext):
                 tier=tier,
                 user=self.user,
                 status=status,
-                guest_name=(item.guest_name or default_name) if is_lead else (item.guest_name or ""),
+                # A ticket for another person has no holder name: their name is in ``TicketDayMember`` only (#2072).
+                guest_name=""
+                if item.day_member
+                else (item.guest_name or default_name)
+                if is_lead
+                else (item.guest_name or ""),
                 price_paid=line.unit_price if stamp_price_paid else None,
                 discount_code=discount_code if is_lead else None,
                 discount_amount=line.discount_amount if discount_code is not None and is_lead else None,
@@ -93,6 +109,10 @@ class TicketWriterMixin(BatchTicketContext):
                 attribution=self.attribution,
                 sale_source=sale_source,
                 unconfirmed_guest=self.unconfirmed_guest,
+                checkbox_acceptance=acceptance,
+                note=self.note,
+                # ``is_lead`` again: the group size can change between the emailed link and the click.
+                guest_pronouns=pronouns.text if pronouns and is_lead and pronouns.position == index else "",
             )
             if size > 1:
                 if is_lead:
@@ -110,12 +130,27 @@ class TicketWriterMixin(BatchTicketContext):
             # Skip FK validation - we've already validated event, tier, user exist
             # full_clean() would query DB to check each FK exists (3+ queries per ticket)
             ticket.clean_fields(
-                exclude=["event", "tier", "user", "seat", "sector", "venue", "discount_code", "refund_policy_snapshot"]
+                exclude=[
+                    "event",
+                    "tier",
+                    "user",
+                    "seat",
+                    "sector",
+                    "venue",
+                    "discount_code",
+                    "refund_policy_snapshot",
+                    "checkbox_acceptance",
+                ]
             )
             ticket.clean()
             tickets.append(ticket)
 
         created = Ticket.objects.bulk_create(tickets)
+        # Before the grant: a ticket with a person row gives the buyer no membership (#2072).
+        for ticket, item in zip(created, items, strict=True):
+            if item.day_member is not None:
+                person = day_member_rules.clean_person(item.day_member.full_name, item.day_member.email)
+                day_member_service.add_person(ticket, *person)
         # bulk_create skips post_save, so number the tickets issued right away (free / reroute).
         # Lock order: ... Ticket -> MembershipRecord -> TicketNumberSequence, so grant before numbering.
         day_membership_service.on_tickets_issued(created)  # ...and the day-membership grant (ACTIVE only)

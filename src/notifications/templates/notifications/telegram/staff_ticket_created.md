@@ -6,4 +6,5 @@
 • {% blocktranslate with size=context.group_size %}Group ticket for {{ size }} people{% endblocktranslate %}{% endif %}
 • {% trans "Status:" %} {{ context.ticket_status }}
 • {% trans "Ticket ID:" %} <code>{{ context.ticket_id }}</code>{% if context.group_size and context.group_member_names %}
-• {% trans "Other people:" %} {{ context.group_member_names|join:", " }}{% endif %}
+• {% trans "Other people:" %} {{ context.group_member_names|join:", " }}{% endif %}{% if context.ticket_note %}
+• {% trans "Note:" %} {{ context.ticket_note }}{% endif %}

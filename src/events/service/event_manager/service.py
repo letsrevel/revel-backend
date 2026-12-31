@@ -25,6 +25,7 @@ from events.models import (
 from events.utils.membership_access import is_banned_status, is_eligible_status
 from questionnaires.models import QuestionnaireEvaluation, QuestionnaireSubmission
 
+from .enums import StoredAnswers
 from .gates import ELIGIBILITY_GATES, AvailabilityGate, BaseEligibilityGate
 from .types import EventUserEligibility
 
@@ -39,20 +40,32 @@ class EligibilityService:
     Most notably, it performs eligibility checks, raises explicit errors with relevant information.
     """
 
-    def __init__(self, user: RevelUser, event: models.Event) -> None:
+    def __init__(
+        self, user: RevelUser, event: models.Event, *, stored_answers: StoredAnswers = StoredAnswers.READ
+    ) -> None:
         """Initialize the service, pre-fetching all required data in a highly optimized way.
 
         This ensures all subsequent checks are performed in-memory without further database hits.
 
+        Args:
+            user: The person.
+            event: The event.
+            stored_answers: What the questionnaire rules do with the stored answers of the person.
+
         Raises:
             Http404: The event was deleted after the caller loaded it (#1864).
         """
+        self.stored_answers = stored_answers
+        submissions = QuestionnaireSubmission.objects.ready().select_related("evaluation")
+        if stored_answers is StoredAnswers.IGNORE:
+            submissions = submissions.none()
+
         # First, get the user with all their relevant submissions and evaluations.
         # This is a separate query but is necessary and efficient for the questionnaire check.
         self.user = RevelUser.objects.prefetch_related(
             Prefetch(
                 "questionnaire_submissions",
-                queryset=QuestionnaireSubmission.objects.ready().select_related("evaluation"),
+                queryset=submissions,
             )
         ).get(pk=user.pk)
 
@@ -204,6 +217,9 @@ class EligibilityService:
         Lazily evaluated — only queried when a per_event questionnaire is encountered.
         """
         from events.models import EventQuestionnaireSubmission
+
+        if self.stored_answers is StoredAnswers.IGNORE:
+            return {}
 
         event_questionnaire_submissions = (
             EventQuestionnaireSubmission.objects.filter(
