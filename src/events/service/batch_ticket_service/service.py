@@ -245,7 +245,8 @@ class BatchTicketService(PurchaseEligibilityMixin, CapacityMixin, SeatResolution
         """An unconfirmed guest (#1430) may only reach a genuinely paid ONLINE cart, where Stripe vouches for them.
 
         Anything else (a zero-total reroute, or a tier flipped to a non-online method since the caller
-        checked) needs the emailed link first.
+        checked) needs the emailed link first. So does every cart with ``confirms_first`` (#2118), also when a tier
+        changed to ONLINE since the caller checked.
 
         Args:
             payment_method: The cart's (uniform, locked) payment method.
@@ -253,9 +254,11 @@ class BatchTicketService(PurchaseEligibilityMixin, CapacityMixin, SeatResolution
             checkbox_answers: The checked entries, which the signal carries to the email (#2071).
 
         Raises:
-            GuestEmailConfirmationRequired: The cart is not a paid ONLINE one.
+            GuestEmailConfirmationRequired: The cart is not a paid ONLINE one, or it confirms first.
         """
-        if self.unconfirmed_guest and (reroutes_to_free or payment_method != TicketTier.PaymentMethod.ONLINE):
+        if self.unconfirmed_guest and (
+            self.confirms_first or reroutes_to_free or payment_method != TicketTier.PaymentMethod.ONLINE
+        ):
             raise GuestEmailConfirmationRequired(checkbox_answers)
 
     def _dispatch_checkout(
@@ -395,7 +398,7 @@ class BatchTicketService(PurchaseEligibilityMixin, CapacityMixin, SeatResolution
             CountryComplianceError: If the cart costs anything and the organizer's
                 country blocks paid ticketing.
             GuestEmailConfirmationRequired: ``unconfirmed_guest`` is set and the cart is not a
-                paid ONLINE one (nothing is written).
+                paid ONLINE one, or ``confirms_first`` is set (nothing is written).
         """
         self._resolve_single_group(items, pwyc_amount)
         assert_event_sells_tickets(self.event)
@@ -431,6 +434,7 @@ class BatchTicketService(PurchaseEligibilityMixin, CapacityMixin, SeatResolution
         buyer_vat = buyer_vat_context
         if (
             buyer_vat is None
+            and not self.confirms_first  # only a check: the click resolves it
             and payment_method == TicketTier.PaymentMethod.ONLINE
             and not self._cart_is_certainly_free()
         ):
@@ -473,9 +477,12 @@ class BatchTicketService(PurchaseEligibilityMixin, CapacityMixin, SeatResolution
         # pre-lock read and the lock (#1770), and the rows below are written in chunks of the locked size.
         assert_whole_groups(locked_groups)
         self.assert_ticket_names(locked_groups)
-        # An unconfirmed guest's cart that is not online only gets a check here and goes on to the email. The caller is
-        # anonymous, so the answer must not depend on the tickets the address holds; the confirmation counts them.
-        only_a_check = self.unconfirmed_guest and locked_tiers[0].payment_method != TicketTier.PaymentMethod.ONLINE
+        # An unconfirmed guest's cart that is not online, or that confirms first (#2118), only gets a check here and
+        # goes on to the email. The caller is anonymous, so the answer must not depend on the tickets the address
+        # holds; the confirmation counts them.
+        only_a_check = self.unconfirmed_guest and (
+            self.confirms_first or locked_tiers[0].payment_method != TicketTier.PaymentMethod.ONLINE
+        )
         self.assert_per_user_limits(locked_groups, count_held=not only_a_check)
         # Tickets for other people (#2072): on the locked tiers, before any price, discount, payment or write.
         day_member_checkout.assert_cart(
@@ -562,6 +569,13 @@ class BatchTicketService(PurchaseEligibilityMixin, CapacityMixin, SeatResolution
         # the flag is a per-tier fact, and a group with no PWYC/discount input on a genuinely
         # 0.00 tier correctly keeps its NULL.
         reroutes_to_free = self._reroutes_to_free(locked_payment_method, resolved)
+        if self.confirms_first and locked_payment_method == TicketTier.PaymentMethod.ONLINE and not reroutes_to_free:
+            from events.service import stripe_service
+
+            # The reservation asks the same at the click.
+            stripe_service.assert_cart_chargeable(
+                self.event.organization, [line.unit_price for rg in resolved for line in rg.pricing.lines]
+            )
         # Raised HERE: still inside this atomic block, so the seat/lock writes above roll back, and before
         # apply_discount / claim_waitlist_offer_if_any below so an unconfirmed attempt consumes neither.
         self._assert_guest_cart_is_paid_online(locked_payment_method, reroutes_to_free, checkbox_answers)

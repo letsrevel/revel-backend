@@ -283,7 +283,7 @@ before it locks or reads any holding of the account. Every checkout that writes 
 `HeldSeriesPass` for a buyer takes the same lock with `account_erasure.lock_account_for_checkout(user)` before its
 first row lock: `BatchTicketService.create_batch` (after the VIES call, before the tier lock),
 `SeriesPassPurchaseService.purchase` (before the pass row lock), `box_office.sell` (before the tier lock) and
-`guest.claim_invitation_link` (a guest checkout or RSVP with an invitation link: before the claim, which locks the
+`guest_links.claim_invitation_link` (a guest checkout or RSVP with an invitation link: before the claim, which locks the
 token and the guest's `EventInvitation`; the deletion cascade deletes that invitation while it holds the account row). The
 helper reads `erased_at` and `deletion_requested_at` under the lock and refuses with 403 when one is set or the row
 is gone. So the two never overlap: the checkout commits first and the deletion sees its rows (it releases a PENDING
@@ -641,8 +641,8 @@ A guest can answer the admission questionnaires of an event without an account w
   (owner decision). The evaluator locks the submission before it writes and stops when the answers are gone. Staff
   cannot evaluate it either.
 - **An anonymous RSVP or checkout does not depend on the stored answers.** `StoredAnswers` says what the eligibility check
-  does with them: `DEFER` (the click checks them), `IGNORE` (the person counts as not answered) or `READ`. A cart with an
-  online tier is `IGNORE`: a paid online cart has no email click, and the check does not wait for the total. Every new anonymous caller of `EventManager` must choose one.
+  does with them: `DEFER` (the click checks them), `IGNORE` (the person counts as not answered) or `READ`. An online
+  cart is `DEFER` when it confirms first (see below), else `IGNORE`: a paid cart then has no email click (a cart that the buyer brings to zero still has one). Every new anonymous caller of `EventManager` must choose one.
 - **The result email of an approved guest carries the invitation link**, so a private event or tier opens. `EventQuestionnaireSubmission.guest_link` keeps the
   link of the request. The email adds it as `?et=` while it is valid, when the email is made (plain text, no foreign key: staff can delete the link at any moment). It is a secret: the stored link is in no
   API response, export, log or notification context, and the delete link removes it too. Only the answer of the confirmation
@@ -651,6 +651,24 @@ A guest can answer the admission questionnaires of an event without an account w
   (a manual savepoint would keep the queued notice). The
   emailed token carries the link and the click claims it. So a refused click costs no use, and the use count does not
   depend on what is stored for an address. The click checks again that the guest can see the event and the tiers. With the setting off, the request claims the link, as before.
+- **An online cart that needs a questionnaire confirms first.** The request checks the cart and reserves nothing. The
+  click reserves, and the page then calls the checkout-session route, only when `requires_payment` is true. For a zero
+  total, the click issues the tickets and there is no reservation.
+  - `guest.cart_needs_confirmation` makes the choice from the event and the link of the request, never from the
+    typed address. A person whose own invitation waives the questionnaire thus confirms too.
+  - `BatchTicketService(confirms_first=True)` goes with `DEFER`: `create_batch` then always signals, also when a tier
+    becomes online before the lock. It does not count what the address holds and does not call VIES.
+  - `guest_cart_store.py` keeps the cart and the billing data in the cache for one hour, and the token has only a key. So a
+    cart of any size fits in the link.
+  - The reservation id is a keyed hash of the `jti` of the token. A repeated click finds the live `Payment` rows and returns the same
+    reservation. The order at the click is: VIES, the account row, a second look for the reservation, the link, the
+    eligibility, `create_batch`, the use of the token.
+  - A used link answers the same before and after its hour: the reservation while it can be paid, else a 401 when this
+    link gave a ticket that is still valid. All other cases are `guest_cart_expired` (400): a retry cannot help. An expired
+    link never reserves or issues anything.
+  - `guest_cart_store.has_ticket` looks only at what this link gave: the `Payment` rows of its reservation, or, for a cart
+    without a payment, the ticket ids that the click keeps in the cache for 30 days. Other tickets of the guest do not count. It does not
+    use the blacklist, because `flush_expired_tokens` deletes the entry of an expired token each hour.
 - **Locks.** Advisory locks of class `7314005`: the `batch`, then the address. Then the `RevelUser` row and the
   submission locks (class `7314003`) in the order of the questionnaire ids. The delete takes the
   `batch`, the submission locks in the same order, then the submission rows in pk order, and then the result notices in pk

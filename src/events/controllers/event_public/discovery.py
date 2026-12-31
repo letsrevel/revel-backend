@@ -279,7 +279,11 @@ class EventPublicDiscoveryController(EventPublicBaseController):
         url_name="confirm_guest_action",
         response={
             200: schema.EventRSVPSchema | schema.BatchCheckoutResponse,
-            400: EventUserEligibility | ErrorDetail | schema.CheckboxErrorSchema | DayMemberErrorSchema,
+            400: EventUserEligibility
+            | ErrorDetail
+            | schema.GuestActionErrorSchema
+            | schema.CheckboxErrorSchema
+            | DayMemberErrorSchema,
             409: schema.CheckboxErrorSchema,
             422: ErrorDetail,
             429: DayMemberErrorSchema | ErrorDetail,
@@ -293,12 +297,17 @@ class EventPublicDiscoveryController(EventPublicBaseController):
 
         Validates the token, executes the action (creates RSVP or ticket), and blacklists the token
         to prevent reuse. Returns the created RSVP or BatchCheckoutResponse with tickets on success.
-        Returns 400 if token is invalid, expired, already used, or if eligibility checks fail (e.g., event became full).
+        Returns 400 if token is invalid or expired, or if eligibility checks fail (e.g., event became full).
+        Returns 401 if the link was already used. An online cart that waited for the click has more answers, see below.
         Returns 403 if the tier's purchase rule or sale window rejects the buyer at confirmation time.
         Returns 422 if the tier was switched to a payment channel blocked where the event is held
         after the token was minted (``CountryComplianceError``).
         A cart with tickets for other people (#2072) is checked again: a ``day_member_*`` code, 400 or 429. When
         their data is no longer available, 400: start the purchase again.
+        A paid online cart that waited for this click (#2118) returns `requires_payment=true` and a
+        `reservation_id`: call `POST /events/reservations/{reservation_id}/checkout-session/public` next. A repeated
+        click returns the same reservation while it can be paid, also after the link expired. When the
+        link cannot be used any more and the guest must order again, 400 with the code `guest_cart_expired`.
         """
         from events.service.guest_hold_session import resolve_request_guest_hold
 

@@ -24,6 +24,7 @@ from common.models import SiteSettings
 from common.tasks import send_email
 from common.utils import on_commit_independent, render_plain_text
 from events.models import AttendeeVisibilityFlag, Event, EventInvitation, EventRSVP, Organization, Ticket
+from events.service.day_member_guest_store import GUEST_TOKEN_LIFETIME
 from events.utils.attendance import attending_user_ids
 from events.utils.frontend_urls import frontend_base_url_for
 from notifications.service.org_sender import SENDER_ORG_FIELDS, is_white_label_tenant, org_from_address, org_reply_to
@@ -284,6 +285,7 @@ def send_guest_rsvp_confirmation(email: str, token: str, event_name: str, organi
         "confirmation_link": confirmation_link,
         "event_name": event_name,
         "frontend_base_url": site_settings.frontend_base_url,
+        "link_hours": int(GUEST_TOKEN_LIFETIME.total_seconds() // 3600),
     }
     with translation.override(_guest_language(email)):
         subject = _("Confirm your RSVP to %(event_name)s") % {"event_name": event_name}
@@ -302,7 +304,7 @@ def send_guest_ticket_confirmation(
 ) -> None:
     """Send ticket purchase confirmation email to guest user.
 
-    Only sent for non-online-payment tickets (free/offline/at-the-door).
+    Sent for every cart that the guest confirms first (see ``GuestTicketJWTPayloadSchema``).
 
     Args:
         email: Guest user's email
@@ -323,6 +325,7 @@ def send_guest_ticket_confirmation(
         "event_name": event_name,
         "tier_name": tier_name,
         "frontend_base_url": site_settings.frontend_base_url,
+        "link_hours": int(GUEST_TOKEN_LIFETIME.total_seconds() // 3600),
     }
     with translation.override(_guest_language(email)):
         subject = _("Confirm your ticket for %(event_name)s") % {"event_name": event_name}

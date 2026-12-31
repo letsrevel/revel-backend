@@ -3408,8 +3408,11 @@ msgstr "Para confirmar tu asistencia, haz clic en el botón de abajo:"
 msgid "Confirm RSVP"
 msgstr "Confirmar asistencia"
 
-msgid "This link will expire in 24 hours."
-msgstr "Este enlace caducará en 24 horas."
+#, python-format
+msgid "This link will expire in %(hours)s hour."
+msgid_plural "This link will expire in %(hours)s hours."
+msgstr[0] "Este enlace caducará en %(hours)s hora."
+msgstr[1] "Este enlace caducará en %(hours)s horas."
 
 msgid "If you didn't make this request, you can safely ignore this email."
 msgstr ""
@@ -10301,6 +10304,10 @@ msgstr "Quien envió estas respuestas las ha eliminado, así que no puedes evalu
 #: events/exceptions.py
 msgid "This link has expired. Please send your answers again."
 msgstr "Este enlace ha caducado. Vuelve a enviar tus respuestas."
+
+#: events/exceptions.py
+msgid "This link can no longer be used. Please order again."
+msgstr "Este enlace ya no se puede usar. Vuelve a hacer el pedido."
 
 #: events/templates/events/emails/guest_questionnaire_confirmation_body.html
 msgid "You can delete your answers at any time with this link:"

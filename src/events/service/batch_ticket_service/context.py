@@ -218,6 +218,8 @@ class BatchTicketContext:
         discount_valid_tier_ids: set[UUID] | None = None,
         attribution: TicketAttribution | None = None,
         unconfirmed_guest: bool = False,
+        confirms_first: bool = False,
+        reservation_id: UUID | None = None,
         checkbox_answers: list[CheckboxAnswerInput] | None = None,
         confirmed_answers: "ConfirmedAnswers | None" = None,
         note: str = "",
@@ -250,6 +252,11 @@ class BatchTicketContext:
                 checkout, #1430). Stamped on every ticket as provenance; ``create_batch`` then
                 raises ``GuestEmailConfirmationRequired`` instead of issuing a cart that is not
                 an ONLINE paid one.
+            confirms_first: With ``unconfirmed_guest``: the cart waits for the emailed link whatever its payment
+                method (#2118). ``create_batch`` then only checks the cart and always raises
+                ``GuestEmailConfirmationRequired``. Set it when the eligibility check ran with
+                ``StoredAnswers.DEFER``: such a cart must never reserve in the request.
+            reservation_id: The id for the reservation of an online cart. None: a random one.
             checkbox_answers: The buyer's answers to the boxes of the event (#2071). The answers to the boxes
                 of a tier are on its ``CartGroup``.
             confirmed_answers: Answers of all boxes, checked at an earlier request (guest confirmation). They
@@ -286,7 +293,11 @@ class BatchTicketContext:
         self.accessible_required = accessible_required
         self.price_category_id = price_category_id
         self.attribution = attribution
+        if confirms_first and not unconfirmed_guest:
+            raise TypeError("confirms_first needs unconfirmed_guest")
         self.unconfirmed_guest = unconfirmed_guest
+        self.confirms_first = confirms_first
+        self.reservation_id = reservation_id
         self.checkbox_answers = checkbox_answers or []
         self.confirmed_answers = confirmed_answers
         self.note = note

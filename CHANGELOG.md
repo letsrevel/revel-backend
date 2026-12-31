@@ -9,6 +9,13 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Fixed
+
+- Hourly digest emails now go out at each hourly run, not about once a day (#2081).
+  - Daily and weekly digests now go out once for a send time near midnight or at half past an hour.
+
+## [3.40.0] - 2026-12-31
+
 ### Added
 
 - The attendee export shows how each attendee answered the checkboxes of the event and of the ticket tier (#2085).
@@ -29,6 +36,18 @@ Release authors: a release that the previous release's code cannot run against n
   - A new guest account gets them, and an existing one does not change.
   - The organizer sees them in the ticket list and in the attendee export, on the guest's own ticket.
   - A new name on the ticket removes them from the ticket.
+- **Guests can answer the questionnaires of an event without an account** (#2118).
+  - The organizer turns it on for each event with `accept_guest_questionnaires`.
+  - It is off by default.
+  - The guest confirms the answers with a link in an email within 24 hours.
+  - The organizer does not see the answers before that click.
+  - Several questionnaires of an event are confirmed with one click.
+  - The result always comes by email.
+  - A guest who needs a questionnaire for a paid ticket confirms the order with a link in an email, and pays after the click.
+  - No place is reserved before the click on the order link.
+  - The emails about the answers have a link to delete them.
+  - An approval that depends on deleted answers then ends, and tickets stay.
+  - Questionnaires with a file question are not open to guests.
 
 ### Changed
 
@@ -60,8 +79,8 @@ Release authors: a release that the previous release's code cannot run against n
 - A resume of an outside listing no longer puts a ticket type on sale that Revel does not list there (#2086).
 - The AI assistant preview for an event change mentions notifications only for changes that send them (#2016).
 - The name or the pronouns of a guest, or a ticket note, with a NUL character now give `422`, not a server error (#2116).
-- Hourly digest emails now go out at each hourly run, not about once a day (#2081).
-  - Daily and weekly digests now go out once for a send time near midnight or at half past an hour.
+- The emails that confirm a guest RSVP or a guest ticket order now say that the link works for 1 hour (#2118).
+  - Before, they said 24 hours.
 
 ## [3.39.1] - 2026-12-30
 

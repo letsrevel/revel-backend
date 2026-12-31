@@ -454,6 +454,27 @@ def resolve_attendee_vat_for_reserve(
     )
 
 
+def assert_cart_chargeable(organization: Organization, prices: t.Sequence[Decimal]) -> None:
+    """Refuse an online cart that no payment can settle.
+
+    The reservation asks this, and so does the request of a guest cart that is confirmed by email first (#2118): else
+    the guest gets a link that can only fail.
+
+    Args:
+        organization: The organization that takes the payment.
+        prices: The unit price of each ticket; never empty.
+
+    Raises:
+        HttpError: 400 if the organization cannot take payments, or no ticket costs anything.
+    """
+    if not organization.is_stripe_connected:
+        raise HttpError(400, str(_("This organization is not configured to accept payments.")))
+    # A cart where nothing can be charged is a misconfigured tier; a *mixed* cart
+    # with some zero-priced tickets is legitimate and stays on the paid path.
+    if max(prices) <= 0:
+        raise HttpError(400, str(_("This ticket tier cannot be purchased online.")))
+
+
 @transaction.atomic
 def reserve_batch_payments(
     *,
@@ -488,19 +509,12 @@ def reserve_batch_payments(
     the true total, not ``unit × n``. Omitting it prices every ticket at its own
     ``tier.price``.
     """
-    if not event.organization.is_stripe_connected:
-        raise HttpError(400, str(_("This organization is not configured to accept payments.")))
+    prices = [line.unit_price for line in lines] if lines is not None else [tk.tier.price for tk in tickets]
+    assert_cart_chargeable(event.organization, prices)
     # Uniform currency is a cart-shape invariant (_validate_cart, re-asserted on the
     # LOCKED tier rows in create_batch), so any ticket's tier names the right one for
     # cart-wide, currency-only reads.
     anchor_tier = tickets[0].tier
-    prices = [line.unit_price for line in lines] if lines is not None else [tk.tier.price for tk in tickets]
-    # A cart where nothing can be charged is a misconfigured tier; a *mixed* cart
-    # with some zero-priced tickets is legitimate and stays on the paid path. No
-    # `default=` here: `anchor_tier = tickets[0].tier` above already raised on an
-    # empty `tickets`, so `prices` (same cardinality) is never empty either.
-    if max(prices) <= 0:
-        raise HttpError(400, str(_("This ticket tier cannot be purchased online.")))
 
     org = event.organization
     # VIES runs pre-lock and is passed in as a price-independent context; fall
