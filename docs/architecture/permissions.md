@@ -195,7 +195,9 @@ In a `default` that the request sends, an omitted right takes its schema default
 
 `EventPermissionOverrides` is a `TypedDict` with the same rights as `PermissionMap`, all optional and without a default.
 A right that an override leaves out stays absent in the stored JSON and in every response (#2137).
-Overrides that were saved before #2137 name every right, so `default` does not change them.
+Overrides that the API saved before #2137 name every right, so `default` does not change them.
+An override that was stored with only some rights (for example, typed in the Django admin) follows `default` for the others.
+Before #2137, those rights were denied.
 
 The JSON stored on `OrganizationStaff.permissions` looks like:
 

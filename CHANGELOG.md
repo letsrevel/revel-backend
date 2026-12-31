@@ -34,6 +34,10 @@ Release authors: a release that the previous release's code cannot run against n
 - Migration `events/0191_delete_expired_sale_records_periodic_task` adds the daily task that deletes old records.
 - After a rollback to the previous release, a deletion keeps only the platform fee of a sale.
   - Those sales do not come back.
+- After a rollback to the previous release, a right that a saved event permission leaves out is denied for that event (#2137).
+  - The general permissions of the staff member decide again after the next upgrade.
+- The website can hide an event action that the API allows, until its own update for #2137 is deployed.
+  - Deploy the backend first.
 
 ### Fixed
 
