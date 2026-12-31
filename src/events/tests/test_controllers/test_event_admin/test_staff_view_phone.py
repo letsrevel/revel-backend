@@ -110,7 +110,7 @@ def test_event_override_does_not_grant_the_phone(
 ) -> None:
     """``manage_members`` is a permission of the organization, so a per-event override does not count."""
     staff_member.permissions = PermissionsSchema(
-        default=PermissionMap(), event_overrides={event.id: PermissionMap(manage_members=True)}
+        default=PermissionMap(), event_overrides={event.id: {"manage_members": True}}
     ).model_dump(mode="json")
     staff_member.save(update_fields=["permissions"])
     Ticket.objects.create(

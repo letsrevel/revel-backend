@@ -63,7 +63,7 @@ def staff(org: Organization, revel_user_factory: RevelUserFactory, denied_event:
     user = revel_user_factory(username="ann_staff")
     schema = PermissionsSchema(
         default=PermissionMap(send_announcements=True),
-        event_overrides={denied_event.id: PermissionMap(send_announcements=False)},
+        event_overrides={denied_event.id: {"send_announcements": False}},
     )
     OrganizationStaff.objects.create(organization=org, user=user, permissions=schema.model_dump(mode="json"))
     return user
@@ -111,7 +111,19 @@ def test_override_on_keeps_the_event_allowed(
     user = revel_user_factory(username="ann_staff_on")
     schema = PermissionsSchema(
         default=PermissionMap(send_announcements=True),
-        event_overrides={allowed_event.id: PermissionMap(send_announcements=True)},
+        event_overrides={allowed_event.id: {"send_announcements": True}},
+    )
+    OrganizationStaff.objects.create(organization=org, user=user, permissions=schema.model_dump(mode="json"))
+    assert _create(_client(user), org, event_id=str(allowed_event.id)) == 201
+
+
+def test_an_override_that_leaves_the_right_out_keeps_the_event_allowed(
+    org: Organization, revel_user_factory: RevelUserFactory, allowed_event: Event
+) -> None:
+    user = revel_user_factory(username="ann_staff_left_out")
+    schema = PermissionsSchema(
+        default=PermissionMap(send_announcements=True),
+        event_overrides={allowed_event.id: {"check_in_attendees": True}},
     )
     OrganizationStaff.objects.create(organization=org, user=user, permissions=schema.model_dump(mode="json"))
     assert _create(_client(user), org, event_id=str(allowed_event.id)) == 201

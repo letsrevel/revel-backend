@@ -34,7 +34,7 @@ logger = structlog.get_logger(__name__)
 # Bump when the payload shape changes (OrganizationPermissionsSchema /
 # MinimalOrganizationMemberSchema / MembershipTierSchema) so a rolling deploy never
 # serves an old-shape entry to new code.
-CACHE_VERSION = "v1"
+CACHE_VERSION = "v2"
 CACHE_TTL_SECONDS = 60
 
 

@@ -40,6 +40,11 @@ Release authors: a release that the previous release's code cannot run against n
 - A save in the Django admin no longer overwrites staff permissions that changed at the same time (#2136).
   - The organization page always keeps the stored per-event permissions.
   - If the permissions changed after the page was opened, the save shows an error and asks for a reload.
+- A staff member's permissions for one event change only the rights that they name (#2137).
+  - A right that is left out now follows the general permissions of the staff member. Before, it took a standard value.
+  - The API returns only the rights that are named for the event.
+  - This applies to stored permissions too: some staff can get a right for an event that was "no" before, because their general permissions allow it.
+  - Permissions that were saved through the API before this release name every right, so they do not change.
 
 ## [3.41.0] - 2026-12-31
 

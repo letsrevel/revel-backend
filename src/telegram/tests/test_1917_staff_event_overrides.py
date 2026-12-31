@@ -40,10 +40,13 @@ async def _run(
     return handler, cb.answer, data
 
 
-async def _staff(organization: Organization, user: RevelUser, default: bool, event: Event, override: bool) -> None:
+async def _staff(
+    organization: Organization, user: RevelUser, default: bool, event: Event, override: bool | None
+) -> None:
+    """``override=None``: the event override names only another right."""
     permissions = PermissionsSchema(
         default=PermissionMap(invite_to_event=default),
-        event_overrides={event.id: PermissionMap(invite_to_event=override)},
+        event_overrides={event.id: {"edit_event": True} if override is None else {"invite_to_event": override}},
     )
     await OrganizationStaff.objects.acreate(
         organization=organization, user=user, permissions=permissions.model_dump(mode="json")
@@ -71,3 +74,14 @@ async def test_override_revokes_when_default_on(
     handler.assert_not_awaited()
     answer.assert_awaited_once()
     assert "checked_entity" not in data
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("default", [True, False])
+async def test_a_right_left_out_of_the_override_follows_the_default(
+    django_user: RevelUser, django_superuser: RevelUser, organization: Organization, private_event: Event, default: bool
+) -> None:
+    await _staff(organization, django_user, default=default, event=private_event, override=None)
+    handler, _, data = await _run(django_user, django_superuser, private_event, "accept")
+    assert handler.await_count == int(default)
+    assert ("checked_entity" in data) is default

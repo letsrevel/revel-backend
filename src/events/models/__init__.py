@@ -50,6 +50,7 @@ from .organization import (
     OrganizationStaff,
     OrganizationToken,
     OrgTractionRow,
+    EventPermissionOverrides,
     PermissionKey,
     PermissionMap,
     PermissionsSchema,
@@ -138,6 +139,7 @@ __all__ = [
     "Event",
     "EventBookmark",
     "EventInvitation",
+    "EventPermissionOverrides",
     "EventInvitationRequest",
     # Questionnaire
     "EventQuestionnaireSubmission",

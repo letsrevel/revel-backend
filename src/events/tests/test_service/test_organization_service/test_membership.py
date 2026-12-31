@@ -370,7 +370,7 @@ class TestStaffManagement:
         event_id = uuid.uuid4()
         existing = PermissionsSchema(
             default=PermissionMap(create_event=False),
-            event_overrides={event_id: PermissionMap(manage_event=True)},
+            event_overrides={event_id: {"manage_event": True}},
         )
         staff_member.permissions = existing.model_dump(mode="json")
         staff_member.save()
@@ -381,9 +381,7 @@ class TestStaffManagement:
         updated_staff.refresh_from_db()
 
         assert updated_staff.permissions["default"]["create_event"] is True
-        assert updated_staff.permissions["event_overrides"] == {
-            str(event_id): PermissionMap(manage_event=True).model_dump(mode="json")
-        }
+        assert updated_staff.permissions["event_overrides"] == {str(event_id): {"manage_event": True}}
 
     def test_update_staff_permissions_replaces_event_overrides_when_provided(
         self, staff_member: OrganizationStaff
@@ -393,7 +391,7 @@ class TestStaffManagement:
         new_event_id = uuid.uuid4()
         staff_member.permissions = PermissionsSchema(
             default=PermissionMap(),
-            event_overrides={old_event_id: PermissionMap(manage_event=True)},
+            event_overrides={old_event_id: {"manage_event": True}},
         ).model_dump(mode="json")
         staff_member.save()
 
@@ -401,13 +399,11 @@ class TestStaffManagement:
             staff_member,
             PermissionsSchema(
                 default=PermissionMap(),
-                event_overrides={new_event_id: PermissionMap(edit_event=True)},
+                event_overrides={new_event_id: {"edit_event": True}},
             ),
         )
         updated_staff.refresh_from_db()
-        assert updated_staff.permissions["event_overrides"] == {
-            str(new_event_id): PermissionMap(edit_event=True).model_dump(mode="json")
-        }
+        assert updated_staff.permissions["event_overrides"] == {str(new_event_id): {"edit_event": True}}
 
         updated_staff = organization_service.update_staff_permissions(
             staff_member,

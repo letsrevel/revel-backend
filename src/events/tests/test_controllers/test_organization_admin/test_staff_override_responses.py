@@ -106,3 +106,75 @@ def test_update_staff_permissions_omitted_default_keeps_stored(
     assert response.status_code == 200
     staff_member.refresh_from_db()
     assert staff_member.permissions["default"] == PermissionMap().model_dump(mode="json")
+
+
+# ---- A right that an override leaves out (#2137) ----
+
+NAMED = {EVENT_ID: {"check_in_attendees": True, "manage_tickets": False}}
+
+
+def test_a_saved_override_holds_and_returns_only_the_named_rights(
+    organization_owner_client: Client, organization: Organization, staff_member: OrganizationStaff
+) -> None:
+    kwargs = {"slug": organization.slug, "user_id": staff_member.user.id}
+
+    response = organization_owner_client.put(
+        reverse("api:update_staff_permissions", kwargs=kwargs),
+        data=json.dumps({"event_overrides": NAMED}),
+        content_type="application/json",
+    )
+
+    assert response.status_code == 200
+    assert response.json()["permissions"]["event_overrides"] == NAMED
+    staff_member.refresh_from_db()
+    assert staff_member.permissions["event_overrides"] == NAMED
+    listed = organization_owner_client.get(reverse("api:list_organization_staff", kwargs={"slug": organization.slug}))
+    assert listed.json()["results"][0]["permissions"]["event_overrides"] == NAMED
+
+
+def test_a_new_staff_member_gets_only_the_named_rights(
+    organization_owner_client: Client, organization: Organization, nonmember_user: RevelUser
+) -> None:
+    OrganizationMember.objects.create(organization=organization, user=nonmember_user)
+    kwargs = {"slug": organization.slug, "user_id": nonmember_user.id}
+
+    response = organization_owner_client.post(
+        reverse("api:create_organization_staff", kwargs=kwargs),
+        data=json.dumps({"event_overrides": NAMED}),
+        content_type="application/json",
+    )
+
+    assert response.status_code == 201
+    assert response.json()["permissions"]["event_overrides"] == NAMED
+    staff = OrganizationStaff.objects.get(organization=organization, user=nonmember_user)
+    assert staff.permissions["event_overrides"] == NAMED
+
+
+@pytest.mark.parametrize("override", [NAMED[EVENT_ID], {}, {"check_in_attendees": True, "retired_right": True}])
+def test_my_permissions_returns_only_the_named_rights(
+    organization_staff_client: Client,
+    organization: Organization,
+    staff_member: OrganizationStaff,
+    override: dict[str, bool],
+) -> None:
+    """A stored right that no longer exists is left out and does not break the response."""
+    permissions = {**staff_member.permissions, "event_overrides": {EVENT_ID: override}}
+    OrganizationStaff.objects.filter(pk=staff_member.pk).update(permissions=permissions)
+
+    response = organization_staff_client.get(reverse("api:my_permissions"))
+
+    assert response.status_code == 200
+    payload = response.json()["organization_permissions"][str(organization.id)]
+    assert payload["event_overrides"] == {EVENT_ID: {k: v for k, v in override.items() if k != "retired_right"}}
+
+
+def test_an_override_rejects_null(
+    organization_owner_client: Client, organization: Organization, staff_member: OrganizationStaff
+) -> None:
+    url = reverse("api:update_staff_permissions", kwargs={"slug": organization.slug, "user_id": staff_member.user.id})
+
+    response = organization_owner_client.put(
+        url, data=json.dumps({"event_overrides": {EVENT_ID: {"edit_event": None}}}), content_type="application/json"
+    )
+
+    assert response.status_code == 422

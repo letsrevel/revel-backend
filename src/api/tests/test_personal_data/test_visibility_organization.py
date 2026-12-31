@@ -781,12 +781,11 @@ def test_v26_phone_needs_manage_members(host: Host, name: str) -> None:
 def test_v26_an_event_override_does_not_count_for_the_phone(host: Host) -> None:
     view = _phone_view(host, "list_tickets")
     event_id = t.cast(uuid.UUID, view.url_kwargs["event_id"])
-    override = PermissionMap(manage_tickets=True, manage_members=True)
     user = staff_with(host.organization, "manage_tickets")
     OrganizationStaff.objects.filter(user=user).update(
         permissions=PermissionsSchema(
             default=PermissionMap(**{name: name == "manage_tickets" for name in EVERY_PERMISSION}),
-            event_overrides={event_id: override},
+            event_overrides={event_id: {"manage_tickets": True, "manage_members": True}},
         ).model_dump(mode="json")
     )
 

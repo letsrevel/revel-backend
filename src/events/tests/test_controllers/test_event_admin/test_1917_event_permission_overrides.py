@@ -1,7 +1,7 @@
 """A per-event staff override decides the event-admin permission checks (#1917).
 
-A non-empty override replaces the default permission map for that event. A permission missing from
-it is denied. Another event of the same organization keeps the default map. The organization owner
+A permission that the override names wins for that event. A permission that it leaves out follows the
+default permission map (#2137). Another event of the same organization keeps the default map. The organization owner
 is never affected.
 """
 
@@ -22,7 +22,6 @@ from events.models import (
     Organization,
     OrganizationStaff,
     OrganizationUserNote,
-    PermissionMap,
     PermissionsSchema,
     Ticket,
     TicketTier,
@@ -39,10 +38,7 @@ def _client(
     default: dict[str, bool],
     overrides: dict[uuid.UUID, dict[str, bool]] | None = None,
 ) -> Client:
-    schema = PermissionsSchema(
-        default=PermissionMap(**default),
-        event_overrides={eid: PermissionMap(**m) for eid, m in (overrides or {}).items()},
-    )
+    schema = PermissionsSchema.model_validate({"default": default, "event_overrides": overrides or {}})
     OrganizationStaff.objects.create(organization=organization, user=user, permissions=schema.model_dump(mode="json"))
     return Client(HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(user).access_token}")  # type: ignore[attr-defined]
 
@@ -89,6 +85,14 @@ class TestEditEvent:
         client = _client(organization, organization_staff_user, {"edit_event": True}, {event.id: {"edit_event": False}})
         assert _edit(client, other_event) == 200  # the same request is accepted by the default map
         assert _edit(client, event) == 403
+
+    @pytest.mark.parametrize("default", [True, False])
+    def test_left_out_follows_the_default(
+        self, organization: Organization, organization_staff_user: RevelUser, event: Event, default: bool
+    ) -> None:
+        overrides = {event.id: {"check_in_attendees": True}}
+        client = _client(organization, organization_staff_user, {"edit_event": default}, overrides)
+        assert _edit(client, event) == (200 if default else 403)
 
     def test_owner_unaffected(self, organization_owner_client: Client, event: Event) -> None:
         assert _edit(organization_owner_client, event) == 200

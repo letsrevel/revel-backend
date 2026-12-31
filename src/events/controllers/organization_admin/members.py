@@ -400,6 +400,8 @@ class OrganizationAdminMembersController(OrganizationAdminBaseController):
     ) -> tuple[int, models.OrganizationStaff]:
         """Add a staff member to an organization.
 
+        In an event override, an omitted right follows ``default``.
+
         Refused (403) in an impersonated session. Refused (403) in a session issued on a custom domain.
         """
         organization = self.get_one(slug)
@@ -432,7 +434,7 @@ class OrganizationAdminMembersController(OrganizationAdminBaseController):
 
         If you omit ``default`` or ``event_overrides``, the stored value does not change.
         If you send one, also as ``{}``, it replaces the stored value. In a ``default`` that you send,
-        an omitted right takes its schema default.
+        an omitted right takes its schema default. In an event override, an omitted right follows ``default``.
 
         Refused (403) in an impersonated session. Refused (403) in a session issued on a custom domain.
         """

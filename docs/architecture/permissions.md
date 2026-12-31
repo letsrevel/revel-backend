@@ -137,7 +137,7 @@ class OrganizationMember(TimeStampedModel):
 
 ## Staff Permissions (`PermissionMap` and `PermissionsSchema`)
 
-Staff permissions are stored as structured JSON on `OrganizationStaff.permissions`, validated by two Pydantic models defined in `events/models/organization.py`:
+Staff permissions are stored as structured JSON on `OrganizationStaff.permissions`, validated by the Pydantic types defined in `events/models/organization.py`:
 
 ### `PermissionMap`
 
@@ -184,12 +184,16 @@ class PermissionsSchema(BaseModel):
     model_config = ConfigDict(extra="forbid")
     default: PermissionMap = Field(default_factory=PermissionMap)
     # The keys dump as strings in every mode, so a response can encode them.
-    event_overrides: dict[t.Annotated[uuid.UUID, PlainSerializer(str)], PermissionMap] = Field(default_factory=dict)
+    event_overrides: dict[t.Annotated[uuid.UUID, PlainSerializer(str)], EventPermissionOverrides] = Field(default_factory=dict)
 ```
 
 When the owner saves the permissions of a staff member, an omitted `default` or `event_overrides` keeps the stored value.
 A value that the request sends, also `{}`, replaces the stored value.
 In a `default` that the request sends, an omitted right takes its schema default.
+
+`EventPermissionOverrides` is a `TypedDict` with the same rights as `PermissionMap`, all optional and without a default.
+A right that an override leaves out stays absent in the stored JSON and in every response (#2137).
+Overrides that were saved before #2137 name every right, so `default` does not change them.
 
 The JSON stored on `OrganizationStaff.permissions` looks like:
 
@@ -204,22 +208,21 @@ The JSON stored on `OrganizationStaff.permissions` looks like:
   "event_overrides": {
     "550e8400-e29b-41d4-a716-446655440000": {
       "edit_event": false,
-      "check_in_attendees": true,
-      ...
+      "check_in_attendees": true
     }
   }
 }
 ```
 
 !!! tip "Per-event override resolution"
-    When checking a permission, `OrganizationStaff.has_permission(permission, event_id)` first looks in `event_overrides[event_id]`. If that map is not empty, it replaces `default` for the event: a permission that it does not list is denied. Otherwise, it falls back to `default`. The keys are event ids as strings; `Organization.has_org_permission(user_id, action, event_id)` takes a `UUID` and converts it.
+    When checking a permission, `OrganizationStaff.has_permission(permission, event_id)` first looks in `event_overrides[event_id]`. A permission that this map names, true or false, wins for the event. Any other permission follows `default`. The keys are event ids as strings; `Organization.has_org_permission(user_id, action, event_id)` takes a `UUID` and converts it.
 
     ```python
     def has_permission(self, permission: str, event_id: str | None = None) -> bool:
         if event_id:
-            event_permissions = self.permissions.get("event_overrides", {}).get(event_id, {})
-            if event_permissions:
-                return bool(event_permissions.get(permission, False))
+            override = self.permissions.get("event_overrides", {}).get(event_id, {})
+            if permission in override:
+                return bool(override[permission])
         return bool(self.permissions.get("default", {}).get(permission, False))
     ```
 

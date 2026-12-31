@@ -9,7 +9,7 @@ a bogus key can silently deny every non-owner staff member.
 
 import typing as t
 
-from events.models import PermissionKey, PermissionMap
+from events.models import EventPermissionOverrides, PermissionKey, PermissionMap
 
 
 def test_permission_key_matches_permission_map_fields() -> None:
@@ -21,3 +21,9 @@ def test_permission_key_matches_permission_map_fields() -> None:
         f"Only in PermissionKey: {literal_keys - model_fields}. "
         f"Only in PermissionMap: {model_fields - literal_keys}."
     )
+
+
+def test_event_permission_overrides_match_permission_map_fields() -> None:
+    """A right that only ``PermissionMap`` lists would be dropped from every saved event override."""
+    assert set(EventPermissionOverrides.__annotations__) == set(PermissionMap.model_fields)
+    assert not EventPermissionOverrides.__required_keys__
