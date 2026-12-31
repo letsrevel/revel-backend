@@ -13,6 +13,7 @@ Release authors: a release that the previous release's code cannot run against n
 
 - Hourly digest emails now go out at each hourly run, not about once a day (#2081).
   - Daily and weekly digests now go out once for a send time near midnight or at half past an hour.
+- Contact message emails and notifications no longer link to a page that does not exist (#2131).
 
 ## [3.40.0] - 2026-12-31
 

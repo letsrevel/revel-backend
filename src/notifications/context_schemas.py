@@ -550,7 +550,7 @@ class OrgContactMessageReceivedContext(BaseNotificationContext):
     sender_email: str
     subject: str
     message_preview: str
-    admin_url: str
+    admin_url: t.NotRequired[str]
 
 
 class OrgSetupNudgeContext(BaseNotificationContext):
