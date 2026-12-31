@@ -88,14 +88,14 @@ def confirm_guest_tickets(
     if payload.cart_key is None:
         return _issue_tickets(token, payload, user, guest_session)
 
+    if not user.guest:  # the public payment step takes only the reservations of guests
+        raise GuestAccountExistsError()
     # Read the cart first: an earlier click deletes it after its commit, so then its reservation is visible.
     stored = guest_cart_store.load(payload.cart_key)
     if (earlier := _answer_of_earlier_click(payload)) is not None:
         return earlier
     if stored is None:
         raise GuestCartExpiredError()
-    if not user.guest:  # the public payment step takes only the reservations of guests
-        raise GuestAccountExistsError()
 
     # VIES is a network call, so it comes before every row lock (#632).
     buyer_vat_context = stripe_service.resolve_attendee_vat_for_reserve(billing_info=stored.billing_info)
@@ -104,6 +104,9 @@ def confirm_guest_tickets(
     lock_account_for_checkout(user)
     if (earlier := _answer_of_earlier_click(payload)) is not None:
         return earlier
+    user.refresh_from_db(fields=["guest"])  # the account can change during the VIES call
+    if not user.guest:
+        raise GuestAccountExistsError()
 
     try:
         response = _issue_tickets(

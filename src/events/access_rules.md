@@ -44,7 +44,8 @@ An event has two separate settings. The visibility says who can open its page. T
 - Without attempts left, the refusal also holds for other events with the same questionnaire. It does not when the questionnaire is set to "answer for each event".
 - The organizer can let active members skip a questionnaire.
 - The owner and staff do not need to answer.
-- A guest cannot answer a questionnaire. They need an account.
+- A guest can answer a questionnaire only if the organizer allows it for the event. The guest confirms the answers by email. Otherwise they need an account.
+- At such an event, a guest who needs the questionnaire confirms an order by email first, and then pays.
 
 ## What an invitation can allow {#invitations}
 

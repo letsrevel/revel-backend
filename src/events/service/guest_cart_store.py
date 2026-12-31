@@ -11,10 +11,12 @@ from uuid import UUID
 from django.core.cache import cache
 from django.utils import timezone
 from django.utils.crypto import salted_hmac
+from ninja.errors import HttpError
 
 from events import schema
-from events.models import Payment
+from events.models import Payment, Ticket
 from events.service.day_member_guest_store import GUEST_TOKEN_LIFETIME
+from events.service.pending_checkout import assert_reservation_payable
 
 _RESERVATION_SALT = "events.guest_cart_store.reservation_id"
 
@@ -86,13 +88,25 @@ def reservation_id_for(payload: schema.GuestTicketJWTPayloadSchema) -> UUID:
 
 
 def live_reservation(payload: schema.GuestTicketJWTPayloadSchema) -> UUID | None:
-    """The reservation that an earlier click on this token made, while the guest can still pay it."""
+    """The reservation that an earlier click on this token made, while the guest can still pay it.
+
+    The rules are those of the payment step, so the click never returns a reservation that this step refuses.
+    """
     reservation_id = reservation_id_for(payload)
-    is_live = Payment.objects.filter(
-        reservation_id=reservation_id,
-        user_id=payload.user_id,
-        user__guest=True,
-        status=Payment.PaymentStatus.PENDING,
-        expires_at__gt=timezone.now(),
-    ).exists()
-    return reservation_id if is_live else None
+    payments = list(
+        Payment.objects.select_related("user").filter(
+            reservation_id=reservation_id,
+            user_id=payload.user_id,
+            user__guest=True,
+            status=Payment.PaymentStatus.PENDING,
+            ticket__status=Ticket.TicketStatus.PENDING,
+            expires_at__gt=timezone.now(),
+        )
+    )
+    if not payments:
+        return None
+    try:
+        assert_reservation_payable(payments)
+    except HttpError:  # the event is cancelled, or the guest is shut out
+        return None
+    return reservation_id

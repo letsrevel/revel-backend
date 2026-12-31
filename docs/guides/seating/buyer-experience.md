@@ -249,7 +249,9 @@ buyer's screen would show at each step:
    - **Online (card) tier**: response comes back `requires_payment=true` with a
      `reservation_id`; the buyer's app then calls
      `POST /events/reservations/{reservation_id}/checkout-session` (or `.../public` for a guest)
-     to get the Stripe checkout URL and hands the buyer off to pay.
+     to get the Stripe checkout URL and hands the buyer off to pay. A guest's cart that needs a
+     questionnaire gets "check your email to confirm" first; the click then returns the
+     `reservation_id`.
    - **Free / offline / at-the-door tier, logged in**: the ticket is issued immediately in this
      same call — no extra step.
    - **Free / offline / at-the-door tier, guest** (or an online tier whose cart the buyer brought to

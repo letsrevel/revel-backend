@@ -2,7 +2,6 @@
 
 import json
 import typing as t
-from datetime import timedelta
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -78,7 +77,7 @@ def create_guest_rsvp_token(
         checkboxes=guest_checkbox_service.event_ticks(checkbox_answers or []),
         checkbox_answered_at=None if checkbox_answers is None else timezone.now(),
         event_token_id=event_token_id,
-        exp=timezone.now() + timedelta(hours=1),
+        exp=timezone.now() + person_store.GUEST_TOKEN_LIFETIME,
         jti=str(uuid4()),
     )
     token = _sign(payload)
@@ -219,7 +218,7 @@ def create_guest_ticket_token(
             price_category_id=price_category_id,
             guest_session=guest_session,
             attribution=attribution,
-            exp=timezone.now() + timedelta(hours=1),
+            exp=timezone.now() + person_store.GUEST_TOKEN_LIFETIME,
             jti=str(uuid4()),
         )
         log_tier_ids = [str(tier_id)]

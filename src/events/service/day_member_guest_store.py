@@ -20,7 +20,7 @@ from events.schema.day_member import DayMemberInput
 if t.TYPE_CHECKING:
     from events.service.batch_ticket_service.context import CartGroup
 
-# The lifetime of the confirmation token of a guest cart, and of the persons that wait with it.
+# The lifetime of the confirmation token of a guest RSVP or cart, and of what waits with it. The emails say it in hours.
 GUEST_TOKEN_LIFETIME = timedelta(hours=1)
 
 

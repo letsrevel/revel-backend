@@ -642,7 +642,7 @@ A guest can answer the admission questionnaires of an event without an account w
   cannot evaluate it either.
 - **An anonymous RSVP or checkout does not depend on the stored answers.** `StoredAnswers` says what the eligibility check
   does with them: `DEFER` (the click checks them), `IGNORE` (the person counts as not answered) or `READ`. An online
-  cart is `DEFER` when it confirms first (see below), else `IGNORE`: it then has no email click. Every new anonymous caller of `EventManager` must choose one.
+  cart is `DEFER` when it confirms first (see below), else `IGNORE`: a paid cart then has no email click (a cart that the buyer brings to zero still has one). Every new anonymous caller of `EventManager` must choose one.
 - **The result email of an approved guest carries the invitation link**, so a private event or tier opens. `EventQuestionnaireSubmission.guest_link` keeps the
   link of the request. The email adds it as `?et=` while it is valid, when the email is made (plain text, no foreign key: staff can delete the link at any moment). It is a secret: the stored link is in no
   API response, export, log or notification context, and the delete link removes it too. Only the answer of the confirmation

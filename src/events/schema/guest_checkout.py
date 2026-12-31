@@ -57,12 +57,12 @@ class GuestActionResponseSchema(Schema):
 
 
 class GuestActionErrorSchema(Schema):
-    """Refusal body for a guest RSVP/checkout carrying a stable ``code`` (#905).
+    """Refusal body for a guest RSVP, checkout or confirmation carrying a stable ``code`` (#905).
 
     ``detail`` is translated and must never be matched on; ``code`` is the
     machine-readable discriminator the frontend keys on to render a proper CTA
     (``guest_account_exists`` → "Log in", ``guest_cart_too_large`` → "log in or
-    split your purchase").
+    split your purchase", ``guest_cart_expired`` → "order again": a retry cannot help).
     """
 
     detail: str
@@ -72,9 +72,9 @@ class GuestActionErrorSchema(Schema):
 class GuestCheckoutResponseSchema(Schema):
     """Combined response for guest checkout - either email confirmation or Stripe checkout."""
 
-    # For non-online payments (email confirmation)
-    message: str | None = Field(None, description="Confirmation message (for non-online payments)")
-    # For online payments (Stripe checkout)
+    # For a cart that the guest confirms by email first
+    message: str | None = Field(None, description="Set when the guest must first confirm by email")
+    # For a cart that is paid online at once (Stripe checkout)
     checkout_url: str | None = Field(None, description="Stripe checkout URL (for online payment)")
     tickets: list[UserTicketSchema] = Field(
         default_factory=list,
@@ -85,7 +85,8 @@ class GuestCheckoutResponseSchema(Schema):
     )
     requires_payment: bool = Field(
         default=False,
-        description="True for online tiers: call the checkout-session endpoint next. False = already complete.",
+        description="True: call the checkout-session endpoint next. False with a `message`: nothing is reserved "
+        "until the guest clicks the link in the email.",
     )
 
 

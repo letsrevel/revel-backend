@@ -569,6 +569,13 @@ class BatchTicketService(PurchaseEligibilityMixin, CapacityMixin, SeatResolution
         # the flag is a per-tier fact, and a group with no PWYC/discount input on a genuinely
         # 0.00 tier correctly keeps its NULL.
         reroutes_to_free = self._reroutes_to_free(locked_payment_method, resolved)
+        if self.confirms_first and locked_payment_method == TicketTier.PaymentMethod.ONLINE and not reroutes_to_free:
+            from events.service import stripe_service
+
+            # The reservation asks the same at the click.
+            stripe_service.assert_cart_chargeable(
+                self.event.organization, [line.unit_price for rg in resolved for line in rg.pricing.lines]
+            )
         # Raised HERE: still inside this atomic block, so the seat/lock writes above roll back, and before
         # apply_discount / claim_waitlist_offer_if_any below so an unconfirmed attempt consumes neither.
         self._assert_guest_cart_is_paid_online(locked_payment_method, reroutes_to_free, checkbox_answers)

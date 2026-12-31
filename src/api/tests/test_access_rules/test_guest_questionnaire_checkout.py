@@ -8,12 +8,12 @@ import typing as t
 from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import patch
-from uuid import UUID
 
 import jwt
 import pytest
 from django.core import mail
 from django.core.cache import cache
+from django.core.mail import EmailMultiAlternatives
 from django.db import connection
 from django.utils import timezone
 from freezegun import freeze_time
@@ -29,23 +29,30 @@ from api.tests.helpers.access import (
     confirm_from_email,
     guest_buy,
     guest_details,
+    guest_rsvp,
 )
 from api.tests.helpers.http import mailed_token
 from api.tests.helpers.organizer import Organizer
 from api.tests.helpers.outside import Outside
+from events import schema
 from events.models import (
+    Blacklist,
     DiscountCode,
     Event,
     EventInvitation,
     EventToken,
+    MembershipTier,
+    Organization,
     OrganizationQuestionnaire,
     Payment,
     Ticket,
+    TicketDayMember,
     TicketTier,
 )
-from events.service import guest_cart_store, stripe_service
+from events.service import day_member_copy, day_member_guest_store, day_member_notice, guest_cart_store, stripe_service
 from events.service.batch_ticket_service import BatchTicketService
 from events.service.event_manager import EventManager
+from events.service.guest_tokens import validate_and_decode_guest_token
 from events.tests.cart_helpers import to_cart
 from events.tests.payment_step_helpers import guest_session_step, pay
 from questionnaires.models import QuestionnaireEvaluation, QuestionnaireSubmission
@@ -277,27 +284,43 @@ def test_a_repeated_click_returns_the_same_reservation(sale: Sale, approved: Rev
     assert assert_accepted(_click(token)) == first  # also after the payment started
 
 
-def test_the_token_does_not_show_the_reservation_id(sale: Sale, approved: RevelUser) -> None:
-    """The id opens the public payment route: neither the token nor a log line next to it may give it."""
+def test_only_the_server_can_derive_the_reservation_id(sale: Sale, approved: RevelUser, settings: t.Any) -> None:
+    """The id opens the public payment route: the token does not give it, and no log line links the two."""
     assert_accepted(_order(sale.tier))
     token = _token()
+    payload = validate_and_decode_guest_token(token)
+    assert isinstance(payload, schema.GuestTicketJWTPayloadSchema)
 
     with capture_logs() as logs:
         reservation_id = assert_accepted(_click(token))["reservation_id"]
 
-    assert UUID(reservation_id) != UUID(_claims(token)["jti"])
-    assert reservation_id not in json.dumps(_claims(token))
-    assert not [line for line in logs if reservation_id in str(line) and _claims(token)["jti"] in str(line)]
+    assert str(guest_cart_store.reservation_id_for(payload)) == reservation_id
+    assert logs
+    assert not [
+        line for line in logs if reservation_id in str(line) and (token in str(line) or payload.jti in str(line))
+    ]
+    settings.SECRET_KEY = "another-key-of-the-server-with-enough-length"
+    assert str(guest_cart_store.reservation_id_for(payload)) != reservation_id
 
 
-@pytest.mark.parametrize("swept", [False, True])
-def test_a_click_after_the_reservation_ended_says_order_again(sale: Sale, approved: RevelUser, swept: bool) -> None:
+@pytest.mark.parametrize("end", ["expired", "swept", "cancelled", "banned", "event_cancelled"])
+def test_a_click_after_the_reservation_ended_says_order_again(sale: Sale, approved: RevelUser, end: str) -> None:
     assert_accepted(_order(sale.tier))
     token = _token()
     assert_accepted(_click(token))
-    Payment.objects.update(expires_at=timezone.now() - timedelta(minutes=1))
-    if swept:
+    if end == "expired":
+        Payment.objects.update(expires_at=timezone.now() - timedelta(minutes=1))
+    elif end == "swept":
         Ticket.objects.all().delete()
+    # The payment step refuses these too, although the payment is still pending.
+    elif end == "cancelled":
+        Ticket.objects.update(status=Ticket.TicketStatus.CANCELLED)
+    elif end == "banned":
+        Blacklist.objects.bulk_create(
+            [Blacklist(organization=sale.event.organization, email=EMAIL, created_by=sale.event.organization.owner)]
+        )
+    else:
+        Event.objects.filter(pk=sale.event.pk).update(status=Event.EventStatus.CANCELLED)
 
     _assert_expired(_click(token))
 
@@ -363,6 +386,41 @@ def test_the_billing_data_reaches_the_payment_and_is_nowhere_else(sale: Sale, ap
     assert guest_cart_store.load(_claims(token)["cart_key"]) is None  # deleted after the commit
 
 
+def test_the_stored_cart_lives_as_long_as_the_link(sale: Sale) -> None:
+    """A cart that nobody confirms must not stay in the cache."""
+    with patch.object(cache, "set", wraps=cache.set) as cache_set:
+        assert_accepted(_order(sale.tier, billing_info=BILLING))
+
+    timeouts = [call.kwargs["timeout"] for call in cache_set.call_args_list if call.args[0].startswith("guest-cart:")]
+    assert timeouts == [3600]
+
+
+@pytest.mark.parametrize("gone", [False, True])
+def test_a_ticket_for_another_person(organizer: Organizer, sale: Sale, approved: RevelUser, gone: bool) -> None:
+    """The person waits in a store of its own (#2072). Without it the guest must order again."""
+    organization = sale.event.organization
+    day = MembershipTier.objects.create(organization=organization, name="Day", kind=MembershipTier.Kind.TEMPORARY)
+    TicketTier.objects.filter(pk=sale.tier.pk).update(grants_membership_tier=day, max_tickets_per_user=5)
+    sale.tier.refresh_from_db()
+    day_member_notice.confirm_for_tier(sale.tier, organization.owner, day_member_copy.NOTICE_VERSION)
+    person = {"day_member": {"full_name": "Ada Quaglia", "email": "ada@example.org"}}
+    assert_accepted(_order(sale.tier, tickets=[person]))
+    token = _token()
+    if gone:
+        stored = guest_cart_store.load(_claims(token)["cart_key"])
+        assert stored is not None
+        day_member_guest_store.discard(stored.payload.persons_key)
+
+    response = _click(token)
+
+    if gone:
+        _assert_expired(response)
+        assert_no_place(EMAIL, sale.event)
+    else:
+        assert assert_accepted(response)["requires_payment"] is True
+        assert TicketDayMember.objects.get().full_name == "Ada Quaglia"
+
+
 def test_a_cart_that_is_gone_says_order_again(sale: Sale, approved: RevelUser) -> None:
     assert_accepted(_order(sale.tier, billing_info=BILLING))
     cache.clear()
@@ -395,15 +453,45 @@ def test_an_old_link_of_another_cart_keeps_the_answer_of_today(organizer: Organi
     assert (response.status_code, response.json()) == (400, {"detail": "Token has expired."})
 
 
-def test_a_guest_who_got_an_account_is_sent_to_the_login(sale: Sale, approved: RevelUser) -> None:
+@pytest.mark.parametrize("clicks", [0, 1])
+def test_a_guest_who_got_an_account_is_sent_to_the_login(sale: Sale, approved: RevelUser, clicks: int) -> None:
     """The public payment step refuses the reservation of an account, so the click must not make one."""
     assert_accepted(_order(sale.tier))
+    for _ in range(clicks):
+        assert_accepted(confirm_from_email(EMAIL))
     RevelUser.objects.filter(pk=approved.pk).update(guest=False)
 
     response = confirm_from_email(EMAIL)
 
     assert (response.status_code, response.json()["code"]) == (400, "guest_account_exists")
-    assert_no_place(EMAIL, sale.event)
+    assert Ticket.objects.count() == clicks
+
+
+def test_a_guest_who_gets_an_account_during_the_vies_call(sale: Sale, approved: RevelUser) -> None:
+    assert_accepted(_order(sale.tier))
+
+    def convert(**kwargs: t.Any) -> None:
+        RevelUser.objects.filter(pk=approved.pk).update(guest=False)
+
+    with patch.object(stripe_service, "resolve_attendee_vat_for_reserve", side_effect=convert):
+        response = confirm_from_email(EMAIL)
+
+    assert (response.status_code, response.json()["code"]) == (400, "guest_account_exists")
+    assert not Ticket.objects.exists()
+
+
+@pytest.mark.parametrize("problem", ["no_stripe", "price_zero"])
+def test_a_cart_that_no_payment_can_settle_gets_no_link(sale: Sale, problem: str) -> None:
+    """The click could only fail, after the guest answered the questionnaire and waited."""
+    if problem == "no_stripe":
+        Organization.objects.filter(pk=sale.event.organization_id).update(stripe_charges_enabled=False)
+    else:
+        TicketTier.objects.filter(pk=sale.tier.pk).update(price=0)
+
+    response = _order(sale.tier)
+
+    assert response.status_code == 400
+    assert not mail.outbox
 
 
 def test_a_large_cart_is_not_refused(sale: Sale, approved: RevelUser) -> None:
@@ -537,3 +625,18 @@ def test_other_shapes_of_a_cart(organizer: Organizer, sale: Sale, approved: Reve
 
     paid = Payment.objects.filter(reservation_id=clicked["reservation_id"]).order_by("amount")
     assert [payment.amount for payment in paid] == amounts
+
+
+@pytest.mark.parametrize("path", ["rsvp", "ticket"])
+def test_the_email_says_how_long_the_link_works(organizer: Organizer, sale: Sale, path: str) -> None:
+    if path == "ticket":
+        assert_accepted(_order(sale.tier))
+    else:
+        assert_accepted(guest_rsvp(EMAIL, organizer.event(can_attend_without_login=True)))
+    claims = _claims(_token())
+    hours = round((claims["exp"] - timezone.now().timestamp()) / 3600)
+
+    message = mail.outbox[-1]
+    assert isinstance(message, EmailMultiAlternatives)
+    for part in (str(message.body), str(message.alternatives[0][0])):
+        assert f"This link will expire in {hours} hour." in part
