@@ -10053,7 +10053,7 @@ msgstr "Abre a página abaixo e envia as tuas respostas com um clique. A organiz
 
 #: events/service/guest_questionnaires.py
 msgid "Please check your email to confirm your answers"
-msgstr "Verifica o teu email para confirmar as tuas respostas"
+msgstr "Verifica o teu e-mail para confirmar as tuas respostas"
 
 #: events/templates/events/emails/guest_questionnaire_confirmation_body.html
 msgid "Send your answers"
