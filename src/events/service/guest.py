@@ -661,8 +661,8 @@ def _email_confirmation_response(
 ) -> schema.GuestCheckoutResponseSchema:
     """Park a guest cart behind the emailed confirmation link and say so.
 
-    Stores the cart in a JWT and queues the email on commit; no ticket, payment or code use exists
-    until :func:`confirm_guest_action` runs. Used for a cart that is not online, for an
+    Stores the cart in a JWT (or in ``guest_cart_store``) and queues the email on commit; no ticket, payment or
+    code use exists until :func:`confirm_guest_action` runs. Used for a cart that is not online, for an
     ONLINE cart the buyer zeroed (#1430), and for an ONLINE cart that needs a questionnaire (#2118).
 
     Args:

@@ -652,7 +652,8 @@ A guest can answer the admission questionnaires of an event without an account w
   emailed token carries the link and the click claims it. So a refused click costs no use, and the use count does not
   depend on what is stored for an address. The click checks again that the guest can see the event and the tiers. With the setting off, the request claims the link, as before.
 - **An online cart that needs a questionnaire confirms first.** The request checks the cart and reserves nothing. The
-  click reserves, and the page then calls the checkout-session route.
+  click reserves, and the page then calls the checkout-session route, only when `requires_payment` is true. For a zero
+  total, the click issues the tickets and there is no reservation.
   - `guest.cart_needs_confirmation` makes the choice from the event and the link of the request, never from the
     typed address. A person whose own invitation waives the questionnaire thus confirms too.
   - `BatchTicketService(confirms_first=True)` goes with `DEFER`: `create_batch` then always signals, also when a tier

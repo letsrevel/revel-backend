@@ -298,7 +298,7 @@ class EventPublicDiscoveryController(EventPublicBaseController):
         Validates the token, executes the action (creates RSVP or ticket), and blacklists the token
         to prevent reuse. Returns the created RSVP or BatchCheckoutResponse with tickets on success.
         Returns 400 if token is invalid or expired, or if eligibility checks fail (e.g., event became full).
-        Returns 401 if the link was already used.
+        Returns 401 if the link was already used. An online cart that waited for the click has more answers, see below.
         Returns 403 if the tier's purchase rule or sale window rejects the buyer at confirmation time.
         Returns 422 if the tier was switched to a payment channel blocked where the event is held
         after the token was minted (``CountryComplianceError``).
