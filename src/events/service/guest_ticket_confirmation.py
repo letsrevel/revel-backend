@@ -102,11 +102,11 @@ def confirm_guest_tickets(
     # The account is the first lock of the global order, also of the link claim. The second of two clicks at once
     # waits here. It then gets the reservation of the first, and not a refusal that the first one caused.
     lock_account_for_checkout(user)
-    if (earlier := _answer_of_earlier_click(payload)) is not None:
-        return earlier
     user.refresh_from_db(fields=["guest"])  # the account can change during the VIES call
     if not user.guest:
         raise GuestAccountExistsError()
+    if (earlier := _answer_of_earlier_click(payload)) is not None:
+        return earlier
 
     try:
         response = _issue_tickets(
