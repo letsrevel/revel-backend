@@ -19,6 +19,7 @@ from common.models import SiteSettings
 from conftest import RevelUserFactory
 from events.models import (
     Event,
+    EventSeries,
     MembershipPayment,
     MembershipSubscription,
     MembershipSubscriptionPlan,
@@ -32,8 +33,10 @@ from events.models import (
     TicketTier,
 )
 from events.service import revenue_aggregation
+from events.service.event_series_service import delete_event_series
 from events.service.event_update_service import delete_event
 from events.service.invoice_service import generate_invoices_for_period
+from events.service.organization_service.lifecycle import delete_organization
 from events.service.platform_fee_record_service import record_removed_sales
 from events.service.platform_fee_sources import fee_sources, period_bounds, read_together
 from events.service.revenue_aggregation import (
@@ -43,7 +46,8 @@ from events.service.revenue_aggregation import (
     event_financials,
     organization_financials,
 )
-from events.service.ticket_service import delete_tickets
+from events.service.ticket_service import delete_tickets, unconfirm_ticket_payment
+from events.service.ticket_tier_deletion_service import delete_ticket_tier
 
 pytestmark = pytest.mark.django_db
 
@@ -573,6 +577,44 @@ def test_an_admin_delete_of_the_ticket_leaves_the_record_as_the_tier_was(
 
     expected = (Decimal("103.07"), 0, 1) if later == Method.ONLINE else (Decimal("0"), Decimal("0"), 0)
     assert _ticket_totals(_output(org)) == expected
+
+
+@pytest.mark.parametrize("deleted", ["tier", "event", "series", "organization"])
+@pytest.mark.parametrize(("at_deletion", "later"), [(Method.ONLINE, Method.OFFLINE), (Method.OFFLINE, Method.ONLINE)])
+def test_a_delete_with_a_pending_ticket_leaves_the_record_as_the_tier_was(
+    org: Organization,
+    holder: RevelUser,
+    old_event: Event,
+    revel_user_factory: RevelUserFactory,
+    at_deletion: str,
+    later: str,
+    deleted: str,
+) -> None:
+    """Staff undo the confirmation of a ticket whose payer is gone. A PENDING ticket does not block these deletes."""
+    series = EventSeries.objects.create(organization=org, name="Deleted later", slug="deleted-later")
+    Event.objects.filter(pk=old_event.pk).update(event_series=series)
+    other = revel_user_factory.create_user(username="other@example.com", email="other@example.com")
+    ticket = _ticket(other, old_event, method=at_deletion, price="103.07")
+    _payment(ticket, "103.07", user=holder)
+    _delete(holder)
+    _set_method(ticket, Method.OFFLINE)  # only an offline ticket can be unconfirmed
+    unconfirm_ticket_payment(Ticket.objects.select_related("tier").get(pk=ticket.pk))
+    _set_method(ticket, later)
+    before = _ticket_totals(_output(org))
+    assert before == ((Decimal("103.07"), 0, 1) if later == Method.ONLINE else (0, 0, 0))
+
+    deletes: dict[str, t.Callable[[], None]] = {
+        "tier": lambda: delete_ticket_tier(TicketTier.objects.get(pk=ticket.tier_id)),
+        "event": lambda: delete_event(Event.objects.get(pk=old_event.pk)),
+        "series": lambda: delete_event_series(series),
+        "organization": lambda: delete_organization(org),
+    }
+    deletes[deleted]()
+
+    assert not Ticket.objects.exists()
+    assert (PlatformFeeRecord.objects.get().sold_at is not None) == (later == Method.ONLINE)
+    if deleted != "organization":  # it has no revenue page any more
+        assert _ticket_totals(_output(org)) == before
 
 
 def test_the_deletion_of_the_holder_changes_the_data_hash_when_it_changes_the_record(

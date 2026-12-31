@@ -36,6 +36,7 @@ from events.models import (
     TicketTier,
 )
 from events.service import checkbox_cleanup, discount_code_service
+from events.service.platform_fee_record_service import settle_records_of_removed_tickets
 from events.service.waitlist_service import enqueue_waitlist_processing
 from events.utils.visibility import is_shut_out
 
@@ -359,7 +360,8 @@ def lock_for_cascade_delete(
     4. the Payment rows again, for the rows that a reservation committed between steps 1 and 3, then the sale
        records of ``tiers`` and ``parents`` (pk order);
     5. the Ticket and DiscountCode rows (``release_uses_of_pending_tickets``) to give back the discount uses. With
-       ``lock_tickets``, every row of ``tickets`` is locked first (pk order), so the caller can read their
+       ``lock_tickets``, every row of ``tickets`` is locked first (pk order) and the sale records of payers who are
+       gone are settled (``settle_records_of_removed_tickets``, #2099). So the caller can read their
        statuses under the lock and the tickets are locked in one pass, before the DiscountCode rows.
 
     After commit, the open Stripe Checkout sessions of the unfinished payments are expired: without their
@@ -396,6 +398,7 @@ def lock_for_cascade_delete(
         _lock_sale_records(tiers, parents)
     if lock_tickets:
         _lock_rows(tickets)
+        settle_records_of_removed_tickets(tickets)
     code_ids = list(codes.values_list("pk", flat=True)) if codes is not None else []
     discount_code_service.release_uses_of_pending_tickets(tickets, also_lock=code_ids)
     if not sessions_by_account:

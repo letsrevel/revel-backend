@@ -47,7 +47,6 @@ from events.service import (
 from events.service.attendee_vat_service import get_effective_vat_rate
 from events.service.offline_payment_state import is_offline_paid, record_offline_payment_kept
 from events.service.pending_checkout import lock_for_cascade_delete
-from events.service.platform_fee_record_service import settle_records_of_removed_tickets
 from events.service.seating.pricing import price_paid_is_admin_entered, recorded_or_resolved_price
 from events.service.ticket_group import lock_tier_then_ticket as lock_tier_then_ticket  # re-exported
 from events.service.waitlist_service import enqueue_waitlist_processing
@@ -679,7 +678,6 @@ def delete_tickets(tickets: QuerySet[Ticket]) -> None:
     )
     for tier_id, count in sorted(holding.items()):
         TicketTier.objects.filter(pk=tier_id).update(quantity_sold=Greatest(F("quantity_sold") - count, Value(0)))
-    settle_records_of_removed_tickets(selection)
     Ticket.objects.filter(pk__in=[ticket.pk for ticket in locked]).delete()
     # Only an unfinished checkout takes its answers with it (#2071).
     checkbox_cleanup.delete_orphaned_acceptances(
