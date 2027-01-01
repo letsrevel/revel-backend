@@ -209,6 +209,16 @@ class SaveEditedFieldsMixin:
 class SaveEditedFieldsFormSetMixin:
     """Inline formset that saves an existing row with ``update_fields``; see :class:`SaveEditedFieldsMixin`."""
 
+    def clean(self) -> None:
+        """Ask for a reload when a page that was shown again left out a row: nobody can see the error of that row.
+
+        Django leaves out the last row when another row was removed. Each row that is on the page posts its key.
+        """
+        super().clean()  # type: ignore[misc]
+        pk = self.model._meta.pk.name  # type: ignore[attr-defined]
+        if not all(form.data.get(form.add_prefix(pk)) for form in self.initial_forms):  # type: ignore[attr-defined]
+            raise ValidationError(STALE_VALUE_MESSAGE)
+
     def save_existing(self, form: t.Any, obj: t.Any, commit: bool = True) -> t.Any:
         obj = form.save(commit=False)
         if commit:

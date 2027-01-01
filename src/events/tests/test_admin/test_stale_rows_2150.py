@@ -627,5 +627,6 @@ def test_an_edit_that_the_page_shown_again_leaves_out_is_not_lost_silently(
 
     assert refused.status_code == 200
     assert again.status_code == 200
+    assert STALE in again.content.decode()  # the left-out row is not on the page, so its own error is not visible
     event.refresh_from_db()
     assert event.name != "Renamed"
