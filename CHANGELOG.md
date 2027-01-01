@@ -16,6 +16,7 @@ Release authors: a release that the previous release's code cannot run against n
   - An edited row, and each save on the member page, is refused if the member changed after the page was opened.
   - The error asks for a reload of the page.
   - A member row that was removed after the page was opened no longer blocks a save of the organization page, unless you edited that row.
+- Platform fee invoices say "Already collected through Stripe, no payment due." (#2139).
 
 ## [3.42.0] - 2027-01-01
 
