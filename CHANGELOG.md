@@ -19,6 +19,7 @@ Release authors: a release that the previous release's code cannot run against n
 - A change of a member's status in the Django admin now has the same effect on live subscriptions as in the API (#2151).
   - Banned or cancelled: the live subscription ends, and Stripe stops the billing.
   - Paused: the live subscription is paused too.
+    - A subscription that is already set to end at the end of its period is not paused, and it still ends then.
   - Active: a paused subscription stays paused.
   - The admin refuses these changes, as the API does:
     - A ban of the organization owner.
@@ -26,6 +27,8 @@ Release authors: a release that the previous release's code cannot run against n
     - A change from "awaiting payment" to active or paused.
     - A tier that differs from the plan of the live subscription.
   - If Stripe does not answer, the member is not paused, and the admin shows an error.
+    - On the member page, nothing is saved.
+    - On the organization page, only the status stays as it was, and the other edits are saved, also those of the same member.
 - A save of a Django admin page that was opened earlier no longer puts old values back (#2150).
   - On the event page, an RSVP or a waitlist offer that you did not edit is not written.
   - On the organization page, a membership tier that you did not edit is not written.

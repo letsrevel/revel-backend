@@ -331,8 +331,10 @@ nothing. The data-export task takes the same lock for the whole export.
   Then it compares the member rows with the values that the page showed (`OrganizationMemberForm`), and saves the
   status and the tier with `update_member`.
   - A pause of an ONLINE subscription calls Stripe. On the organization page it runs after the commit, in one
-    transaction for each member, because the page holds the organization lock. It is skipped when the status of the
-    member changed after the commit. On the member page it is the last write, as in the API.
+    transaction for each member, because the page holds the organization lock. It is skipped when the status, the
+    user or the organization of the member changed after the commit. Only the status waits: the other edits of the row
+    commit with the page, and they stay if the pause fails. On the member page the pause is the last write, as in the
+    API, and a failure rolls back the whole save.
   - If the process stops between the commit and a pause, that member keeps the old status. Staff must pause again.
   - Accepted limit: the account deletion locks all subscriptions of the account and then the organizations of its
     blacklist entries. The organization page and a ban take the organization first. The deletion cancels the live

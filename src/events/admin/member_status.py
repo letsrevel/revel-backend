@@ -36,9 +36,10 @@ class MemberEdit(t.NamedTuple):
 
 
 class DeferredPause(t.NamedTuple):
-    """A row of the organization page that is paused after the page commits."""
+    """A row of the organization page that is paused after the page commits, with its user and status at the commit."""
 
     member_pk: UUID
+    user_id: UUID
     stored_status: str
     label: str
 
@@ -104,6 +105,7 @@ def save_member_edit(form: forms.ModelForm, *, defer_pause: bool = False) -> str
     Args:
         form: The valid form of the member. Its instance has the posted values.
         defer_pause: Do not pause here, because a pause calls Stripe. The caller pauses after its commit.
+            The other edits of the form are saved here, so they stay if that pause fails.
 
     Returns:
         The stored status of the member when the caller must pause it after the commit, else None.
@@ -145,7 +147,8 @@ def pause_on_commit(
     """Pause one member of the organization page after its commit, and say how it ended.
 
     The pause calls Stripe, and the transaction of the page holds the organization lock. Each row has its own
-    transaction. No exception leaves the callback, so one failed row does not stop the others.
+    transaction. No exception leaves the callback, so one failed row does not stop the others. A failed pause leaves
+    the status as it was. The other edits of the row are already saved, and the message says so.
     """
 
     def _pause() -> None:
@@ -167,7 +170,8 @@ def pause_on_commit(
         if reason is None:
             model_admin.message_user(request, f"{pause.label} was paused.", messages.SUCCESS)
         else:
-            model_admin.message_user(request, f"{pause.label} was not paused: {reason}", messages.ERROR)
+            outcome = "This save did not change the status. The other edits were saved."
+            model_admin.message_user(request, f"{pause.label} was not paused: {reason} {outcome}", messages.ERROR)
 
     transaction.on_commit(_pause)
 
@@ -179,12 +183,13 @@ def _pause_member(
     pause: DeferredPause,
 ) -> str | None:
     """Lock the subscriptions, then the member, and pause it. Returns the reason when it does not pause."""
-    members = models.OrganizationMember.objects.filter(pk=pause.member_pk)
-    if user_id := members.values_list("user_id", flat=True).first():
-        organization_service.lock_live_subscriptions(user_id, organization.pk)
-    member = members.select_for_update(of=("self",)).first()
+    organization_service.lock_live_subscriptions(pause.user_id, organization.pk)
+    member = models.OrganizationMember.objects.select_for_update(of=("self",)).filter(pk=pause.member_pk).first()
     if member is None:
         return "The member was removed meanwhile."
+    # The locks above are for this pair only, and the admin chose to pause this pair only.
+    if (member.user_id, member.organization_id) != (pause.user_id, organization.pk):
+        return "The member was moved meanwhile."
     # A newer status wins: a pause must not lift a ban that came after the page was saved.
     if member.status != pause.stored_status:
         return "The status changed meanwhile."

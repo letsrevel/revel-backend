@@ -374,6 +374,34 @@ def test_a_failed_pause_on_the_organization_page_keeps_the_other_edits(
     assert "organization member" not in _log_messages()
 
 
+def test_a_failed_pause_keeps_the_other_edit_of_the_same_row(
+    admin: Client,
+    organization_membership: OrganizationMember,
+    online_subscription: MembershipSubscription,
+    nonmember_user: RevelUser,
+    django_capture_on_commit_callbacks: t.Any,
+) -> None:
+    """Only the status waits for the commit: the new user of the row is saved with the page, and the message says so."""
+    other = _subscribe(online_subscription.organization, nonmember_user, online_subscription.plan.tier, 3)
+    url = _url("organization", organization_membership)
+    data: dict[str, t.Any] = {
+        **_parse(admin.get(url)),
+        "memberships-0-user": str(nonmember_user.pk),
+        "memberships-0-status": Status.PAUSED,
+    }
+
+    with mock.patch("stripe.Subscription.modify", side_effect=stripe.error.StripeError("down")) as modify:
+        with django_capture_on_commit_callbacks(execute=True):
+            response = admin.post(url, data)
+
+    assert response.status_code == 302, _errors(response)
+    assert modify.called
+    status, _, user_id, subscription_status = _state(organization_membership, other)
+    assert (status, user_id, subscription_status) == (Status.ACTIVE, nonmember_user.pk, SubStatus.ACTIVE)
+    (failed,) = [m for m in _messages(response) if "was not paused" in m]
+    assert failed.endswith("This save did not change the status. The other edits were saved.")
+
+
 def test_a_pause_writes_its_own_log_entry(
     admin: Client,
     organization_membership: OrganizationMember,
@@ -418,7 +446,48 @@ def test_one_failed_row_does_not_stop_the_other(
     assert len([m for m in texts if m.endswith("was paused.")]) == 1
     (failed,) = [m for m in texts if "was not paused" in m]
     if isinstance(error, RuntimeError):
-        assert failed.endswith("An unexpected error occurred.")
+        assert "was not paused: An unexpected error occurred." in failed
+
+
+@pytest.mark.parametrize("moved", ["user", "organization"])
+def test_a_pause_is_skipped_when_the_member_moved_after_the_page_commit(
+    admin: Client,
+    organization_membership: OrganizationMember,
+    online_subscription: MembershipSubscription,
+    nonmember_user: RevelUser,
+    organization_owner_user: RevelUser,
+    django_capture_on_commit_callbacks: t.Any,
+    moved: str,
+) -> None:
+    """The row now belongs to another account or organization, which the admin did not choose to pause."""
+    first_user = organization_membership.user
+    organization = online_subscription.organization
+    if moved == "organization":
+        organization = Organization.objects.create(name="Other", slug="other", owner=organization_owner_user)
+    user = nonmember_user if moved == "user" else first_user
+    tier = MembershipTier.objects.create(organization=organization, name="Silver")
+    theirs = _subscribe(organization, user, tier, 3)
+    url = _url("organization", organization_membership)
+    data: dict[str, t.Any] = {**_parse(admin.get(url)), "memberships-0-status": Status.PAUSED}
+
+    with mock.patch("stripe.Subscription.modify") as modify:
+        with django_capture_on_commit_callbacks() as callbacks:
+            response = admin.post(url, data)
+        OrganizationMember.objects.filter(pk=organization_membership.pk).update(
+            user=user, organization=organization, tier=tier
+        )
+        with CaptureQueriesContext(connection) as ctx:
+            for callback in callbacks:
+                callback()
+
+    assert not modify.called
+    assert _state(organization_membership, theirs)[::3] == (Status.ACTIVE, SubStatus.ACTIVE)
+    online_subscription.refresh_from_db()
+    assert online_subscription.status == SubStatus.ACTIVE
+    assert any("was not paused" in m and "was moved" in m for m in _messages(response))
+    assert "Status" not in _log_messages()
+    locks = _locks(ctx)
+    assert first_user.pk.hex in locks[_first(locks, SUBSCRIPTION_TABLE)].replace("-", "")
 
 
 @pytest.mark.parametrize(("meanwhile", "reason"), [("banned", "status changed"), ("removed", "was removed")])

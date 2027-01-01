@@ -525,10 +525,10 @@ class OrganizationMemberFormSet(ShownRowsFormSet):
         return saved
 
     def save_existing(self, form: t.Any, obj: t.Any, commit: bool = True) -> t.Any:
-        """Save a row as the member page does, but leave a pause for after the commit."""
+        """Save a row as the member page does, but leave a pause (only the status) for after the commit."""
         obj = form.save(commit=False)
         if commit and (stored := member_status.save_member_edit(form, defer_pause=True)):
-            self.pauses.append(member_status.DeferredPause(obj.pk, stored, str(obj.user)))
+            self.pauses.append(member_status.DeferredPause(obj.pk, obj.user_id, stored, str(obj.user)))
         return obj
 
 
