@@ -9,6 +9,10 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Fixed
+
+- Listings on outside platforms: the quantity of a ticket tier is not above the capacity of the event (#2115).
+
 ## [3.42.0] - 2027-01-01
 
 ### Changed
