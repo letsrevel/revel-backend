@@ -360,13 +360,16 @@ class LockStaffRowsMixin:
 
 
 # --- Custom Forms ---
-class OrganizationStaffForm(forms.ModelForm):  # type: ignore[type-arg]
+class OrganizationStaffForm(ShownRowForm):
     """Custom form to manage the 'permissions' JSONField for OrganizationStaff.
 
     ``shown_default`` holds the general permissions that the page showed. An edited row whose stored general
     permissions differ from it is refused, as in :class:`EditGuardForm`. It is one input per row and not one per
-    checkbox, because Django refuses a POST with too many inputs (``DATA_UPLOAD_MAX_NUMBER_FIELDS``).
+    checkbox, because Django refuses a POST with too many inputs (``DATA_UPLOAD_MAX_NUMBER_FIELDS``). The shown
+    ``user`` is guarded as in :class:`ShownRowForm`.
     """
+
+    guarded_fields = ("user",)
 
     shown_default = ShownValueField(required=False)
 
@@ -389,7 +392,7 @@ class OrganizationStaffForm(forms.ModelForm):  # type: ignore[type-arg]
             # Populate form fields from the instance's permissions JSON
             default_perms = self._stored_default()
             self.fields["shown_default"].initial = json.dumps(default_perms, sort_keys=True)
-            if self.is_bound and not self.instance._state.adding:
+            if self.is_bound and (not self.instance._state.adding or is_removed_row(self)):
                 # An edit is a difference from the page, not from a value that was stored later.
                 shown = self._shown_default()
                 default_perms = default_perms if shown is None else shown
@@ -410,7 +413,8 @@ class OrganizationStaffForm(forms.ModelForm):  # type: ignore[type-arg]
     def clean(self) -> dict[str, t.Any] | None:
         cleaned_data = super().clean()
         if not self.instance._state.adding and self.has_changed() and self._shown_default() != self._stored_default():
-            self.add_error(None, STALE_VALUE_MESSAGE)
+            if not self.non_field_errors():  # the stale ``user`` check may have said it already
+                self.add_error(None, STALE_VALUE_MESSAGE)
         return cleaned_data
 
     def save(self, commit: bool = True) -> models.OrganizationStaff:
@@ -569,10 +573,15 @@ class OrganizationMemberFormSet(ShownRowsFormSet):
         return obj
 
 
+class PartialSaveRowsFormSet(SaveEditedFieldsFormSetMixin, ShownRowsFormSet):
+    """The formset of a :class:`ShownRowForm` inline whose rows are saved with ``update_fields``."""
+
+
 # --- Inlines ---
 class OrganizationStaffInline(TabularInline):  # type: ignore[misc]
     model = models.OrganizationStaff
     form = OrganizationStaffForm
+    formset = ShownRowsFormSet
     extra = 1
     autocomplete_fields = ["user"]
     fields = ["user", "shown_default"] + [f"default_{key}" for key in models.PermissionMap.model_fields]
@@ -587,8 +596,16 @@ class OrganizationMemberInline(TabularInline):  # type: ignore[misc]
     fields = ["user", "status", "tier"]
 
 
+class EventSeriesRowForm(ShownRowForm):
+    """A series row on the organization page (#2154)."""
+
+    guarded_fields = ("name", "slug")
+
+
 class EventSeriesInline(TabularInline):  # type: ignore[misc]
     model = models.EventSeries
+    form = EventSeriesRowForm
+    formset = PartialSaveRowsFormSet
     extra = 1
     show_change_link = True
     # No inline delete: it would call ``obj.delete()`` and skip ``event_series_service.delete_event_series`` (#1499).
@@ -597,21 +614,32 @@ class EventSeriesInline(TabularInline):  # type: ignore[misc]
     prepopulated_fields = {"slug": ("name",)}
 
 
+class OrganizationQuestionnaireRowForm(ShownRowForm):
+    """A questionnaire row on the organization page (#2154)."""
+
+    guarded_fields = (
+        *("questionnaire", "event_series", "events", "questionnaire_type", "max_submission_age"),
+        *("members_exempt", "per_event", "requires_evaluation"),
+    )
+
+
 class OrganizationQuestionnaireInline(TabularInline):  # type: ignore[misc]
     model = models.OrganizationQuestionnaire
+    form = OrganizationQuestionnaireRowForm
+    formset = PartialSaveRowsFormSet
     extra = 1
     autocomplete_fields = ["questionnaire"]
     filter_horizontal = ["events", "event_series"]
+
+    def get_queryset(self, request: HttpRequest) -> QuerySet[models.OrganizationQuestionnaire]:
+        """Prefetch the guarded many-to-many fields."""
+        return t.cast(QuerySet[t.Any], super().get_queryset(request)).prefetch_related("events", "event_series")
 
 
 class MembershipTierRowForm(ShownRowForm):
     """A tier row on the organization page (#2150)."""
 
     guarded_fields = ("name", "description")
-
-
-class PartialSaveRowsFormSet(SaveEditedFieldsFormSetMixin, ShownRowsFormSet):
-    """The formset of a :class:`ShownRowForm` inline whose rows are saved with ``update_fields``."""
 
 
 class MembershipTierInline(TabularInline):  # type: ignore[misc]
@@ -623,8 +651,16 @@ class MembershipTierInline(TabularInline):  # type: ignore[misc]
     readonly_fields = ["kind"]  # immutable; inline-created tiers are always STANDARD (the model default)
 
 
+class VenueRowForm(ShownRowForm):
+    """A venue row on the organization page (#2154)."""
+
+    guarded_fields = ("name", "slug", "capacity")
+
+
 class VenueInline(TabularInline):  # type: ignore[misc]
     model = models.Venue
+    form = VenueRowForm
+    formset = PartialSaveRowsFormSet
     extra = 0
     show_change_link = True
     fields = ["name", "slug", "capacity"]
@@ -758,13 +794,28 @@ class TicketTierInline(GrantsTemporaryTierMixin, TabularInline):  # type: ignore
         return t.cast(bool, super().has_add_permission(request, obj))
 
 
+class EventInvitationRowForm(ShownRowForm):
+    """An invitation row on the event page (#2154)."""
+
+    guarded_fields = (
+        *("user", "waives_questionnaire", "waives_purchase", "overrides_max_attendees", "waives_membership_required"),
+        *("waives_rsvp_deadline", "waives_apply_deadline", "custom_message", "tiers"),
+    )
+
+
 class EventInvitationInline(TabularInline):  # type: ignore[misc]
     model = models.EventInvitation
+    form = EventInvitationRowForm
+    formset = PartialSaveRowsFormSet
     extra = 1
     autocomplete_fields = ["user"]
     # raw_id: the tiers multi-select enumerates every TicketTier across all events,
     # one Event __str__ query per <option> (#880).
     raw_id_fields = ["tiers"]
+
+    def get_queryset(self, request: HttpRequest) -> QuerySet[models.EventInvitation]:
+        """Prefetch the guarded many-to-many field."""
+        return t.cast(QuerySet[t.Any], super().get_queryset(request)).prefetch_related("tiers")
 
 
 class EventRSVPRowForm(ShownRowForm):
@@ -878,8 +929,16 @@ class TicketInline(TabularInline):  # type: ignore[misc]
         return formset
 
 
+class EventWaitListRowForm(ShownRowForm):
+    """A waitlist row on the event page (#2154)."""
+
+    guarded_fields = ("user",)
+
+
 class EventWaitListInline(TabularInline):  # type: ignore[misc]
     model = models.EventWaitList
+    form = EventWaitListRowForm
+    formset = PartialSaveRowsFormSet
     extra = 0
     autocomplete_fields = ["user"]
     readonly_fields = ["created_at"]

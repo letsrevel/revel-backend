@@ -33,8 +33,10 @@ from events.utils.membership_access import is_banned_status
 
 
 @admin.register(models.MembershipTier)
-class MembershipTierAdmin(ModelAdmin, OrganizationLinkMixin):  # type: ignore[misc]
+class MembershipTierAdmin(SaveEditedFieldsMixin, ModelAdmin, OrganizationLinkMixin):  # type: ignore[misc]
     """Admin for MembershipTier model."""
+
+    form = EditGuardForm
 
     list_display = ["__str__", "name", "kind", "organization_link", "member_count", "created_at"]
     list_select_related = ["organization"]

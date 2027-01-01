@@ -69,8 +69,15 @@ def _texts(values: dict[str, t.Any]) -> dict[str, str]:
     return {name: "" if value is None else str(value) for name, value in values.items()}
 
 
+def _instance_value(instance: models.Model, name: str) -> t.Any:
+    """The column value, or the sorted primary keys of a many-to-many field (``.all()`` uses a prefetch)."""
+    if instance._meta.get_field(name).many_to_many:
+        return ",".join(sorted(str(obj.pk) for obj in getattr(instance, name).all()))
+    return getattr(instance, _column(type(instance), name))
+
+
 def _instance_values(instance: models.Model, names: list[str]) -> dict[str, t.Any]:
-    return {name: getattr(instance, _column(type(instance), name)) for name in names}
+    return {name: _instance_value(instance, name) for name in names}
 
 
 def _valid_row(row: t.Any, names: list[str]) -> dict[str, str] | None:
@@ -167,6 +174,9 @@ class ShownRowForm(forms.ModelForm):  # type: ignore[type-arg]
         values: dict[str, t.Any] = {}
         for name, text in shown.items():
             model_field = t.cast("models.Field[t.Any, t.Any]", self._meta.model._meta.get_field(name))
+            if model_field.many_to_many:
+                values[name] = text.split(",") if text else []
+                continue
             try:
                 values[name] = model_field.to_python(text) if text else text
             except ValidationError:  # a forged value: ``clean`` refuses an edit, as it differs from the stored one

@@ -29,6 +29,7 @@ from events.tests.test_admin.test_staff_permissions_admin_2136 import (
     admin,
     plain_static_storage,
 )
+from questionnaires.models import Questionnaire
 
 __all__ = ["admin", "plain_static_storage"]
 
@@ -106,6 +107,43 @@ def record(organization: models.Organization) -> models.MembershipRecord:
     )
 
 
+@pytest.fixture
+def membership_tier(organization: models.Organization) -> models.MembershipTier:
+    return models.MembershipTier.objects.create(organization=organization, name="Gold", description="One\nTwo ")
+
+
+@pytest.fixture
+def invitation(event: models.Event, member_user: RevelUser) -> models.EventInvitation:
+    invitation = models.EventInvitation.objects.create(event=event, user=member_user)
+    invitation.tiers.add(models.TicketTier.objects.create(event=event, name="Invited"))
+    return invitation
+
+
+@pytest.fixture
+def series(organization: models.Organization) -> models.EventSeries:
+    return models.EventSeries.objects.create(organization=organization, name="Mondays", slug="mondays")
+
+
+@pytest.fixture
+def venue(organization: models.Organization) -> models.Venue:
+    return models.Venue.objects.create(organization=organization, name="Hall", slug="hall", capacity=10)
+
+
+@pytest.fixture
+def org_questionnaire(
+    organization: models.Organization, event: models.Event, series: models.EventSeries
+) -> models.OrganizationQuestionnaire:
+    """It holds a duration and both many-to-many values."""
+    row = models.OrganizationQuestionnaire.objects.create(
+        organization=organization,
+        questionnaire=Questionnaire.objects.create(name="Entry"),
+        max_submission_age=timedelta(days=1, hours=2, microseconds=5),
+    )
+    row.events.add(event)
+    row.event_series.add(series)
+    return row
+
+
 @pytest.mark.parametrize(
     ("row", "values"),
     [
@@ -115,6 +153,8 @@ def record(organization: models.Organization) -> models.MembershipRecord:
         ("membership_request", {"status": "rejected"}),
         ("invitation_request", {"status": "rejected"}),
         ("record", {"valid_until": timezone.now(), "ended_reason": "left"}),
+        ("membership_tier", {"name": "Platinum"}),
+        ("invitation", {"waives_purchase": True}),
     ],
 )
 def test_single_row_page_keeps_a_value_that_changed(
@@ -180,6 +220,8 @@ SINGLE_ROWS: list[tuple[str, str, str]] = [
     ("membership_request", "message", "Please"),
     ("invitation_request", "message", "Please"),
     ("record", "full_name", "Grace"),
+    ("membership_tier", "name", "Silver"),
+    ("invitation", "custom_message", "Welcome"),
 ]
 
 
@@ -225,6 +267,8 @@ def test_single_row_page_saves_a_current_page(
         ("membership_request", {"status": "rejected"}),
         ("invitation_request", {"status": "rejected"}),
         ("record", {"ended_reason": "left", "valid_until": timezone.now()}),
+        ("membership_tier", {"name": "Platinum"}),
+        ("invitation", {"waives_purchase": True}),
     ],
 )
 def test_single_row_page_refuses_a_stale_page(
@@ -244,11 +288,6 @@ def test_single_row_page_refuses_a_stale_page(
 # ---- The inlines that have one hidden input ----
 
 
-@pytest.fixture
-def membership_tier(organization: models.Organization) -> models.MembershipTier:
-    return models.MembershipTier.objects.create(organization=organization, name="Gold", description="One\nTwo ")
-
-
 class Inline(t.NamedTuple):
     row: str  # fixture
     parent: str  # the model field of the parent object
@@ -262,6 +301,17 @@ INLINES = [
     Inline("rsvp", "event", "rsvps", "note", "Late", {"status": "no"}),
     Inline("offer", "event", "waitlist_offers", "status", "revoked", {"status": "claimed"}),
     Inline("membership_tier", "organization", "tiers", "name", "Silver", {"name": "Platinum"}),
+    Inline("invitation", "event", "invitations", "custom_message", "Late", {"waives_purchase": True}),
+    Inline("series", "organization", "event_series", "name", "Fridays", {"slug": "newer"}),
+    Inline("venue", "organization", "venues", "name", "Barn", {"capacity": 99}),
+    Inline(
+        "org_questionnaire",
+        "organization",
+        "org_questionnaires",
+        "questionnaire_type",
+        "feedback",
+        {"per_event": True},
+    ),
 ]
 
 
@@ -370,8 +420,29 @@ def test_untouched_multi_line_description_posted_with_crlf_is_not_written(
             {"user", "status", "expires_at", "is_cutoff_batch"},
         ),
         (INLINES[2], {"id", "organization", "name", "description"}, {"name", "description"}),
+        (
+            INLINES[3],
+            {"id", "event", "user", "custom_message", "tiers"},
+            {
+                *("user", "waives_questionnaire", "waives_purchase", "overrides_max_attendees", "custom_message"),
+                *("waives_membership_required", "waives_rsvp_deadline", "waives_apply_deadline", "tiers"),
+            },
+        ),
+        (INLINES[4], {"id", "organization", "name", "slug"}, {"name", "slug"}),
+        (INLINES[5], {"id", "organization", "name", "slug", "capacity"}, {"name", "slug", "capacity"}),
+        (
+            INLINES[6],
+            {
+                *("id", "organization", "questionnaire", "events", "event_series", "questionnaire_type"),
+                *("max_submission_age", "requires_evaluation"),
+            },
+            {
+                *("questionnaire", "events", "event_series", "questionnaire_type", "max_submission_age"),
+                *("members_exempt", "per_event", "requires_evaluation"),
+            },
+        ),
     ],
-    ids=["rsvp", "offer", "membership_tier"],
+    ids=[inline.row for inline in INLINES if inline.row != "waitlist"],
 )
 def test_an_inline_row_adds_no_hidden_input(
     admin: Client, request: pytest.FixtureRequest, inline: Inline, inputs: set[str], shown: set[str]
@@ -504,13 +575,23 @@ def test_shown_values_belong_to_the_row_and_not_to_its_position(
         assert not models.EventRSVP.objects.filter(pk=first.pk).exists()
 
 
-def test_event_page_with_many_rsvps_can_be_saved(admin: Client, event: models.Event, revel_user_factory: t.Any) -> None:
-    for _ in range(150):
-        models.EventRSVP.objects.create(event=event, user=revel_user_factory(), status="yes", note="🎉" * 500)
+@pytest.mark.parametrize("prefix", ["rsvps", "invitations"])
+def test_event_page_with_many_rows_can_be_saved(
+    admin: Client, event: models.Event, revel_user_factory: t.Any, prefix: str
+) -> None:
+    tier = models.TicketTier.objects.create(event=event, name="Early") if prefix == "invitations" else None
+    # A tier row has many inputs of its own, so fewer invitations fit under the input limit of Django.
+    for _ in range(150 if tier is None else 100):
+        user = revel_user_factory()
+        if prefix == "rsvps":
+            models.EventRSVP.objects.create(event=event, user=user, status="yes", note="🎉" * 500)
+        elif tier:
+            row = models.EventInvitation.objects.create(event=event, user=user, custom_message="🎉" * 500)
+            row.tiers.add(tier)
     url = _change_url(event)
     data = _parse(admin.get(url))
 
-    assert len(data["rsvps-SHOWN"][0].encode()) < django_settings.DATA_UPLOAD_MAX_MEMORY_SIZE / 10
+    assert len(data[f"{prefix}-SHOWN"][0].encode()) < django_settings.DATA_UPLOAD_MAX_MEMORY_SIZE / 10
     response = admin.post(url, {**data, "name": "Renamed"})
 
     assert response.status_code == 302, _errors(response)
