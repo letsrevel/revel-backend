@@ -42,9 +42,13 @@ def _is_stale(field: forms.Field, initial: t.Any, posted_initial: t.Any) -> bool
 def is_removed_row(form: forms.BaseModelForm) -> bool:  # type: ignore[type-arg]
     """Whether a posted form is an inline row that the page showed and that another save removed.
 
-    A new row may be empty (``empty_permitted``), and a single-object page has no prefix.
+    A new row may be empty (``empty_permitted``), and a single-object page has no prefix. A row that posts no primary
+    key was not on the page: Django shows a refused page again without its last row when another row was removed. That
+    row keeps Django's "required" error, because an edit of it would be lost.
     """
-    return form.is_bound and form.prefix is not None and not form.empty_permitted and form.instance._state.adding
+    if not form.is_bound or form.prefix is None or form.empty_permitted or not form.instance._state.adding:
+        return False
+    return bool(form.data.get(form.add_prefix(form._meta.model._meta.pk.name)))
 
 
 def ignore_untouched_removed_row(form: forms.BaseModelForm) -> None:  # type: ignore[type-arg]

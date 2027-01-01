@@ -103,20 +103,7 @@ def online_subscription(organization_membership: OrganizationMember) -> Membersh
     organization = organization_membership.organization
     tier = MembershipTier.objects.create(organization=organization, name="Gold")
     OrganizationMember.objects.filter(pk=organization_membership.pk).update(tier=tier)
-    plan = MembershipSubscriptionPlan.objects.create(
-        tier=tier,
-        name="Monthly",
-        price=10,
-        currency="EUR",
-        payment_method=MembershipSubscriptionPlan.PaymentMethod.ONLINE,
-    )
-    return MembershipSubscription.objects.create(
-        user=organization_membership.user,
-        plan=plan,
-        organization=organization,
-        status=SubStatus.ACTIVE,
-        stripe_subscription_id="sub_2151",
-    )
+    return _subscribe(organization, organization_membership.user, tier, 1)
 
 
 @pytest.mark.parametrize("page", PAGES)
@@ -285,6 +272,30 @@ def test_a_move_to_another_organization_with_the_tier_cleared_is_saved(
     assert response.status_code == 302, _errors(response)
     organization_membership.refresh_from_db()
     assert (organization_membership.organization_id, organization_membership.tier_id) == (other.pk, None)
+
+
+@pytest.mark.parametrize("status", [None, Status.PAUSED])
+@pytest.mark.parametrize("page", PAGES)
+def test_the_tier_of_a_member_without_a_subscription_can_be_cleared(
+    admin: Client,
+    organization_membership: OrganizationMember,
+    django_capture_on_commit_callbacks: t.Any,
+    page: Page,
+    status: str | None,
+) -> None:
+    tier = MembershipTier.objects.create(organization=organization_membership.organization, name="Gold")
+    OrganizationMember.objects.filter(pk=organization_membership.pk).update(tier=tier)
+    url = _url(page, organization_membership)
+    data: dict[str, t.Any] = {**_parse(admin.get(url)), _field(page, "tier"): ""}
+    if status:
+        data[_field(page, "status")] = status
+
+    with django_capture_on_commit_callbacks(execute=True):
+        response = admin.post(url, data)
+
+    assert response.status_code == 302, _errors(response)
+    organization_membership.refresh_from_db()
+    assert (organization_membership.status, organization_membership.tier_id) == (status or Status.ACTIVE, None)
 
 
 @pytest.mark.parametrize("page", PAGES)
@@ -531,6 +542,40 @@ def test_organization_page_locks_the_subscriptions_of_all_edited_rows_in_one_que
     assert "ORDER BY 1 ASC FOR UPDATE" in first
     assert organization_membership.user_id.hex in first.replace("-", "")
     assert second[0].user_id.hex in first.replace("-", "")
+    assert _first(locks, SUBSCRIPTION_TABLE) < _first(locks, MEMBER_TABLE)
+
+
+def test_organization_page_without_a_member_edit_locks_no_subscription(
+    admin: Client, organization_membership: OrganizationMember, online_subscription: MembershipSubscription
+) -> None:
+    """Without a pair of ids, the query would lock the live subscriptions of every organization."""
+    url = _url("organization", organization_membership)
+    data: dict[str, t.Any] = {**_parse(admin.get(url)), "name": "Renamed"}
+
+    with CaptureQueriesContext(connection) as ctx:
+        response = admin.post(url, data)
+
+    assert response.status_code == 302, _errors(response)
+    assert not [sql for sql in _locks(ctx) if SUBSCRIPTION_TABLE in sql]
+
+
+def test_a_pause_after_the_commit_locks_the_subscription_before_the_member(
+    admin: Client,
+    organization_membership: OrganizationMember,
+    online_subscription: MembershipSubscription,
+    django_capture_on_commit_callbacks: t.Any,
+) -> None:
+    url = _url("organization", organization_membership)
+    data: dict[str, t.Any] = {**_parse(admin.get(url)), "memberships-0-status": Status.PAUSED}
+    with django_capture_on_commit_callbacks() as callbacks:
+        admin.post(url, data)
+
+    with mock.patch("stripe.Subscription.modify") as modify, CaptureQueriesContext(connection) as ctx:
+        for callback in callbacks:
+            callback()
+
+    assert modify.called
+    locks = _locks(ctx)
     assert _first(locks, SUBSCRIPTION_TABLE) < _first(locks, MEMBER_TABLE)
 
 

@@ -51,12 +51,14 @@ from events.admin.base import (
 from events.admin.ownership_transfer import transfer_ownership_view
 from events.exceptions import EventHasTicketsError, MembershipTierInUseError, OrgVisibilityBelowLiveEventsError
 from events.service import custom_domain_service, organization_service, pending_checkout, turnstile_hostname_service
+from events.service.blacklist_service import lock_organization_for_staff_changes
 from events.service.org_visibility import check_org_lowering
 from events.service.organization_service import contact as contact_service
 from events.service.organization_service import membership_tier_delete as membership_service
 from events.service.organization_service.tokens import GRANT_INVARIANT_MESSAGE
 from events.service.sold_ticket_guard import ORGANIZATION_HAS_TICKETS_MESSAGE, sold_tickets
 from events.service.tenant_service import invalidate_tenant_cache
+from events.utils.membership_access import is_banned_status
 
 
 class StripeConnectedFilter(admin.SimpleListFilter):
@@ -834,9 +836,6 @@ class OrganizationMemberAdmin(member_status.MemberChangeRefusalMixin, ModelAdmin
 
         A new banned member locks the organization first: the ban removes the staff role.
         """
-        from events.service.blacklist_service import lock_organization_for_staff_changes
-        from events.utils.membership_access import is_banned_status
-
         if change:
             member_status.save_member_edit(form)
             return

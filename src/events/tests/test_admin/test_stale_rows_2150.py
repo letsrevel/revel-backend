@@ -587,3 +587,45 @@ def test_event_page_ticket_row_that_was_removed(
 
     assert response.status_code == (200 if edited else 302), _errors(response)
     assert not type(obj)._default_manager.filter(**{name: "Changed"}).exists()
+
+
+@pytest.mark.parametrize(
+    ("prefix", "name"),
+    [("ticket_tiers", "name"), ("tickets", "guest_name"), ("rsvps", "note"), ("waitlist_offers", "status")],
+)
+def test_an_edit_that_the_page_shown_again_leaves_out_is_not_lost_silently(
+    admin: Client,
+    event: models.Event,
+    ticket_tier: models.TicketTier,
+    member_user: RevelUser,
+    nonmember_user: RevelUser,
+    prefix: str,
+    name: str,
+) -> None:
+    """After a row was removed, Django shows a refused page again without its last row, and that row posts no data."""
+    rows: list[Model] = []
+    for user in (member_user, nonmember_user):
+        if prefix == "ticket_tiers":
+            rows.append(models.TicketTier.objects.create(event=event, name=user.username))
+        elif prefix == "tickets":
+            rows.append(models.Ticket.objects.create(event=event, tier=ticket_tier, user=user, guest_name="Ada"))
+        elif prefix == "rsvps":
+            rows.append(models.EventRSVP.objects.create(event=event, user=user, status="yes"))
+        else:
+            expires = timezone.now() + timedelta(hours=2)
+            rows.append(
+                models.WaitlistOffer.objects.create(event=event, user=user, expires_at=expires, batch_id=uuid.uuid4())
+            )
+    url = _change_url(event)
+    data: dict[str, t.Any] = _parse(admin.get(url))
+    first, last = sorted(rows, key=lambda obj: _row_of(data, prefix, obj))
+    type(first)._default_manager.filter(pk=first.pk).delete()
+    data[_row_of(data, prefix, last) + name] = "revoked" if name == "status" else "Edited"
+
+    refused = admin.post(url, {**data, "name": ""})
+    again = admin.post(url, {**_parse(refused), "name": "Renamed"})
+
+    assert refused.status_code == 200
+    assert again.status_code == 200
+    event.refresh_from_db()
+    assert event.name != "Renamed"
