@@ -428,6 +428,26 @@ def test_an_edited_row_with_a_deleted_link_keeps_its_errors(
     assert type(obj).objects.filter(pk=obj.pk).values().get() == before
 
 
+@pytest.mark.parametrize("name", LINKED)
+def test_a_new_duplicate_of_an_untouched_row_with_a_deleted_link_is_a_form_error(
+    admin: Client, request: pytest.FixtureRequest, name: str
+) -> None:
+    obj, url, data, row = _open_then_delete_the_linked_object(admin, request, name)
+    prefix = LINKED[name].prefix
+    new = f"{prefix}-{int(data[f'{prefix}-TOTAL_FORMS'][0]) - 1}-"
+    unique = "questionnaire" if name == "org_questionnaire" else "user"
+    assert new != row
+    data[new + unique] = data[row + unique]
+    if name == "organization_membership":
+        data[new + "status"] = "active"
+
+    response = admin.post(url, data)
+
+    assert response.status_code == 200
+    assert _errors(response)
+    assert type(obj).objects.count() == 1
+
+
 @pytest.mark.parametrize("forged", [False, True])
 def test_a_forged_shown_value_does_not_write_an_invalid_value(admin: Client, venue: models.Venue, forged: bool) -> None:
     """With an honest shown value the changed value is validated. With a forged one the row is not written."""

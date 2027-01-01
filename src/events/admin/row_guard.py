@@ -149,7 +149,10 @@ class ShownRowForm(forms.ModelForm):  # type: ignore[type-arg]
         ignore_untouched_removed_row(self)
         if self.errors and self._is_untouched_row():
             self.errors.clear()
-            self.cleaned_data.clear()  # As for a removed row: an incomplete row must not count as a duplicate.
+            # The row still exists: the formset compares a new row with it, so its data must be complete.
+            for name in self._guarded:
+                if not self._meta.model._meta.get_field(name).many_to_many:
+                    self.cleaned_data.setdefault(name, getattr(self.instance, name))
 
     def _is_untouched_row(self) -> bool:
         """Whether this is an existing inline row that the admin did not edit or tick. Django does not write it.

@@ -21,6 +21,7 @@ from events.admin.row_guard import STALE_VALUE_MESSAGE
 from events.models import (
     MembershipRecord,
     MembershipSubscription,
+    MembershipTier,
     Organization,
     OrganizationMember,
     OrganizationStaff,
@@ -184,6 +185,40 @@ def test_a_ticked_row_with_another_posted_user_removes_the_stored_user(
     (entry,) = LogEntry.objects.all()
     deleted = [change["deleted"]["object"] for change in json.loads(entry.change_message) if "deleted" in change]
     assert deleted == [stored_name]
+
+
+@pytest.mark.parametrize("ticked_first", [True, False])
+def test_a_row_can_take_the_user_of_a_row_that_is_removed_in_the_same_save(
+    admin: Client,
+    organization_membership: OrganizationMember,
+    revel_user_factory: t.Any,
+    django_capture_on_commit_callbacks: t.Any,
+    ticked_first: bool,
+) -> None:
+    """The removal comes first, else the two rows would have the same user for a moment."""
+    organization = organization_membership.organization
+    other = OrganizationMember.objects.create(organization=organization, user=revel_user_factory())
+    url = _url("organization", other)
+    data: dict[str, t.Any] = _parse(admin.get(url))
+    rows = sorted([organization_membership, other], key=lambda member: _row_of(data, member))
+    ticked, moved = rows if ticked_first else rows[::-1]
+    tier = MembershipTier.objects.create(organization=organization, name="Gold")
+    subscription = _subscribe(organization, ticked.user, tier, 1)
+    data[f"memberships-{_row_of(data, ticked)}-DELETE"] = "on"
+    data[f"memberships-{_row_of(data, moved)}-user"] = str(ticked.user_id)
+
+    with mock.patch("stripe.Subscription.cancel") as cancel:
+        with django_capture_on_commit_callbacks(execute=True):
+            response = admin.post(url, data)
+
+    assert response.status_code == 302, _errors(response)
+    members = OrganizationMember.objects.filter(organization=organization)
+    assert list(members.values_list("pk", "user_id", "status")) == [(moved.pk, ticked.user_id, Status.ACTIVE)]
+    assert _status(subscription) == SubStatus.CANCELLED
+    assert _cancelled_ids(cancel) == [subscription.stripe_subscription_id]
+    records = MembershipRecord.objects.filter(organization=organization, user=ticked.user)
+    assert records.filter(ended_reason=MembershipRecord.EndedReason.REMOVED).count() == 1
+    assert records.filter(valid_until=None).count() == 1  # of the row that took the user
 
 
 def test_a_ticked_row_whose_stored_user_changed_is_refused(

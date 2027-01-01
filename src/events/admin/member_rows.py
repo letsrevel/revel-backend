@@ -92,7 +92,6 @@ class OrganizationMemberFormSet(ShownRowsFormSet):
     # Member pk to (user_id, organization_id): as loaded without a lock, and as stored under the lock.
     _loaded_pairs: dict[UUID, tuple[UUID, UUID]]
     _stored_pairs: dict[UUID, tuple[UUID, UUID]]
-    _removals: dict[UUID, tuple[UUID, UUID]]
 
     def full_clean(self) -> None:
         """Lock the live subscriptions of all edited rows, then the rows in pk order, before any form compares."""
@@ -131,12 +130,14 @@ class OrganizationMemberFormSet(ShownRowsFormSet):
     def save_existing_objects(self, commit: bool = True) -> t.Any:
         """As Django, but the log entry of the page does not name a status that is not saved yet."""
         self.pauses = []
-        self._removals = {}
+        removed: dict[UUID, models.OrganizationMember] = {}
+        if commit:
+            # First, so that an edited row can take the user of a removed one. ``full_clean`` holds all the locks.
+            pks = [form.instance.pk for form in self.deleted_forms if not form.instance._state.adding]
+            removed = {m.pk: m for m in member_status.remove_members({pk: self._loaded_pairs[pk] for pk in pks})}
         saved = super().save_existing_objects(commit)
-        if self._removals:
-            # The log entry of the page names the stored user, not the posted one.
-            removed = {member.pk: member for member in member_status.remove_members(self._removals)}
-            self.deleted_objects = [removed.get(obj.pk, obj) for obj in self.deleted_objects]
+        # The log entry of the page names the stored user, not the posted one.
+        self.deleted_objects = [removed.get(obj.pk, obj) for obj in self.deleted_objects]
         paused = {pause.member_pk for pause in self.pauses}
         changed = (
             (obj, [name for name in fields if not (name == "status" and obj.pk in paused)])
@@ -146,9 +147,7 @@ class OrganizationMemberFormSet(ShownRowsFormSet):
         return saved
 
     def delete_existing(self, obj: t.Any, commit: bool = True) -> None:
-        """Only note the row: ``save_existing_objects`` removes all noted rows together."""
-        if commit:
-            self._removals[obj.pk] = self._loaded_pairs[obj.pk]
+        """Nothing to do: ``save_existing_objects`` already removed all ticked rows together."""
 
     def save_existing(self, form: t.Any, obj: t.Any, commit: bool = True) -> t.Any:
         """Save a row as the member page does, but leave a pause (only the status) for after the commit."""

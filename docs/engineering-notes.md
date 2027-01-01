@@ -354,9 +354,9 @@ nothing. The data-export task takes the same lock for the whole export.
   member rows (pk order), then calls `remove_member` for each, in the same order, which locks the `MembershipRecord`.
   The organization page also holds the organization lock. A member whose user or organization changed between the
   load and the lock is refused: its subscriptions are not locked, and a lock on them now would invert the order.
-  - The organization page removes the ticked rows after it saves the edited ones. It uses the stored user, because Django
-    copies the posted user into the instance of a ticked row too. Errors of a ticked row go in the `clean()` of the
-    formset: Django drops the errors of its form.
+  - The organization page removes the ticked rows before it saves the edited ones, so an edited row can take the user of a
+    removed one. It uses the stored user, because Django copies the posted user into the instance of a ticked row too.
+    Errors of a ticked row go in the `clean()` of the formset: Django drops the errors of its form.
   - The Stripe cancels run after the commit, one by one, in the request. See
     [membership-subscriptions](architecture/membership-subscriptions.md#service-layer) for what retries them.
 - A ban (`ban_existing_member`) and `remove_member` take the live subscriptions, then the member, then the
