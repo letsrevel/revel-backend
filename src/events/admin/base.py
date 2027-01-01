@@ -452,12 +452,20 @@ class OrganizationMemberForm(forms.ModelForm):  # type: ignore[type-arg]
         super().__init__(*args, **kwargs)
         # In the inline, Django adds ``organization`` after this and it is not editable there.
         self._guarded: list[str] = [name for name in ("user", "organization", "status", "tier") if name in self.fields]
+        if self.is_bound and (shown := self._shown()) is not None:
+            self.initial.update(shown)
         if self.instance._state.adding:
             return
         values = {name: getattr(self.instance, self._column(name)) for name in self._guarded}
         self.fields["shown"].initial = json.dumps(self._as_text(values))
-        if self.is_bound and (shown := self._shown()) is not None:
-            self.initial.update(shown)
+
+    def full_clean(self) -> None:
+        """An untouched inline row that another save removed must not block the page. Django does not write it."""
+        super().full_clean()
+        # Only an inline row posts an ``id``. Without its row, Django gives it a new instance.
+        removed = self.instance._state.adding and self.data.get(self.add_prefix("id"))
+        if removed and set(self.changed_data) <= {"id", "DELETE"}:
+            self.errors.clear()
 
     def _column(self, name: str) -> str:
         return t.cast(str, self._meta.model._meta.get_field(name).attname)

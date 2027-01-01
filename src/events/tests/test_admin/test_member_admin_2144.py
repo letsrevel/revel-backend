@@ -184,6 +184,43 @@ def test_organization_page_still_adds_a_member_and_deletes_a_stale_row(
     assert [m.user for m in members] == [nonmember_user]
 
 
+@pytest.mark.parametrize("then", ["untouched", "added again", "ticked for deletion"])
+def test_organization_page_ignores_a_row_that_was_removed(
+    admin: Client, organization_membership: OrganizationMember, then: str
+) -> None:
+    url = _url("organization", organization_membership)
+    data: dict[str, t.Any] = _parse(admin.get(url))
+    organization = organization_membership.organization
+    user = organization_membership.user
+    organization_membership.delete()
+    expected = []
+    if then == "added again":
+        expected = [OrganizationMember.objects.create(organization=organization, user=user, status=Status.PAUSED)]
+    if then == "ticked for deletion":
+        data["memberships-0-DELETE"] = "on"
+
+    response = admin.post(url, {**data, "name": "Renamed"})
+
+    assert response.status_code == 302, _errors(response)
+    assert Organization.objects.get(pk=organization.pk).name == "Renamed"
+    members = OrganizationMember.objects.filter(organization=organization)
+    assert [(m.pk, m.status) for m in members] == [(m.pk, Status.PAUSED) for m in expected]
+
+
+def test_organization_page_refuses_an_edit_of_a_row_that_was_removed(
+    admin: Client, organization_membership: OrganizationMember
+) -> None:
+    url = _url("organization", organization_membership)
+    data: dict[str, t.Any] = _parse(admin.get(url))
+    organization = organization_membership.organization
+    organization_membership.delete()
+
+    response = admin.post(url, {**data, "memberships-0-status": Status.PAUSED})
+
+    assert response.status_code == 200
+    assert not OrganizationMember.objects.filter(organization=organization).exists()
+
+
 def test_a_member_row_adds_one_hidden_input(admin: Client, organization_membership: OrganizationMember) -> None:
     """Django refuses a POST with over 1000 inputs, so a row has one hidden copy of its values."""
     data = _parse(admin.get(_url("organization", organization_membership)))

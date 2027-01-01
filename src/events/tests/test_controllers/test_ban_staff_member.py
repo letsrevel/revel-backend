@@ -11,6 +11,9 @@ from django.urls import reverse
 from accounts.models import RevelUser
 from events.models import Organization, OrganizationMember, OrganizationStaff, OrganizationToken
 from events.tests.access_helpers import call, client_for, give_ticket, make_event, make_free_tier, set_member_status
+from events.tests.test_admin.test_staff_permissions_admin_2136 import _parse, plain_static_storage
+
+__all__ = ["plain_static_storage"]
 
 pytestmark = pytest.mark.django_db
 
@@ -155,13 +158,7 @@ def test_a_ban_in_the_django_admin_removes_the_staff_role(
 ) -> None:
     client.force_login(superuser)
     url = reverse("admin:events_organizationmember_change", args=[staff_member.pk])
-    fields = {
-        "user": str(staff_member.user_id),
-        "organization": str(staff_member.organization_id),
-        "tier": str(staff_member.tier_id or ""),
-        "status": staff_member.status,
-    }
-    data = fields | {f"initial-{name}": value for name, value in fields.items()}
+    data = _parse(client.get(url))
 
     with CaptureQueriesContext(connection) as queries:
         response = client.post(url, {**data, "status": "banned"})
