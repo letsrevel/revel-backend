@@ -527,6 +527,11 @@ class OrganizationMemberInline(TabularInline):  # type: ignore[misc]
     autocomplete_fields = ["user", "tier"]
     fields = ["user", "shown", "status", "tier"]
 
+    def get_fields(self, request: HttpRequest, obj: t.Any = None) -> list[t.Any]:
+        """No ``shown`` for a view-only user: Unfold would draw a cell for it that has no column header."""
+        fields = list(super().get_fields(request, obj))
+        return fields if self.has_change_permission(request, obj) else [name for name in fields if name != "shown"]
+
 
 class EventSeriesInline(TabularInline):  # type: ignore[misc]
     model = models.EventSeries

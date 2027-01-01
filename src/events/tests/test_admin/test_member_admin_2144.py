@@ -1,6 +1,7 @@
 """An admin save keeps a member status or tier that changed after the page was opened (#2144)."""
 
 import json
+import re
 import threading
 import typing as t
 
@@ -217,7 +218,13 @@ def test_a_view_only_user_can_open_the_page(
     viewer.user_permissions.add(*Permission.objects.filter(content_type__app_label="events", codename__in=codenames))
     client.force_login(viewer)
 
-    assert client.get(_url(page, organization_membership)).status_code == 200
+    response = client.get(_url(page, organization_membership))
+
+    assert response.status_code == 200
+    if page == "organization":
+        # No cell for ``shown``: the row would not line up with the column headers.
+        assert "field-user" in response.content.decode()
+        assert not re.search(r"field-shown\b", response.content.decode())
 
 
 # ---- Locks ----
