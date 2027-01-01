@@ -5,7 +5,7 @@ that fails later reopens the payment, alerts staff, and leaves the subscription 
 """
 
 import typing as t
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
@@ -32,6 +32,7 @@ pytestmark = pytest.mark.django_db
 
 INTENT = "pi_member_1507"
 _FAILURE_REASON = "expired_or_canceled_card"
+LONG_AGO = datetime(2026, 1, 30, 12, 0, tzinfo=UTC)
 
 
 @pytest.fixture
@@ -505,3 +506,86 @@ class TestLateChargeEventAfterAFailure:
             with patch.object(stripe.Refund, "list", side_effect=list_refunds) as list_mock:
                 handle_event(_charge_refunded([_refund("re_m", 250, "pending")], "evt_l3", 0))
         list_mock.assert_called_once()
+
+
+class TestRefundDate:
+    """The revenue report puts a refund in a period by ``refunded_at``, so only new money may move it."""
+
+    @pytest.fixture
+    def refunded_at(
+        self, payment: MembershipPayment, django_capture_on_commit_callbacks: t.Any
+    ) -> t.Callable[[], t.Any]:
+        """Two partial refunds (2.50 and 3.00) that counted long ago. Returns a reader of the current date."""
+        refunds = [_refund("re_b", 300, "succeeded"), _refund("re_a", 250, "succeeded")]
+        _deliver(_charge_refunded(refunds, "evt_d1", 550), django_capture_on_commit_callbacks)
+        MembershipPayment.objects.filter(pk=payment.pk).update(refunded_at=LONG_AGO)
+        return lambda: MembershipPayment.objects.values_list("refunded_at", flat=True).get(pk=payment.pk)
+
+    @pytest.mark.parametrize("event_type", ["charge.refunded", "refund.updated"])
+    def test_an_event_that_changes_no_amount_keeps_the_date(
+        self,
+        payment: MembershipPayment,
+        refunded_at: t.Callable[[], t.Any],
+        django_capture_on_commit_callbacks: t.Any,
+        event_type: str,
+    ) -> None:
+        a, b = _refund("re_a", 250, "succeeded"), _refund("re_b", 300, "succeeded")
+        event = (
+            _charge_refunded([b, a], "evt_d2", 550)
+            if event_type == "charge.refunded"
+            else _refund_event(event_type, a, "evt_d2")
+        )
+
+        _deliver(event, django_capture_on_commit_callbacks, listed=[b, a])
+
+        assert refunded_at() == LONG_AGO
+
+        payment.refresh_from_db()
+        assert payment.refund_amount == Decimal("5.50")
+
+    def test_a_failed_refund_keeps_the_date_of_the_part_that_is_left(
+        self,
+        payment: MembershipPayment,
+        refunded_at: t.Callable[[], t.Any],
+        django_capture_on_commit_callbacks: t.Any,
+    ) -> None:
+        a, failed = _refund("re_a", 250, "succeeded"), _refund("re_b", 300, "failed", _FAILURE_REASON)
+
+        _deliver(
+            _refund_event("refund.failed", failed, "evt_d4"), django_capture_on_commit_callbacks, listed=[failed, a]
+        )
+
+        payment.refresh_from_db()
+        assert payment.refund_amount == Decimal("2.50")
+        assert refunded_at() == LONG_AGO
+
+    def test_a_reopened_full_refund_keeps_the_date_of_the_part_that_is_left(
+        self, payment: MembershipPayment, django_capture_on_commit_callbacks: t.Any
+    ) -> None:
+        a, b = _refund("re_a", 250, "succeeded"), _refund("re_b", 750, "succeeded")
+        _deliver(_charge_refunded([b, a], "evt_d5", 1000), django_capture_on_commit_callbacks)
+        MembershipPayment.objects.filter(pk=payment.pk).update(refunded_at=LONG_AGO)
+        failed = _refund("re_b", 750, "failed", _FAILURE_REASON)
+
+        _deliver(
+            _refund_event("refund.failed", failed, "evt_d6"), django_capture_on_commit_callbacks, listed=[failed, a]
+        )
+
+        payment.refresh_from_db()
+        assert payment.status == MembershipPayment.PaymentStatus.SUCCEEDED
+        assert (payment.refund_amount, payment.refunded_at) == (Decimal("2.50"), LONG_AGO)
+
+    def test_a_further_refund_moves_the_date(
+        self,
+        payment: MembershipPayment,
+        refunded_at: t.Callable[[], t.Any],
+        django_capture_on_commit_callbacks: t.Any,
+    ) -> None:
+        refunds = [_refund(f"re_{key}", cents, "succeeded") for key, cents in (("c", 100), ("b", 300), ("a", 250))]
+        before = timezone.now()
+
+        _deliver(_charge_refunded(refunds, "evt_d7", 650), django_capture_on_commit_callbacks)
+
+        payment.refresh_from_db()
+        assert payment.refund_amount == Decimal("6.50")
+        assert refunded_at() >= before

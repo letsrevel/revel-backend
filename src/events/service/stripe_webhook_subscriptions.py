@@ -336,13 +336,19 @@ class SubscriptionWebhookHandlersMixin:
         by design — netting a partial refund out of an already-issued platform
         fee invoice needs a credit note, which is a separate decision.
 
+        The date moves only when the refunded amount goes up, as for a sale record
+        (``sale_record_refunds.apply_membership_refunds``): the revenue report puts the refund in
+        a period by it.
+
         Args:
             membership_payment: The matched ledger row.
             amount_refunded: Cumulative succeeded refund amount, in minor units.
             refund_id: The Stripe refund id, from :meth:`_latest_refund_id`.
         """
-        membership_payment.refund_amount = from_stripe_amount(amount_refunded, membership_payment.currency)
-        membership_payment.refunded_at = timezone.now()
+        refunded = from_stripe_amount(amount_refunded, membership_payment.currency)
+        if refunded > (membership_payment.refund_amount or 0):
+            membership_payment.refunded_at = timezone.now()
+        membership_payment.refund_amount = refunded
         if refund_id:
             membership_payment.stripe_refund_id = refund_id
         membership_payment.save(

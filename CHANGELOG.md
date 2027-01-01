@@ -33,6 +33,9 @@ Release authors: a release that the previous release's code cannot run against n
   - The payment is no longer marked as refunded, and the live subscription is no longer cancelled.
   - Revel now always reads the current refunds from Stripe.
   - If Stripe does not answer, nothing changes until Stripe sends the event again.
+- A later Stripe event no longer moves the date of a partial refund of a membership payment (#2141).
+  - The date now moves only when the refunded amount goes up, so the refund stays in its period of the revenue report.
+  - Dates that are already stored do not change.
 
 ## [3.42.1] - 2027-01-01
 
