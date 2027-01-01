@@ -630,3 +630,29 @@ def test_an_edit_that_the_page_shown_again_leaves_out_is_not_lost_silently(
     assert STALE in again.content.decode()  # the left-out row is not on the page, so its own error is not visible
     event.refresh_from_db()
     assert event.name != "Renamed"
+
+
+def test_a_left_out_view_only_row_does_not_block_the_page(
+    client: Client,
+    revel_user_factory: t.Any,
+    event: models.Event,
+    ticket: models.Ticket,
+    nonmember_user: RevelUser,
+) -> None:
+    """Django does not validate the rows of a view-only inline and never writes them."""
+    models.Ticket.objects.create(event=event, tier=ticket.tier, user=nonmember_user, guest_name="Grace")
+    editor = revel_user_factory(is_staff=True)
+    codenames = ["view_event", "change_event", "view_ticket"]
+    editor.user_permissions.add(*Permission.objects.filter(content_type__app_label="events", codename__in=codenames))
+    client.force_login(editor)
+    url = _change_url(event)
+    data = _parse(client.get(url))
+    models.Ticket.objects.filter(pk=data["tickets-0-id"][0]).delete()
+
+    refused = client.post(url, {**data, "name": ""})
+    left = _parse(refused)
+    assert "tickets-1-id" not in left
+    response = client.post(url, {**left, "name": "Renamed"})
+
+    assert refused.status_code == 200
+    assert response.status_code == 302, _errors(response)
