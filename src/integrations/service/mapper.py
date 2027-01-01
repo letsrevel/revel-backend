@@ -314,7 +314,12 @@ def map_event(
                 no_capacity[tier.id] = hidden
             report.append(SyncReportEntry(scope="tier", tier_id=tier.id, tier_name=tier.name, code=code, detail=detail))
             continue
-        quantity = tier.total_quantity if tier.total_quantity is not None else event.effective_capacity
+        # The Revel checkout limits the whole event to its effective capacity (0 = unlimited), so a tier
+        # with its own quantity is not listed above it either (#2115).
+        capacity = event.effective_capacity
+        quantity = tier.total_quantity if tier.total_quantity is not None else capacity
+        if capacity and quantity is not None:
+            quantity = min(quantity, capacity)
         mapped.append(
             MappedTier(
                 tier=tier,
