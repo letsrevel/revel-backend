@@ -444,8 +444,27 @@ def test_a_new_duplicate_of_an_untouched_row_with_a_deleted_link_is_a_form_error
     response = admin.post(url, data)
 
     assert response.status_code == 200
-    assert _errors(response)
+    one_to_one = name == "org_questionnaire"  # its form finds the stored row before the formset compares the rows
+    assert ("already exists" if one_to_one else "Please correct the duplicate values below.") in _errors(response)
+    assert "Select a valid choice" not in _errors(response)
     assert type(obj).objects.count() == 1
+
+
+def test_two_untouched_rows_with_an_invalid_unique_value_are_not_duplicates(
+    admin: Client, organization: models.Organization
+) -> None:
+    """Without the invalid slugs, Django would compare only the organization of the two rows."""
+    for name in ("One", "Two"):
+        row = models.Venue.objects.create(organization=organization, name=name)
+        _set(row, slug=f"not a slug {name}")
+    url = _change_url(organization)
+    data: dict[str, t.Any] = _parse(admin.get(url))
+
+    response = admin.post(url, {**data, "name": "Renamed"})
+
+    assert response.status_code == 302, _errors(response)
+    organization.refresh_from_db()
+    assert organization.name == "Renamed"
 
 
 @pytest.mark.parametrize("forged", [False, True])
