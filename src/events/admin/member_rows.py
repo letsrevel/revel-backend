@@ -97,7 +97,8 @@ class OrganizationMemberFormSet(ShownRowsFormSet):
     def full_clean(self) -> None:
         """Lock the live subscriptions of all edited rows, then the rows in pk order, before any form compares."""
         if self.is_bound:
-            edited = [form for form in self.initial_forms if form.has_changed()]
+            # The form of a user who may delete but not change a member says "not changed", also for a ticked row.
+            edited = [f for f in self.initial_forms if f.has_changed() or (self.can_delete and f["DELETE"].data)]
             # Before the forms are cleaned: then the instance gets the posted user, also in a ticked row.
             self._loaded_pairs = {f.instance.pk: (f.instance.user_id, f.instance.organization_id) for f in edited}
             member_status.lock_row_subscriptions(

@@ -1,6 +1,7 @@
 """Deleting a member in the admin ends the live subscriptions, as ``remove_member`` does (#2152)."""
 
 import json
+import re
 import typing as t
 from unittest import mock
 from uuid import uuid4
@@ -8,6 +9,7 @@ from uuid import uuid4
 import pytest
 import stripe
 from django.contrib.admin.models import LogEntry
+from django.contrib.auth.models import Permission
 from django.db import connection
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
@@ -261,6 +263,68 @@ def test_a_move_between_the_load_and_the_lock_is_refused(
     assert not cancel.called
 
 
+def test_a_ticked_row_that_moves_between_the_load_and_the_lock_is_refused(
+    admin: Client,
+    organization_membership: OrganizationMember,
+    online_subscription: MembershipSubscription,
+    nonmember_user: RevelUser,
+    django_capture_on_commit_callbacks: t.Any,
+) -> None:
+    """The page shows the new user, the forms load the old one: the subscriptions of the new user are not locked."""
+    other = _subscribe(online_subscription.organization, nonmember_user, online_subscription.plan.tier, 3)
+    url, data = _post_delete(admin, "inline", [organization_membership])
+    data["memberships-SHOWN"] = data["memberships-SHOWN"][0].replace(
+        str(organization_membership.user_id), str(nonmember_user.pk)
+    )
+    lock = member_status.lock_row_subscriptions
+
+    def move_then_lock(rows: t.Iterable[tuple[t.Any, t.Any]]) -> None:
+        pairs = list(rows)  # read from the loaded forms
+        _store(organization_membership, user=nonmember_user)
+        lock(pairs)
+
+    with mock.patch.object(member_status, "lock_row_subscriptions", side_effect=move_then_lock):
+        with mock.patch("stripe.Subscription.cancel") as cancel:
+            with django_capture_on_commit_callbacks(execute=True):
+                response = admin.post(url, data)
+
+    assert response.status_code == 200
+    assert str(STALE_VALUE_MESSAGE) in response.content.decode()
+    assert _exists(organization_membership)
+    assert (_status(online_subscription), _status(other)) == (SubStatus.ACTIVE, SubStatus.ACTIVE)
+    assert not cancel.called
+
+
+@pytest.mark.parametrize("moved", [False, True])
+def test_a_user_who_may_delete_but_not_change_members_can_delete_a_row(
+    client: Client,
+    revel_user_factory: t.Any,
+    organization_membership: OrganizationMember,
+    online_subscription: MembershipSubscription,
+    nonmember_user: RevelUser,
+    django_capture_on_commit_callbacks: t.Any,
+    moved: bool,
+) -> None:
+    """Django says that no row changed for such a user, also when a row is ticked."""
+    user = revel_user_factory(is_staff=True)
+    names = ["view_organization", "change_organization", "view_organizationmember", "delete_organizationmember"]
+    user.user_permissions.add(*Permission.objects.filter(content_type__app_label="events", codename__in=names))
+    client.force_login(user)
+    url = _url("organization", organization_membership)
+    data: dict[str, t.Any] = {**_parse(client.get(url)), "memberships-0-DELETE": "on"}
+    if moved:
+        _store(organization_membership, user=nonmember_user)
+
+    with mock.patch("stripe.Subscription.cancel") as cancel:
+        with django_capture_on_commit_callbacks(execute=True):
+            response = client.post(url, data)
+
+    assert response.status_code == (200 if moved else 302)
+    assert _exists(organization_membership) == moved
+    assert _status(online_subscription) == (SubStatus.ACTIVE if moved else SubStatus.CANCELLED)
+    assert cancel.called != moved
+
+
 @pytest.mark.parametrize("path", PATHS)
 def test_a_delete_locks_the_subscriptions_then_the_members_then_the_record(
     admin: Client,
@@ -270,7 +334,7 @@ def test_a_delete_locks_the_subscriptions_then_the_members_then_the_record(
     path: Path,
 ) -> None:
     members = [organization_membership]
-    if path == "bulk":
+    if path != "delete page":
         members.append(second[0])
     url, data = _post_delete(admin, path, members)
 
@@ -287,7 +351,8 @@ def test_a_delete_locks_the_subscriptions_then_the_members_then_the_record(
     first = locks[subscription_lock].replace("-", "")
     assert "ORDER BY" in first
     assert all(member.user_id.hex in first for member in members)
-    assert "ORDER BY" in locks[member_lock]
+    # By pk: the model orders by ``created_at``, which two deletes of other selections do not share.
+    assert re.search(r'ORDER BY ("events_organizationmember"."id"|1) ASC FOR UPDATE', locks[member_lock])
 
 
 def test_a_failed_removal_rolls_back_the_whole_bulk(
