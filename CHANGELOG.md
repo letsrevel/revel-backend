@@ -66,8 +66,9 @@ Release authors: a release that the previous release's code cannot run against n
   - A digest can go out twice only if the job stops in the moment between the send and the save of its record.
   - An error in the digest of one user no longer stops the digests of the other users.
   - A change of the digest settings, or an unsubscribe, while the job runs is respected.
-  - If you move the send time to a time that is past but later than your last digest run, the next run sends a digest with the new notifications.
-  - The same can happen when you change from a weekly to a daily or hourly digest.
+  - If you move the send time to a time that is past but later than your last digest run, the next run sends one digest with the new notifications, outside the usual send time.
+  - A change from a weekly to a daily or hourly digest can also send one digest outside the usual send time.
+  - That digest holds the notifications since the last weekly digest, which were lost before.
   - The digest job starts to track each user at its first run after this release, so a digest that was missed before that run is not sent late.
 
 ## [3.42.1] - 2027-01-01

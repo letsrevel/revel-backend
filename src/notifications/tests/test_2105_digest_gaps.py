@@ -107,6 +107,7 @@ class TestInterruptedSweep:
             _sweep(MONDAY_9)
         send.assert_not_called()
         assert _email_deliveries(regular_user) == 0
+        assert _last_digest_at(regular_user) == MONDAY_9 - timedelta(days=1)
 
         assert [_sweep(MONDAY_9 + timedelta(hours=n)) for n in (1, 2, 24)] == [1, 0, 0]
         assert send.call_count == 1
@@ -202,7 +203,7 @@ class TestSlot:
         _digest_user(regular_user, Frequency.DAILY)
         for days in range(1, 31):
             _notify(regular_user, MONDAY_9 - timedelta(days=days, minutes=-1), f"<{days} days>")
-        assert _sweep(MONDAY_9) == 1
+        assert [_sweep(MONDAY_9 + timedelta(hours=n)) for n in range(3)] == [1, 0, 0]
         assert [f"<{days} days>" in _bodies(send)[0] for days in (1, 2, 3, 30)] == [True, False, False, False]
 
     @pytest.mark.parametrize("frequency", [Frequency.DAILY, Frequency.WEEKLY])
@@ -245,6 +246,26 @@ class TestSlot:
         _sweep(MONDAY_9)
         _notify(regular_user, MONDAY_9 - timedelta(minutes=1), "Slow transaction")
         assert _sweep(MONDAY_9 + timedelta(hours=1)) == 1
+
+    def test_a_sweep_writes_only_the_rows_that_need_it(
+        self, send: MagicMock, regular_user: RevelUser, member_user: RevelUser
+    ) -> None:
+        """Postgres gives a row a new ``ctid`` on every update, also when no value changes."""
+        _digest_user(regular_user, Frequency.DAILY)
+        _digest_user(member_user, Frequency.IMMEDIATE)
+
+        def versions() -> list[t.Any]:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT user_id, ctid::text FROM notifications_notificationpreference ORDER BY 1")
+                return list(cursor.fetchall())
+
+        before_first = dict(versions())
+        _sweep(MONDAY_9)
+        after_first = versions()
+        assert dict(after_first)[member_user.pk] == before_first[member_user.pk]
+        assert dict(after_first)[regular_user.pk] != before_first[regular_user.pk]
+        _sweep(MONDAY_9 + timedelta(hours=1))
+        assert versions() == after_first
 
     def test_early_stop_still_marks_the_users_with_nothing_to_send(
         self, send: MagicMock, regular_user: RevelUser, member_user: RevelUser
