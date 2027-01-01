@@ -166,8 +166,8 @@ class TestNotificationThatCannotBeRendered:
     def _markdown_fails_for_one_body(self) -> t.Iterator[None]:
 
         def fail_for_one(value: str) -> str:
-            if value == "broken":
-                raise ValueError("Secret title")  # an exception can quote the content
+            if value.startswith("Secret"):
+                raise ValueError(value)  # an exception can quote the content
             return markdown(value)
 
         with patch("notifications.service.digest.markdown", side_effect=fail_for_one):
@@ -175,7 +175,7 @@ class TestNotificationThatCannotBeRendered:
 
     @staticmethod
     def _break(notification: Notification, how: str) -> None:
-        change: dict[str, t.Any] = {"context": ["not a dict"]} if how == "context" else {"body": "broken"}
+        change: dict[str, t.Any] = {"context": ["not a dict"]} if how == "context" else {"body": "Secret body"}
         Notification.objects.filter(pk=notification.pk).update(**change)
 
     @pytest.mark.parametrize("how", ["context", "body"])
@@ -197,6 +197,7 @@ class TestNotificationThatCannotBeRendered:
         assert logged["notification_id"] == str(bad.pk)
         assert logged["notification_type"] == NotificationType.EVENT_OPEN
         assert "Secret title" not in str(logged)
+        assert "Secret body" not in str(logged)
         bad.refresh_from_db()
         assert bad.read_at is None
 
