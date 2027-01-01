@@ -167,7 +167,7 @@ class TestNotificationThatCannotBeRendered:
 
         def fail_for_one(value: str) -> str:
             if value == "broken":
-                raise ValueError
+                raise ValueError("Secret title")  # an exception can quote the content
             return markdown(value)
 
         with patch("notifications.service.digest.markdown", side_effect=fail_for_one):
