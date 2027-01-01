@@ -311,7 +311,9 @@ def test_two_sweeps_at_the_same_time_send_one_digest(regular_user: RevelUser) ->
     real = digest.send_due_digest
 
     def publish(**_: t.Any) -> None:
-        Notification.objects.create(user=regular_user, notification_type=NotificationType.EVENT_OPEN, title="New")
+        Notification.objects.create(
+            user=regular_user, notification_type=NotificationType.EVENT_OPEN, context={"k": "v"}, title="New"
+        )
         publishing.set()
         assert second_has_read.wait(20)
         sleep(0.5)  # the second sweep is now at the lock
