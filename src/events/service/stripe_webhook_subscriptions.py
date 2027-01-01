@@ -316,9 +316,8 @@ class SubscriptionWebhookHandlersMixin:
         """Return the id of the newest refund in ``refunds``, or ``""`` if there is none.
 
         Stripe returns refunds newest-first, so the head is the refund the delivery is about.
-        ``refunds`` comes from ``_resolve_refunds`` (on the host handler). At our pinned API version
-        the ``charge.refunded`` payload does not embed the refunds list, so it is fetched outbound
-        with the connected-account header. That fetch runs while this member's row lock is held, the
+        ``refunds`` comes from ``_resolve_refunds`` (on the host handler), which fetches the list
+        from Stripe with the connected-account header. That fetch runs while this member's row lock is held, the
         documented single-member-blast-radius trade for the subscription webhook paths. A Stripe
         failure propagates, so Stripe redelivers the event.
         """
@@ -395,8 +394,8 @@ class SubscriptionWebhookHandlersMixin:
 
         if succeeded_cents > 0:
             if not may_reopen and membership_payment.refund_amount is not None:
-                # An embedded ``charge.refunded`` payload (old unpinned endpoints) can be older than the
-                # recorded amount. Only a failure event may lower the amount.
+                # Stripe can list a failure before its event arrives. Only the failure event may lower the
+                # amount, because it also alerts the staff.
                 succeeded_cents = max(
                     succeeded_cents, to_stripe_amount(membership_payment.refund_amount, membership_payment.currency)
                 )
@@ -430,6 +429,9 @@ class SubscriptionWebhookHandlersMixin:
         cancel the subscription: that cancel cannot be undone. The ``refund.updated`` event applies
         the refund when it succeeds (:meth:`_handle_subscription_refund_object`).
 
+        The refunds are always read from Stripe, under the row lock that the caller holds. The event can
+        arrive after a refund failed, and its own list still says ``succeeded``.
+
         Idempotent on already-REFUNDED rows. ``charge.refunded`` fires for both
         partial and full refunds, but only a fully refunded charge flips the
         MembershipPayment to REFUNDED and triggers the auto-cancel path; a
@@ -447,10 +449,10 @@ class SubscriptionWebhookHandlersMixin:
         charge_data = event.data.object
         amount = charge_data.get("amount")
         amount_refunded = charge_data.get("amount_refunded")
-        # Resolved once, before either branch writes: it may be an outbound call
-        # (see _latest_refund_id), so a Stripe failure aborts the delivery before
-        # the ledger is touched rather than between two writes.
-        refunds = self._resolve_refunds(charge_data)
+        # Only the id, so the list comes from Stripe: a charge with its own list (an endpoint without a pinned
+        # version) can be older than a failure that is already applied (#2141). Read before any write, so a
+        # Stripe failure aborts the delivery with the ledger untouched.
+        refunds = self._resolve_refunds({"id": charge_data.get("id")})
         if amount_refunded is None:
             # Nothing to record, and ``from_stripe_amount(None, ...)`` would
             # TypeError into a 500 — which rolls the dedup row back and puts

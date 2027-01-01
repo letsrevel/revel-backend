@@ -9,6 +9,12 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Fixed
+
+- A late Stripe event no longer counts a failed refund of a membership payment again (#2141).
+  - The payment is no longer marked as refunded, and the live subscription is no longer cancelled.
+  - Revel now always reads the current refunds from Stripe. If Stripe does not answer, nothing changes until Stripe sends the event again.
+
 ## [3.42.1] - 2027-01-01
 
 ### Fixed
