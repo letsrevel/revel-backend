@@ -35,6 +35,7 @@ from events.admin.base import (
     LockStaffRowsMixin,
     MembershipTierInline,
     OrganizationLinkMixin,
+    OrganizationMemberForm,
     OrganizationMemberInline,
     OrganizationQuestionnaireInline,
     OrganizationStaffInline,
@@ -797,6 +798,8 @@ class OrganizationStaffAdmin(LockStaffRowsMixin, ModelAdmin, UserLinkMixin, Orga
 @admin.register(models.OrganizationMember)
 class OrganizationMemberAdmin(ModelAdmin, UserLinkMixin, OrganizationLinkMixin):  # type: ignore[misc]
     """Admin for OrganizationMember model."""
+
+    form = OrganizationMemberForm
 
     list_display = ["__str__", "user_link", "organization_link", "status", "tier_name", "created_at"]
     list_select_related = ["user", "organization", "tier"]

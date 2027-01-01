@@ -1,0 +1,274 @@
+"""An admin save keeps a member status or tier that changed after the page was opened (#2144)."""
+
+import json
+import threading
+import typing as t
+
+import pytest
+from django.db import connection, transaction
+from django.test import Client
+from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
+
+from accounts.models import RevelUser
+from events.models import (
+    MembershipSubscription,
+    MembershipSubscriptionPlan,
+    MembershipTier,
+    Organization,
+    OrganizationMember,
+)
+from events.tests.test_admin.test_staff_permissions_admin_2136 import (
+    STALE,
+    _errors,
+    _parse,
+    _wait_for_a_blocked_query,
+    admin,
+    plain_static_storage,
+)
+
+__all__ = ["admin", "plain_static_storage"]
+
+pytestmark = pytest.mark.django_db
+
+Status = OrganizationMember.MembershipStatus
+Page = t.Literal["organization", "member"]
+PAGES: list[Page] = ["organization", "member"]
+MEMBER_TABLE = 'FROM "events_organizationmember"'
+
+
+def _url(page: Page, member: OrganizationMember) -> str:
+    if page == "organization":
+        return reverse("admin:events_organization_change", args=[member.organization_id])
+    return reverse("admin:events_organizationmember_change", args=[member.pk])
+
+
+def _field(page: Page, name: str, row: int = 0) -> str:
+    return f"memberships-{row}-{name}" if page == "organization" else name
+
+
+def _store(member: OrganizationMember, **values: t.Any) -> None:
+    """Another save changes the stored member."""
+    OrganizationMember.objects.filter(pk=member.pk).update(**values)
+
+
+def _stored(member: OrganizationMember) -> tuple[str, t.Any]:
+    return OrganizationMember.objects.values_list("status", "tier_id").get(pk=member.pk)
+
+
+def _row_of(data: dict[str, t.Any], member: OrganizationMember) -> int:
+    return next(
+        i for i in range(int(data["memberships-TOTAL_FORMS"][0])) if data[f"memberships-{i}-id"] == [str(member.pk)]
+    )
+
+
+@pytest.fixture
+def tier(organization: Organization) -> MembershipTier:
+    return MembershipTier.objects.create(organization=organization, name="Gold")
+
+
+@pytest.fixture
+def subscription(organization_membership: OrganizationMember, tier: MembershipTier) -> MembershipSubscription:
+    """A live subscription of the member: a member save must not lock it."""
+    plan = MembershipSubscriptionPlan.objects.create(tier=tier, name="Monthly", price=10, currency="EUR")
+    return MembershipSubscription.objects.create(
+        user=organization_membership.user,
+        plan=plan,
+        organization=organization_membership.organization,
+        status=MembershipSubscription.SubscriptionStatus.ACTIVE,
+    )
+
+
+def test_organization_page_does_not_write_an_untouched_row(
+    admin: Client, organization_membership: OrganizationMember, tier: MembershipTier
+) -> None:
+    url = _url("organization", organization_membership)
+    data = _parse(admin.get(url))
+    _store(organization_membership, status=Status.CANCELLED, tier=tier)
+
+    response = admin.post(url, {**data, "name": "Renamed"})
+
+    assert response.status_code == 302, _errors(response)
+    assert Organization.objects.get(pk=organization_membership.organization_id).name == "Renamed"
+    assert _stored(organization_membership) == (Status.CANCELLED, tier.pk)
+
+
+def test_member_page_refuses_an_unedited_save_with_old_values(
+    admin: Client, organization_membership: OrganizationMember
+) -> None:
+    url = _url("member", organization_membership)
+    data = _parse(admin.get(url))
+    _store(organization_membership, status=Status.CANCELLED)
+
+    response = admin.post(url, data)
+
+    assert response.status_code == 200
+    assert STALE in _errors_of(response, "member")
+    assert _stored(organization_membership) == (Status.CANCELLED, None)
+
+
+def _errors_of(response: t.Any, page: Page) -> str:
+    if page == "organization":
+        return _errors(response)
+    return str(response.context["adminform"].form.errors)
+
+
+@pytest.mark.parametrize("page", PAGES)
+def test_an_edited_row_with_old_values_is_refused(
+    admin: Client, organization_membership: OrganizationMember, tier: MembershipTier, page: Page
+) -> None:
+    url = _url(page, organization_membership)
+    data = _parse(admin.get(url))
+    _store(organization_membership, tier=tier)
+    data[_field(page, "status")] = [Status.PAUSED]
+
+    response = admin.post(url, data)
+
+    assert response.status_code == 200
+    assert STALE in _errors_of(response, page)
+    assert _stored(organization_membership) == (Status.ACTIVE, tier.pk)
+
+    # The page that is shown again keeps the first shown values: a second save without a reload is refused too.
+    again = _parse(response)
+    assert again[_field(page, "shown")] == data[_field(page, "shown")]
+    assert admin.post(url, again).status_code == 200
+    assert _stored(organization_membership) == (Status.ACTIVE, tier.pk)
+
+
+@pytest.mark.parametrize("page", PAGES)
+@pytest.mark.parametrize("shown", [None, "not json", "[]", "{}"])
+def test_an_edited_row_without_a_valid_shown_value_is_refused(
+    admin: Client, organization_membership: OrganizationMember, page: Page, shown: str | None
+) -> None:
+    url = _url(page, organization_membership)
+    data: dict[str, t.Any] = {**_parse(admin.get(url)), _field(page, "status"): Status.PAUSED}
+    del data[_field(page, "shown")]
+    if shown is not None:
+        data[_field(page, "shown")] = shown
+
+    response = admin.post(url, data)
+
+    assert response.status_code == 200
+    assert STALE in _errors_of(response, page)
+    assert _stored(organization_membership) == (Status.ACTIVE, None)
+
+
+@pytest.mark.parametrize("page", PAGES)
+def test_an_edit_of_the_current_values_is_saved(
+    admin: Client, organization_membership: OrganizationMember, tier: MembershipTier, page: Page
+) -> None:
+    url = _url(page, organization_membership)
+    data: dict[str, t.Any] = _parse(admin.get(url))
+    data[_field(page, "tier")] = str(tier.pk)
+
+    response = admin.post(url, data)
+
+    assert response.status_code == 302, _errors(response)
+    assert _stored(organization_membership) == (Status.ACTIVE, tier.pk)
+
+
+def test_organization_page_still_adds_a_member_and_deletes_a_stale_row(
+    admin: Client, organization_membership: OrganizationMember, nonmember_user: RevelUser
+) -> None:
+    url = _url("organization", organization_membership)
+    data: dict[str, t.Any] = _parse(admin.get(url))
+    _store(organization_membership, status=Status.CANCELLED)
+    new = {"memberships-1-user": str(nonmember_user.pk), "memberships-1-status": Status.ACTIVE}
+
+    response = admin.post(url, {**data, **new, "memberships-0-DELETE": "on"})
+
+    assert response.status_code == 302, _errors(response)
+    members = OrganizationMember.objects.filter(organization=organization_membership.organization)
+    assert [m.user for m in members] == [nonmember_user]
+
+
+def test_a_member_row_adds_one_hidden_input(admin: Client, organization_membership: OrganizationMember) -> None:
+    """Django refuses a POST with over 1000 inputs, so a row has one hidden copy of its values."""
+    data = _parse(admin.get(_url("organization", organization_membership)))
+    row = {k.removeprefix("memberships-0-") for k in data if k.startswith("memberships-0-")}
+
+    # ``tier`` has no selected option here, so the parser does not list it.
+    assert row == {"id", "organization", "user", "status", "shown"}
+    assert set(json.loads(data["memberships-0-shown"][0])) == {"user", "status", "tier"}
+
+
+# ---- Locks ----
+
+
+def _locks(ctx: CaptureQueriesContext) -> list[str]:
+    return [q["sql"] for q in ctx.captured_queries if "UPDATE" in q["sql"] and "FOR " in q["sql"]]
+
+
+@pytest.mark.parametrize("page", PAGES)
+def test_a_ban_locks_the_organization_before_the_member_and_no_subscription(
+    admin: Client,
+    organization_membership: OrganizationMember,
+    subscription: MembershipSubscription,
+    tier: MembershipTier,
+    page: Page,
+) -> None:
+    url = _url(page, organization_membership)
+    data: dict[str, t.Any] = _parse(admin.get(url))
+    data[_field(page, "status")] = Status.BANNED
+    data[_field(page, "tier")] = str(tier.pk)
+
+    with CaptureQueriesContext(connection) as ctx:
+        response = admin.post(url, data)
+
+    assert response.status_code == 302, _errors(response)
+    locks = _locks(ctx)
+    organization_lock = next(i for i, sql in enumerate(locks) if 'FROM "events_organization" ' in sql)
+    assert organization_lock < next(i for i, sql in enumerate(locks) if MEMBER_TABLE in sql)
+    assert not [sql for sql in locks if "events_membershipsubscription" in sql]
+
+
+def test_organization_page_locks_only_the_edited_rows_in_pk_order(
+    admin: Client, organization: Organization, revel_user_factory: t.Any
+) -> None:
+    members = [OrganizationMember.objects.create(organization=organization, user=revel_user_factory()) for _ in range(3)]
+    url = _url("organization", members[0])
+    data: dict[str, t.Any] = _parse(admin.get(url))
+    for member in members[:2]:
+        data[f"memberships-{_row_of(data, member)}-status"] = Status.PAUSED
+
+    with CaptureQueriesContext(connection) as ctx:
+        response = admin.post(url, data)
+
+    assert response.status_code == 302, _errors(response)
+    first = next(sql for sql in _locks(ctx) if MEMBER_TABLE in sql)
+    assert 'ORDER BY 1 ASC FOR UPDATE' in first
+    assert {m for m in members if m.pk.hex in first.replace("-", "")} == set(members[:2])
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("page", PAGES)
+def test_a_save_waits_for_a_status_change_that_is_not_committed(
+    admin: Client, organization_membership: OrganizationMember, tier: MembershipTier, page: Page
+) -> None:
+    """``transaction=True``: two connections must see each other's commits and wait for each other's locks."""
+    url = _url(page, organization_membership)
+    data: dict[str, t.Any] = _parse(admin.get(url))
+    data[_field(page, "tier")] = str(tier.pk)
+    changed = threading.Event()
+    waited: list[bool] = []
+
+    def cancel() -> None:
+        try:
+            with transaction.atomic():
+                OrganizationMember.objects.select_for_update().get(pk=organization_membership.pk)
+                _store(organization_membership, status=Status.CANCELLED)
+                changed.set()
+                waited.append(_wait_for_a_blocked_query())
+        finally:
+            changed.set()
+            connection.close()
+
+    thread = threading.Thread(target=cancel)
+    thread.start()
+    assert changed.wait(10)
+    response = admin.post(url, data)
+    thread.join(20)
+
+    assert waited == [True]
+    assert STALE in _errors_of(response, page)
+    assert _stored(organization_membership) == (Status.CANCELLED, None)
