@@ -225,7 +225,9 @@ def test_a_ban_locks_the_organization_before_the_member_and_no_subscription(
 def test_organization_page_locks_only_the_edited_rows_in_pk_order(
     admin: Client, organization: Organization, revel_user_factory: t.Any
 ) -> None:
-    members = [OrganizationMember.objects.create(organization=organization, user=revel_user_factory()) for _ in range(3)]
+    members = [
+        OrganizationMember.objects.create(organization=organization, user=revel_user_factory()) for _ in range(3)
+    ]
     url = _url("organization", members[0])
     data: dict[str, t.Any] = _parse(admin.get(url))
     for member in members[:2]:
@@ -236,7 +238,7 @@ def test_organization_page_locks_only_the_edited_rows_in_pk_order(
 
     assert response.status_code == 302, _errors(response)
     first = next(sql for sql in _locks(ctx) if MEMBER_TABLE in sql)
-    assert 'ORDER BY 1 ASC FOR UPDATE' in first
+    assert "ORDER BY 1 ASC FOR UPDATE" in first
     assert {m for m in members if m.pk.hex in first.replace("-", "")} == set(members[:2])
 
 

@@ -451,7 +451,7 @@ class OrganizationMemberForm(forms.ModelForm):  # type: ignore[type-arg]
         """Render the shown values, and compare a bound form with them."""
         super().__init__(*args, **kwargs)
         # In the inline, Django adds ``organization`` after this and it is not editable there.
-        self._guarded = [name for name in ("user", "organization", "status", "tier") if name in self.fields]
+        self._guarded: list[str] = [name for name in ("user", "organization", "status", "tier") if name in self.fields]
         if self.instance._state.adding:
             return
         values = {name: getattr(self.instance, self._column(name)) for name in self._guarded}
@@ -460,7 +460,7 @@ class OrganizationMemberForm(forms.ModelForm):  # type: ignore[type-arg]
             self.initial.update(shown)
 
     def _column(self, name: str) -> str:
-        return t.cast(str, self._meta.model._meta.get_field(name).attname)  # type: ignore[union-attr]
+        return t.cast(str, self._meta.model._meta.get_field(name).attname)
 
     def _as_text(self, values: dict[str, t.Any]) -> dict[str, str]:
         return {name: "" if value is None else str(value) for name, value in values.items()}
