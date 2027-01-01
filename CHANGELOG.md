@@ -34,7 +34,8 @@ Release authors: a release that the previous release's code cannot run against n
 - Migration `events/0191_delete_expired_sale_records_periodic_task` adds the daily task that deletes old records.
 - After a rollback to the previous release, a deletion keeps only the platform fee of a sale.
   - Those sales do not come back.
-- After a rollback to the previous release, a right that a saved event permission leaves out is denied for that event (#2137).
+- After a rollback to the previous release, saved event permissions that name only some rights deny all the others for that event (#2137).
+  - An event without any named right is not affected.
   - The general permissions of the staff member decide again after the next upgrade.
 - The website can hide an event action that the API allows, until its own update for #2137 is deployed.
   - Deploy the backend first.
@@ -43,7 +44,9 @@ Release authors: a release that the previous release's code cannot run against n
 
 - A save in the Django admin no longer overwrites staff permissions that changed at the same time (#2136).
   - The organization page always keeps the stored per-event permissions.
-  - If the permissions changed after the page was opened, the save shows an error and asks for a reload.
+  - On the organization page, an edited staff row is refused if its general permissions changed after the page was opened.
+  - The staff page refuses a save if any of the permissions changed after the page was opened.
+  - The error asks for a reload of the page.
 - A staff member's permissions for one event change only the rights that they name (#2137).
   - A right that is left out now follows the general permissions of the staff member, not a standard value.
   - The API returns only the rights that are named for the event.
