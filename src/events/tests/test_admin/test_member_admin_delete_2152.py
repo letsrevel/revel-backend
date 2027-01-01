@@ -1,0 +1,340 @@
+"""Deleting a member in the admin ends the live subscriptions, as ``remove_member`` does (#2152)."""
+
+import json
+import typing as t
+from unittest import mock
+from uuid import uuid4
+
+import pytest
+import stripe
+from django.contrib.admin.models import LogEntry
+from django.db import connection
+from django.test import Client
+from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
+
+from accounts.models import RevelUser
+from events.admin import member_status
+from events.admin.row_guard import STALE_VALUE_MESSAGE
+from events.models import (
+    MembershipRecord,
+    MembershipSubscription,
+    Organization,
+    OrganizationMember,
+    OrganizationStaff,
+)
+from events.service import organization_service
+from events.tests.test_admin.test_member_admin_2144 import (
+    MEMBER_TABLE,
+    _locks,
+    _row_of,
+    _store,
+    _url,
+)
+from events.tests.test_admin.test_member_admin_subscriptions_2151 import (
+    SUBSCRIPTION_TABLE,
+    SubStatus,
+    _messages,
+    _subscribe,
+    online_subscription,
+    second,
+)
+from events.tests.test_admin.test_staff_permissions_admin_2136 import _errors, _parse, admin, plain_static_storage
+
+__all__ = ["admin", "online_subscription", "plain_static_storage", "second"]
+
+pytestmark = pytest.mark.django_db
+
+Status = OrganizationMember.MembershipStatus
+Path = t.Literal["delete page", "inline", "bulk"]
+PATHS: list[Path] = ["delete page", "inline", "bulk"]
+RECORD_TABLE = 'FROM "events_membershiprecord"'
+
+
+def _post_delete(admin: Client, path: Path, members: list[OrganizationMember]) -> tuple[str, dict[str, t.Any]]:
+    """The URL and the data of the POST that deletes ``members``. The delete page takes one member."""
+    if path == "delete page":
+        (member,) = members
+        return reverse("admin:events_organizationmember_delete", args=[member.pk]), {"post": "yes"}
+    if path == "bulk":
+        url = reverse("admin:events_organizationmember_changelist")
+        selected = [str(member.pk) for member in members]
+        return url, {"action": "delete_selected", "_selected_action": selected, "post": "yes"}
+    url = _url("organization", members[0])
+    data: dict[str, t.Any] = _parse(admin.get(url))
+    for member in members:
+        data[f"memberships-{_row_of(data, member)}-DELETE"] = "on"
+    return url, data
+
+
+def _exists(member: OrganizationMember) -> bool:
+    return OrganizationMember.objects.filter(pk=member.pk).exists()
+
+
+def _status(subscription: MembershipSubscription) -> str:
+    subscription.refresh_from_db()
+    return subscription.status
+
+
+def _record(member: OrganizationMember) -> tuple[bool, str | None]:
+    record = MembershipRecord.objects.get(organization_id=member.organization_id, user_id=member.user_id)
+    return record.valid_until is not None, record.ended_reason
+
+
+def _cancelled_ids(cancel: mock.MagicMock) -> list[str]:
+    return sorted(call.args[0] for call in cancel.call_args_list)
+
+
+@pytest.mark.parametrize("path", PATHS)
+def test_a_delete_ends_the_subscription_and_closes_the_record(
+    admin: Client,
+    organization_membership: OrganizationMember,
+    online_subscription: MembershipSubscription,
+    second: tuple[OrganizationMember, MembershipSubscription],
+    django_capture_on_commit_callbacks: t.Any,
+    path: Path,
+) -> None:
+    pairs = [(organization_membership, online_subscription)]
+    if path == "bulk":
+        pairs.append(second)
+    url, data = _post_delete(admin, path, [member for member, _ in pairs])
+    assert _record(organization_membership) == (False, None)
+
+    with mock.patch("stripe.Subscription.cancel") as cancel:
+        with django_capture_on_commit_callbacks(execute=True):
+            response = admin.post(url, data)
+
+    assert response.status_code == 302, _errors(response)
+    for member, subscription in pairs:
+        assert not _exists(member)
+        assert _status(subscription) == SubStatus.CANCELLED
+        assert _record(member) == (True, MembershipRecord.EndedReason.REMOVED)
+    assert _cancelled_ids(cancel) == sorted(str(subscription.stripe_subscription_id) for _, subscription in pairs)
+
+
+@pytest.mark.parametrize("role", ["owner", "staff"])
+@pytest.mark.parametrize("path", PATHS)
+def test_the_member_row_of_the_owner_or_of_staff_can_be_deleted(
+    admin: Client,
+    organization_membership: OrganizationMember,
+    online_subscription: MembershipSubscription,
+    django_capture_on_commit_callbacks: t.Any,
+    path: Path,
+    role: str,
+) -> None:
+    organization = organization_membership.organization
+    user = organization_membership.user
+    if role == "owner":
+        Organization.objects.filter(pk=organization.pk).update(owner=user)
+    else:
+        OrganizationStaff.objects.create(organization=organization, user=user)
+    url, data = _post_delete(admin, path, [organization_membership])
+
+    with mock.patch("stripe.Subscription.cancel") as cancel:
+        with django_capture_on_commit_callbacks(execute=True):
+            response = admin.post(url, data)
+
+    assert response.status_code == 302, _errors(response)
+    assert not _exists(organization_membership)
+    assert _status(online_subscription) == SubStatus.CANCELLED
+    assert OrganizationStaff.objects.filter(organization=organization, user=user).exists() == (role == "staff")
+    assert cancel.call_count == 1
+
+
+@pytest.mark.parametrize("path", PATHS)
+def test_a_member_without_a_subscription_is_deleted(
+    admin: Client,
+    organization_membership: OrganizationMember,
+    django_capture_on_commit_callbacks: t.Any,
+    path: Path,
+) -> None:
+    url, data = _post_delete(admin, path, [organization_membership])
+
+    with mock.patch("stripe.Subscription.cancel") as cancel:
+        with django_capture_on_commit_callbacks(execute=True):
+            response = admin.post(url, data)
+
+    assert response.status_code == 302, _errors(response)
+    assert not _exists(organization_membership)
+    assert not cancel.called
+
+
+def test_a_ticked_row_with_another_posted_user_removes_the_stored_user(
+    admin: Client,
+    organization_membership: OrganizationMember,
+    online_subscription: MembershipSubscription,
+    nonmember_user: RevelUser,
+    django_capture_on_commit_callbacks: t.Any,
+) -> None:
+    other = _subscribe(online_subscription.organization, nonmember_user, online_subscription.plan.tier, 3)
+    stored_name = str(organization_membership)
+    url, data = _post_delete(admin, "inline", [organization_membership])
+    data["memberships-0-user"] = str(nonmember_user.pk)
+
+    with mock.patch("stripe.Subscription.cancel") as cancel:
+        with django_capture_on_commit_callbacks(execute=True):
+            response = admin.post(url, data)
+
+    assert response.status_code == 302, _errors(response)
+    assert not _exists(organization_membership)
+    assert (_status(online_subscription), _status(other)) == (SubStatus.CANCELLED, SubStatus.ACTIVE)
+    assert _cancelled_ids(cancel) == [online_subscription.stripe_subscription_id]
+    (entry,) = LogEntry.objects.all()
+    deleted = [change["deleted"]["object"] for change in json.loads(entry.change_message) if "deleted" in change]
+    assert deleted == [stored_name]
+
+
+def test_a_ticked_row_whose_stored_user_changed_is_refused(
+    admin: Client,
+    organization_membership: OrganizationMember,
+    online_subscription: MembershipSubscription,
+    nonmember_user: RevelUser,
+    django_capture_on_commit_callbacks: t.Any,
+) -> None:
+    organization = organization_membership.organization
+    other = _subscribe(organization, nonmember_user, online_subscription.plan.tier, 3)
+    url, data = _post_delete(admin, "inline", [organization_membership])
+    data["name"] = "Renamed"
+    _store(organization_membership, user=nonmember_user)
+
+    with mock.patch("stripe.Subscription.cancel") as cancel:
+        with django_capture_on_commit_callbacks(execute=True):
+            response = admin.post(url, data)
+
+    assert response.status_code == 200
+    (formset,) = [
+        inline.formset
+        for inline in response.context["inline_admin_formsets"]
+        if inline.formset.model is OrganizationMember
+    ]
+    assert list(formset.non_form_errors()) == [str(STALE_VALUE_MESSAGE)]
+    assert _exists(organization_membership)
+    assert (_status(online_subscription), _status(other)) == (SubStatus.ACTIVE, SubStatus.ACTIVE)
+    assert Organization.objects.get(pk=organization.pk).name == organization.name
+    assert not LogEntry.objects.exists()
+    assert not cancel.called
+
+
+def test_a_ticked_row_with_a_stale_status_is_still_deleted(
+    admin: Client,
+    organization_membership: OrganizationMember,
+    online_subscription: MembershipSubscription,
+    django_capture_on_commit_callbacks: t.Any,
+) -> None:
+    url, data = _post_delete(admin, "inline", [organization_membership])
+    _store(organization_membership, status=Status.PAUSED)
+
+    with mock.patch("stripe.Subscription.cancel") as cancel:
+        with django_capture_on_commit_callbacks(execute=True):
+            response = admin.post(url, data)
+
+    assert response.status_code == 302, _errors(response)
+    assert not _exists(organization_membership)
+    assert _status(online_subscription) == SubStatus.CANCELLED
+    assert cancel.call_count == 1
+
+
+@pytest.mark.parametrize("path", ["delete page", "bulk"])
+def test_a_move_between_the_load_and_the_lock_is_refused(
+    admin: Client,
+    organization_membership: OrganizationMember,
+    online_subscription: MembershipSubscription,
+    django_capture_on_commit_callbacks: t.Any,
+    path: Path,
+) -> None:
+    url, data = _post_delete(admin, path, [organization_membership])
+    remove_members = member_status.remove_members
+
+    def with_old_pairs(loaded: dict[t.Any, tuple[t.Any, t.Any]]) -> list[OrganizationMember]:
+        return remove_members({pk: (uuid4(), organization_id) for pk, (_, organization_id) in loaded.items()})
+
+    with mock.patch.object(member_status, "remove_members", side_effect=with_old_pairs) as patched:
+        with mock.patch("stripe.Subscription.cancel") as cancel:
+            with django_capture_on_commit_callbacks(execute=True):
+                response = admin.post(url, data)
+
+    assert patched.called
+    assert response.status_code == 403
+    assert _exists(organization_membership)
+    assert _status(online_subscription) == SubStatus.ACTIVE
+    assert not LogEntry.objects.exists()
+    assert not cancel.called
+
+
+@pytest.mark.parametrize("path", PATHS)
+def test_a_delete_locks_the_subscriptions_then_the_members_then_the_record(
+    admin: Client,
+    organization_membership: OrganizationMember,
+    online_subscription: MembershipSubscription,
+    second: tuple[OrganizationMember, MembershipSubscription],
+    path: Path,
+) -> None:
+    members = [organization_membership]
+    if path == "bulk":
+        members.append(second[0])
+    url, data = _post_delete(admin, path, members)
+
+    with mock.patch("stripe.Subscription.cancel"), CaptureQueriesContext(connection) as ctx:
+        response = admin.post(url, data)
+
+    assert response.status_code == 302, _errors(response)
+    locks = _locks(ctx)
+    subscription_lock, member_lock, record_lock = (
+        next(i for i, sql in enumerate(locks) if table in sql)
+        for table in (SUBSCRIPTION_TABLE, MEMBER_TABLE, RECORD_TABLE)
+    )
+    assert subscription_lock < member_lock < record_lock
+    first = locks[subscription_lock].replace("-", "")
+    assert "ORDER BY" in first
+    assert all(member.user_id.hex in first for member in members)
+    assert "ORDER BY" in locks[member_lock]
+
+
+def test_a_failed_removal_rolls_back_the_whole_bulk(
+    admin: Client,
+    organization_membership: OrganizationMember,
+    online_subscription: MembershipSubscription,
+    second: tuple[OrganizationMember, MembershipSubscription],
+    django_capture_on_commit_callbacks: t.Any,
+) -> None:
+    url, data = _post_delete(admin, "bulk", [organization_membership, second[0]])
+    remove_member = organization_service.remove_member
+    calls: list[RevelUser] = []
+
+    def fail_the_second(organization: Organization, user: RevelUser) -> None:
+        calls.append(user)
+        if len(calls) == 2:
+            raise RuntimeError("boom")
+        remove_member(organization, user)
+
+    with mock.patch.object(organization_service, "remove_member", side_effect=fail_the_second):
+        with mock.patch("stripe.Subscription.cancel") as cancel:
+            with django_capture_on_commit_callbacks(execute=True), pytest.raises(RuntimeError, match="boom"):
+                admin.post(url, data)
+
+    assert len(calls) == 2
+    assert _exists(organization_membership) and _exists(second[0])
+    assert (_status(online_subscription), _status(second[1])) == (SubStatus.ACTIVE, SubStatus.ACTIVE)
+    assert not LogEntry.objects.exists()
+    assert not cancel.called
+
+
+@pytest.mark.parametrize("path", PATHS)
+def test_a_stripe_error_after_the_commit_keeps_the_removal(
+    admin: Client,
+    organization_membership: OrganizationMember,
+    online_subscription: MembershipSubscription,
+    django_capture_on_commit_callbacks: t.Any,
+    path: Path,
+) -> None:
+    url, data = _post_delete(admin, path, [organization_membership])
+
+    with mock.patch("stripe.Subscription.cancel", side_effect=stripe.error.StripeError("down")) as cancel:
+        with django_capture_on_commit_callbacks(execute=True):
+            response = admin.post(url, data)
+
+    assert cancel.call_count == 1
+    assert response.status_code == 302, _errors(response)
+    assert not _exists(organization_membership)
+    assert _status(online_subscription) == SubStatus.CANCELLED
+    assert not [message for message in _messages(response) if "down" in message]

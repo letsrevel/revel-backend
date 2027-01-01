@@ -6,6 +6,7 @@ import typing as t
 from django.contrib import admin, messages
 from django.contrib.admin.actions import delete_selected
 from django.contrib.admin.utils import model_ngettext
+from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.db.models import Count, QuerySet
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
@@ -221,6 +222,21 @@ class OrganizationMemberAdmin(member_status.MemberChangeRefusalMixin, ModelAdmin
         if is_banned_status(obj.status):
             lock_organization_for_staff_changes(obj.organization)
         super().save_model(request, obj, form, change)
+
+    def delete_model(self, request: HttpRequest, obj: models.OrganizationMember) -> None:
+        """Remove the member as the API does (#2152)."""
+        self._remove([obj])
+
+    def delete_queryset(self, request: HttpRequest, queryset: QuerySet[models.OrganizationMember]) -> None:
+        """Remove the selected members as the API does (#2152)."""
+        self._remove(queryset)
+
+    def _remove(self, members: t.Iterable[models.OrganizationMember]) -> None:
+        try:
+            member_status.remove_members({m.pk: (m.user_id, m.organization_id) for m in members})
+        except member_status.MemberMovedError as error:
+            # An exception, so that the log entry of the delete is rolled back too.
+            raise PermissionDenied(error.message) from error
 
     @admin.display(description="Tier")
     def tier_name(self, obj: models.OrganizationMember) -> str:
