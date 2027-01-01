@@ -2,6 +2,7 @@
 
 import traceback
 import typing as t
+from collections import Counter
 from datetime import timedelta
 
 import structlog
@@ -327,7 +328,7 @@ def send_notification_digests() -> dict[str, t.Any]:
     users_with_digests = list(get_digest_users().select_related("user"))
     suppressed = suppressed_addresses(prefs.user.email for prefs in users_with_digests)
 
-    digests_sent = 0
+    results: Counter[DigestResult] = Counter()
     digests_skipped = 0
     nothing_to_send = []
     failed = 0
@@ -346,14 +347,8 @@ def send_notification_digests() -> dict[str, t.Any]:
             try:
                 if not get_digest_items(prefs).exists():
                     nothing_to_send.append(prefs.pk)
-                    continue
-                result = send_due_digest(prefs.pk)
-                if result is DigestResult.SENT:
-                    digests_sent += 1
-                elif result is DigestResult.NOTHING_RENDERED:
-                    failed += 1  # each item is logged; the slot is served
                 else:
-                    digests_skipped += 1  # the settings changed since the list was loaded, or another sweep was first
+                    results[send_due_digest(prefs.pk)] += 1
             except SoftTimeLimitExceeded:
                 raise  # the next sweep serves the rest
             except Exception as e:
@@ -373,6 +368,9 @@ def send_notification_digests() -> dict[str, t.Any]:
     for notification_id in get_overdue_guest_results().values_list("pk", flat=True):
         dispatch_notification.delay(str(notification_id))
 
+    digests_sent = results[DigestResult.SENT]
+    digests_skipped += results[DigestResult.NOT_SENT]  # the settings changed, or another sweep was first
+    failed += results[DigestResult.NOTHING_RENDERED]  # each item is logged; the slot is served
     logger.info("digests_sent", count=digests_sent, skipped=digests_skipped, failed=failed)
 
     if failed:
