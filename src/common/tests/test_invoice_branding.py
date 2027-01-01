@@ -265,3 +265,13 @@ def test_render_pdf_produces_bytes() -> None:
     assert len(result) > 0
     # PDF magic bytes
     assert result[:4] == b"%PDF"
+
+
+@pytest.mark.parametrize("reverse_charge", [False, True])
+def test_platform_fee_invoice_says_no_payment_due(reverse_charge: bool) -> None:
+    """The platform fee is taken through Stripe, so the invoice must say nothing is left to pay (#2139)."""
+    html = render_to_string(
+        "invoices/platform_fee_invoice.html", {**_PLATFORM_FEE_CTX, "reverse_charge": reverse_charge}
+    )
+
+    assert "Already collected through Stripe, no payment due" in html
