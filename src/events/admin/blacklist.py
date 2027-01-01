@@ -17,7 +17,9 @@ from unfold.contrib.filters.admin import AutocompleteSelectFilter
 from events import models
 from events.admin.base import (
     CreatedByDefaultMixin,
+    EditGuardForm,
     OrganizationLinkMixin,
+    SaveEditedFieldsMixin,
     UserLinkMixin,
 )
 
@@ -200,8 +202,10 @@ class BlacklistAdmin(CreatedByDefaultMixin, ModelAdmin, OrganizationLinkMixin): 
 
 
 @admin.register(models.WhitelistRequest)
-class WhitelistRequestAdmin(ModelAdmin, UserLinkMixin, OrganizationLinkMixin):  # type: ignore[misc]
+class WhitelistRequestAdmin(SaveEditedFieldsMixin, ModelAdmin, UserLinkMixin, OrganizationLinkMixin):  # type: ignore[misc]
     """Admin for WhitelistRequest model."""
+
+    form = EditGuardForm
 
     list_display = [
         "__str__",

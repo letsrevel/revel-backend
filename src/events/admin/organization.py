@@ -835,8 +835,10 @@ class OrganizationMemberAdmin(ModelAdmin, UserLinkMixin, OrganizationLinkMixin):
 
 
 @admin.register(models.OrganizationMembershipRequest)
-class OrganizationMembershipRequestAdmin(ModelAdmin, UserLinkMixin, OrganizationLinkMixin):  # type: ignore[misc]
+class OrganizationMembershipRequestAdmin(SaveEditedFieldsMixin, ModelAdmin, UserLinkMixin, OrganizationLinkMixin):  # type: ignore[misc]
     """Admin for OrganizationMembershipRequest model."""
+
+    form = EditGuardForm
 
     list_display = ["__str__", "user_link", "organization_link", "status_display", "decided_by_link", "created_at"]
     list_select_related = ["user", "organization", "decided_by"]

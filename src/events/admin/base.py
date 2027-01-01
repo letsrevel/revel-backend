@@ -25,6 +25,15 @@ from unfold.widgets import UnfoldBooleanWidget
 from accounts.utils.profile import normalized_name
 from common.models import SiteSettings
 from events import models
+from events.admin.row_guard import (
+    STALE_VALUE_MESSAGE,
+    ShownRowForm,
+    ShownRowsFormSet,
+    ShownValueField,
+    ignore_untouched_removed_row,
+    is_removed_row,
+)
+from events.admin.row_guard import _is_stale as _is_stale  # re-exported for its test
 from events.service.blacklist_service import lock_organization_for_staff_changes
 from events.utils.membership_access import is_banned_status
 from events.utils.refund_policy import MAX_CANCELLATION_DEADLINE_MINUTES, effective_cancellation_deadline_minutes
@@ -105,30 +114,6 @@ def edited_fields(form: forms.BaseForm, skip: str | None = None) -> list[str]:
     return names
 
 
-def _one_line_break_style(value: t.Any) -> str:
-    """The text with every CRLF and CR changed to LF (a browser posts every line break as CRLF)."""
-    return ("" if value is None else str(value)).replace("\r\n", "\n").replace("\r", "\n")
-
-
-STALE_VALUE_MESSAGE = _("This value changed since you opened the page. Reload the page and make your change again.")
-
-
-def _is_stale(field: forms.Field, initial: t.Any, posted_initial: t.Any) -> bool:
-    """Whether the stored value differs from the hidden value of the page."""
-    # A text field that keeps the default ``has_changed`` is cleaned on both sides, so the strip of the field and the
-    # CRLF of the browser match. A field that overrides ``has_changed`` (for example ``JSONField``) keeps its own.
-    if isinstance(field, forms.CharField) and type(field).has_changed is forms.Field.has_changed:
-        clean = field.to_python
-        try:
-            return bool(
-                clean(_one_line_break_style(field.prepare_value(initial)))
-                != clean(_one_line_break_style(posted_initial))
-            )
-        except ValidationError:  # as ``Field.has_changed``: a value that does not parse counts as a change
-            return True
-    return field.has_changed(initial, posted_initial)
-
-
 class EditGuardForm(forms.ModelForm):  # type: ignore[type-arg]
     """Refuse a save that would revert a value which changed after the page opened (optimistic concurrency).
 
@@ -145,6 +130,9 @@ class EditGuardForm(forms.ModelForm):  # type: ignore[type-arg]
     and ``has_changed`` cleans only the posted side, so a plain comparison would refuse every save of a value with a
     line break or a space at an end.
 
+    An inline row that another save removed does not block the page when the user did not change it. A change of
+    such a row is refused.
+
     A digest of ``updated_at`` does not work here: services write with ``QuerySet.update`` and ``update_fields``,
     often without ``updated_at``. An inline row is checked only when the user changed it, so an untouched row that a
     service changed is not saved and the service write stays.
@@ -158,8 +146,14 @@ class EditGuardForm(forms.ModelForm):  # type: ignore[type-arg]
     def __init__(self, *args: t.Any, **kwargs: t.Any) -> None:
         """Ask each guarded field to render its hidden initial value."""
         super().__init__(*args, **kwargs)
-        for field in self._guarded_fields().values():
+        # A removed row has a new instance: only the posted hidden values can tell whether the user changed it.
+        fields = self.fields if is_removed_row(self) else self._guarded_fields()
+        for field in fields.values():
             field.show_hidden_initial = True
+
+    def full_clean(self) -> None:
+        super().full_clean()
+        ignore_untouched_removed_row(self)
 
     def _guarded_fields(self) -> dict[str, forms.Field]:
         """The enabled, non-file fields of an existing row. ``disabled`` is read here, as it can change after init."""
@@ -353,15 +347,6 @@ class LockStaffRowsMixin:
 
 
 # --- Custom Forms ---
-class ShownValueField(forms.CharField):
-    """A hidden copy of the value that the page showed. It is never an edit of the user."""
-
-    widget = forms.HiddenInput
-
-    def has_changed(self, initial: t.Any, data: t.Any) -> bool:
-        return False
-
-
 class OrganizationStaffForm(forms.ModelForm):  # type: ignore[type-arg]
     """Custom form to manage the 'permissions' JSONField for OrganizationStaff.
 
@@ -431,65 +416,23 @@ class OrganizationStaffForm(forms.ModelForm):  # type: ignore[type-arg]
         return t.cast(models.OrganizationStaff, super().save(commit))
 
 
-class OrganizationMemberForm(forms.ModelForm):  # type: ignore[type-arg]
+class OrganizationMemberForm(ShownRowForm):
     """Keep a member status or tier that changed after the page was opened (#2144).
 
-    ``shown`` holds the values that the page showed, in one input per row: Django refuses a POST with too many
-    inputs (``DATA_UPLOAD_MAX_NUMBER_FIELDS``), so :class:`EditGuardForm` does not fit the inline. They are the
-    initial values of a bound form, so only an edit on the page counts as a change, and an untouched inline row is
-    not written. A checked row is locked, and refused when the stored values differ from the shown ones. The member
-    page checks always, as it writes the whole row.
+    See :class:`ShownRowForm`. A checked row is locked before it is compared. The member page checks always, as it
+    writes the whole row.
     """
 
-    shown = ShownValueField(required=False)
+    # In the inline, Django adds ``organization`` after ``__init__`` and it is not editable there.
+    guarded_fields = ("user", "organization", "status", "tier")
+
+    shown = ShownValueField(required=False)  # the member page; the inline has one input for all rows
 
     class Meta:
         model = models.OrganizationMember
         fields = "__all__"
 
-    def __init__(self, *args: t.Any, **kwargs: t.Any) -> None:
-        """Render the shown values, and compare a bound form with them."""
-        super().__init__(*args, **kwargs)
-        # In the inline, Django adds ``organization`` after this and it is not editable there.
-        self._guarded: list[str] = [name for name in ("user", "organization", "status", "tier") if name in self.fields]
-        if self.is_bound and (shown := self._shown()) is not None:
-            self.initial.update(shown)
-        if self.instance._state.adding:
-            return
-        values = {name: getattr(self.instance, self._column(name)) for name in self._guarded}
-        self.fields["shown"].initial = json.dumps(self._as_text(values))
-
-    def full_clean(self) -> None:
-        """An untouched inline row that another save removed must not block the page. Django does not write it."""
-        super().full_clean()
-        # An inline row that the page showed. A new row may be empty, and the member page has no prefix.
-        shown_row = self.prefix is not None and not self.empty_permitted
-        if shown_row and self.instance._state.adding and set(self.changed_data) <= {"id", "DELETE"}:
-            self.errors.clear()
-            self.cleaned_data.clear()  # Else the formset counts it as a duplicate of a new row for the same user.
-
-    def _column(self, name: str) -> str:
-        return t.cast(str, self._meta.model._meta.get_field(name).attname)
-
-    def _as_text(self, values: dict[str, t.Any]) -> dict[str, str]:
-        return {name: "" if value is None else str(value) for name, value in values.items()}
-
-    def _shown(self) -> dict[str, str] | None:
-        """The values that the page showed, or None when the hidden value is missing or malformed."""
-        try:
-            shown = json.loads(self.data.get(self.add_prefix("shown")) or "")
-        except ValueError:
-            return None
-        if not isinstance(shown, dict) or set(shown) != set(self._guarded):
-            return None
-        return shown
-
-    def clean(self) -> dict[str, t.Any] | None:
-        cleaned_data = super().clean()
-        if cleaned_data is None or self.instance._state.adding:
-            return cleaned_data
-        if self.prefix is not None and not self.has_changed():
-            return cleaned_data
+    def _stored_values(self, cleaned_data: dict[str, t.Any]) -> dict[str, t.Any] | None:
         # The organization before the member, as in the member services. A ban also removes the staff role.
         if is_banned_status(cleaned_data.get("status")):
             lock_organization_for_staff_changes(cleaned_data.get("organization") or self.instance.organization)
@@ -499,12 +442,16 @@ class OrganizationMemberForm(forms.ModelForm):  # type: ignore[type-arg]
             .values_list(*(self._column(name) for name in self._guarded))
             .first()
         )
-        if stored is None or self._shown() != self._as_text(dict(zip(self._guarded, stored, strict=True))):
-            self.add_error(None, STALE_VALUE_MESSAGE)
-        return cleaned_data
+        return None if stored is None else dict(zip(self._guarded, stored, strict=True))
 
 
-class OrganizationMemberFormSet(forms.BaseInlineFormSet):  # type: ignore[type-arg]
+class OrganizationMemberRowForm(OrganizationMemberForm):
+    """A member row on the organization page: its shown values come from the formset."""
+
+    shown = None  # type: ignore[assignment]  # removes the declared field
+
+
+class OrganizationMemberFormSet(ShownRowsFormSet):
     """Lock the edited member rows in pk order, before each form compares its row (#2144)."""
 
     def full_clean(self) -> None:
@@ -530,20 +477,11 @@ class OrganizationStaffInline(TabularInline):  # type: ignore[misc]
 
 class OrganizationMemberInline(TabularInline):  # type: ignore[misc]
     model = models.OrganizationMember
-    form = OrganizationMemberForm
+    form = OrganizationMemberRowForm
     formset = OrganizationMemberFormSet
     extra = 1
     autocomplete_fields = ["user", "tier"]
-    fields = ["user", "shown", "status", "tier"]
-
-    def get_fields(self, request: HttpRequest, obj: t.Any = None) -> list[t.Any]:
-        """No ``shown`` when the rows are read-only: Unfold would draw a cell for it that has no column header.
-
-        Django makes them read-only without the change right on the members, or on the organization.
-        """
-        fields = list(super().get_fields(request, obj))
-        editable = self.has_change_permission(request, obj) and request.user.has_perm("events.change_organization")
-        return fields if editable else [name for name in fields if name != "shown"]
+    fields = ["user", "status", "tier"]
 
 
 class EventSeriesInline(TabularInline):  # type: ignore[misc]
@@ -563,8 +501,20 @@ class OrganizationQuestionnaireInline(TabularInline):  # type: ignore[misc]
     filter_horizontal = ["events", "event_series"]
 
 
+class MembershipTierRowForm(ShownRowForm):
+    """A tier row on the organization page (#2150)."""
+
+    guarded_fields = ("name", "description")
+
+
+class PartialSaveRowsFormSet(SaveEditedFieldsFormSetMixin, ShownRowsFormSet):
+    """The formset of a :class:`ShownRowForm` inline whose rows are saved with ``update_fields``."""
+
+
 class MembershipTierInline(TabularInline):  # type: ignore[misc]
     model = models.MembershipTier
+    form = MembershipTierRowForm
+    formset = PartialSaveRowsFormSet
     extra = 1
     fields = ["name", "kind", "description"]
     readonly_fields = ["kind"]  # immutable; inline-created tiers are always STANDARD (the model default)
@@ -714,7 +664,13 @@ class EventInvitationInline(TabularInline):  # type: ignore[misc]
     raw_id_fields = ["tiers"]
 
 
-class EventRSVPInlineFormSet(forms.BaseInlineFormSet):  # type: ignore[type-arg]
+class EventRSVPRowForm(ShownRowForm):
+    """An RSVP row on the event page (#2150)."""
+
+    guarded_fields = ("user", "status", "note")
+
+
+class EventRSVPInlineFormSet(PartialSaveRowsFormSet):
     """An RSVP that staff add on the event page is staff-made (#1795). An edit keeps the origin."""
 
     def save_new(self, form: t.Any, commit: bool = True) -> t.Any:
@@ -724,6 +680,7 @@ class EventRSVPInlineFormSet(forms.BaseInlineFormSet):  # type: ignore[type-arg]
 
 class EventRSVPInline(TabularInline):  # type: ignore[misc]
     model = models.EventRSVP
+    form = EventRSVPRowForm
     formset = EventRSVPInlineFormSet
     extra = 1
     autocomplete_fields = ["user"]
@@ -825,10 +782,18 @@ class EventWaitListInline(TabularInline):  # type: ignore[misc]
     readonly_fields = ["created_at"]
 
 
+class WaitlistOfferRowForm(ShownRowForm):
+    """A waitlist offer row on the event page (#2150)."""
+
+    guarded_fields = ("user", "status", "expires_at", "is_cutoff_batch")
+
+
 class WaitlistOfferInline(TabularInline):  # type: ignore[misc]
     """Inline display of waitlist offers on the Event page."""
 
     model = models.WaitlistOffer
+    form = WaitlistOfferRowForm
+    formset = PartialSaveRowsFormSet
     extra = 0
     fields = ("user", "status", "expires_at", "is_cutoff_batch", "batch_id", "created_at")
     # Without this, `user` rendered as a <select> over every registered user, once per

@@ -1,5 +1,6 @@
 """The EventRSVP admin changelist: newest first, filters, search (#1793)."""
 
+import json
 import typing as t
 from datetime import timedelta
 
@@ -163,7 +164,17 @@ def test_admin_edit_keeps_the_source_of_a_self_rsvp(admin_client: Client, event:
 
     response = admin_client.post(
         reverse("admin:events_eventrsvp_change", args=[rsvp.pk]),
-        {"event": str(event.pk), "user": str(rsvp.user_id), "status": "no", "note": "changed"},
+        {
+            "event": str(event.pk),
+            "user": str(rsvp.user_id),
+            "status": "no",
+            "note": "changed",
+            # The hidden values of the page (#2150).
+            "initial-event": str(event.pk),
+            "initial-user": str(rsvp.user_id),
+            "initial-status": "yes",
+            "initial-note": "",
+        },
     )
 
     assert response.status_code == 302
@@ -171,7 +182,13 @@ def test_admin_edit_keeps_the_source_of_a_self_rsvp(admin_client: Client, event:
     assert (rsvp.status, rsvp.source) == ("no", EventRSVP.Source.SELF)
 
 
-def _inline_post(superuser: RevelUser, event: Event, rows: list[dict[str, t.Any]], initial: int = 0) -> t.Any:
+def _inline_post(
+    superuser: RevelUser,
+    event: Event,
+    rows: list[dict[str, t.Any]],
+    initial: int = 0,
+    shown: dict[str, t.Any] | None = None,
+) -> t.Any:
     """A bound RSVP inline formset of ``event`` for ``rows`` (the first ``initial`` rows exist already)."""
     from django.test import RequestFactory
 
@@ -187,6 +204,7 @@ def _inline_post(superuser: RevelUser, event: Event, rows: list[dict[str, t.Any]
         f"{prefix}-INITIAL_FORMS": str(initial),
         f"{prefix}-MIN_NUM_FORMS": "0",
         f"{prefix}-MAX_NUM_FORMS": "1000",
+        f"{prefix}-SHOWN": json.dumps(shown or {}),
     }
     for i, row in enumerate(rows):
         data.update({f"{prefix}-{i}-{k}": v for k, v in row.items()})
@@ -197,14 +215,21 @@ def test_event_page_inline_stores_a_staff_rsvp_and_keeps_self_rows(event: Event,
     """A row added in the event page inline is staff-made; an edited existing self row stays self."""
     existing = _rsvp(event, "old", 1)
     new_user = RevelUser.objects.create_user(username="newbie", email="newbie@example.com", password="pw")
+    shown = {str(existing.pk): {"user": str(existing.user_id), "status": "yes", "note": ""}}  # as shown (#2150)
     formset = _inline_post(
         superuser,
         event,
         [
-            {"id": str(existing.pk), "event": str(event.pk), "user": str(existing.user_id), "status": "no"},
+            {
+                "id": str(existing.pk),
+                "event": str(event.pk),
+                "user": str(existing.user_id),
+                "status": "no",
+            },
             {"event": str(event.pk), "user": str(new_user.pk), "status": "yes"},
         ],
         initial=1,
+        shown=shown,
     )
 
     assert formset.is_valid(), formset.errors

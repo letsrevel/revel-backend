@@ -16,6 +16,14 @@ Release authors: a release that the previous release's code cannot run against n
   - An edited row, and each save on the member page, is refused if the member changed after the page was opened.
   - The error asks for a reload of the page.
   - A member row that was removed after the page was opened no longer blocks a save of the organization page, unless you edited that row.
+- A save of a Django admin page that was opened earlier no longer puts old values back (#2150).
+  - On the event page, an RSVP or a waitlist offer that you did not edit is not written.
+  - On the organization page, a membership tier that you did not edit is not written.
+  - An edited row is refused if it changed after the page was opened.
+  - The same applies to each save on the pages of an RSVP, a waitlist offer, an invitation request, a whitelist request, a membership request and a membership record.
+  - The error asks for a reload of the page.
+  - A row that was removed after the page was opened no longer blocks the save, unless you edited that row.
+    - This applies to RSVPs, waitlist offers, tickets and ticket tiers on the event page, and to membership tiers on the organization page.
 
 ## [3.42.0] - 2027-01-01
 

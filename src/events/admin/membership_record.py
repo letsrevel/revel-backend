@@ -9,13 +9,15 @@ from django.http import HttpRequest
 from unfold.admin import ModelAdmin
 
 from events import models
-from events.admin.base import OrganizationLinkMixin
+from events.admin.base import EditGuardForm, OrganizationLinkMixin, SaveEditedFieldsMixin
 from events.service.user_note_transfer import transfer_record_note
 
 
 @admin.register(models.MembershipRecord)
-class MembershipRecordAdmin(ModelAdmin, OrganizationLinkMixin):  # type: ignore[misc]
+class MembershipRecordAdmin(SaveEditedFieldsMixin, ModelAdmin, OrganizationLinkMixin):  # type: ignore[misc]
     """Legal register of membership periods."""
+
+    form = EditGuardForm
 
     list_display = [
         "full_name",
