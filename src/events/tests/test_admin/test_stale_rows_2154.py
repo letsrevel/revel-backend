@@ -450,6 +450,44 @@ def test_a_new_duplicate_of_an_untouched_row_with_a_deleted_link_is_a_form_error
     assert type(obj).objects.count() == 1
 
 
+@pytest.mark.parametrize("taken", [True, False])
+@pytest.mark.parametrize(
+    ("fixture", "parent", "prefix"),
+    [
+        ("invitation", "event", "invitations"),
+        ("staff", "organization", "staff_memberships"),
+        ("organization_membership", "organization", "memberships"),
+    ],
+)
+def test_a_new_row_is_compared_with_the_stored_user_of_an_untouched_row(
+    admin: Client,
+    request: pytest.FixtureRequest,
+    public_user: RevelUser,
+    fixture: str,
+    parent: str,
+    prefix: str,
+    taken: bool,
+) -> None:
+    """Another save changed the user of the row: the new user is taken, and the one that the page showed is free."""
+    page = _open(admin, request, Row(fixture, parent, prefix, ("", ""), {}))
+    shown_user = page.obj.user
+    _set(page.obj, user=public_user)
+    new = f"{prefix}-{int(page.data[f'{prefix}-TOTAL_FORMS'][0]) - 1}-"
+    assert new != page.row
+    page.data[new + "user"] = str((public_user if taken else shown_user).pk)
+    if fixture == "organization_membership":
+        page.data[new + "status"] = "active"
+
+    response = admin.post(page.url, page.data)
+
+    assert response.status_code == (200 if taken else 302), _errors(response)
+    if taken:
+        assert "Please correct the duplicate values below." in _errors(response)
+    users = type(page.obj)._default_manager.values_list("user", flat=True)
+    assert set(users) == ({public_user.pk} if taken else {public_user.pk, shown_user.pk})
+    assert _stored(page.obj).user == public_user  # type: ignore[attr-defined]
+
+
 def test_two_untouched_rows_with_an_invalid_unique_value_are_not_duplicates(
     admin: Client, organization: models.Organization
 ) -> None:

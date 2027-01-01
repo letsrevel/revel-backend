@@ -3,6 +3,7 @@
 Kept apart from ``base.py``, which imports from here. This module must not import from ``events.admin``.
 """
 
+import copy
 import json
 import typing as t
 
@@ -145,14 +146,22 @@ class ShownRowForm(forms.ModelForm):  # type: ignore[type-arg]
         ]
 
     def full_clean(self) -> None:
+        stored = copy.copy(self.instance)  # ``_post_clean`` writes the posted values to the instance
         super().full_clean()
         ignore_untouched_removed_row(self)
-        if self.errors and self._is_untouched_row():
+        if self._is_untouched_row():
             self.errors.clear()
-            # The row still exists: the formset compares a new row with it, so its data must be complete.
-            for name in self._guarded:
-                if not self._meta.model._meta.get_field(name).many_to_many:
-                    self.cleaned_data.setdefault(name, getattr(self.instance, name))
+            self._use_stored_values(stored)
+
+    def _use_stored_values(self, stored: models.Model) -> None:
+        """Give an untouched row its stored values: the formset compares a new row with them for duplicates."""
+        for name in self._guarded:
+            if self._meta.model._meta.get_field(name).many_to_many:
+                continue
+            value = self.cleaned_data.get(name)
+            # By column, so that only a changed or a missing link is loaded.
+            if name not in self.cleaned_data or getattr(value, "pk", value) != getattr(stored, self._column(name)):
+                self.cleaned_data[name] = getattr(stored, name)
 
     def _is_untouched_row(self) -> bool:
         """Whether this is an existing inline row that the admin did not edit or tick. Django does not write it.
