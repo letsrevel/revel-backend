@@ -325,6 +325,9 @@ nothing. The data-export task takes the same lock for the whole export.
   the organization page and of the staff page in the Django admin uses `lock_organization_for_staff_changes`, then locks
   the staff rows in pk order, and only then loads the objects (`LockStaffRowsMixin`). Do not make a network call in
   these saves: use `transaction.on_commit`.
+- An admin save of a member (#2144) locks the edited member rows, in pk order on the organization page, and compares
+  them with the values that the page showed (`OrganizationMemberForm`). For a ban on the member page it locks the
+  `Organization` row first. It takes no subscription lock after the member lock.
 - A ban (`ban_existing_member`) and `remove_member` take the live subscriptions, then the member, then the
   `MembershipRecord` (#1653). This is the order of `record_payment`. The lock helper is `lock_live_subscriptions`.
   The waitlist cleanup of a ban locks `Event` rows, which come before `MembershipRecord`. So it runs after commit in
