@@ -1,15 +1,14 @@
 """Counts-only summary of one organization for a period (#1683).
 
 One query for each figure, all filtered to the organization. The result holds counts and amounts only. It
-never holds a name, an email or a user id.
+never holds a name, an email or a user id. The money figures follow the revenue report
+(``events.service.collected_money``), so an account deletion does not change them.
 """
 
 import datetime
-import decimal
-import typing as t
 from dataclasses import dataclass
 
-from django.db.models import Count, Q, QuerySet, Sum
+from django.db.models import Count, Q
 
 from events.models import (
     CancellationSource,
@@ -17,11 +16,9 @@ from events.models import (
     EventRSVP,
     Organization,
     OrganizationMembershipRequest,
-    Payment,
-    Refund,
     Ticket,
 )
-from events.service.platform_revenue_service import COLLECTED_STATUSES
+from events.service.collected_money import PaymentTotals, ticket_payment_totals, ticket_refund_totals
 from questionnaires.models import QuestionnaireEvaluation
 from webhooks.catalog_org import MAX_UPCOMING_LINES, CurrencyAmount, UpcomingEvent
 
@@ -46,11 +43,8 @@ class OrgSummary:
     upcoming_total: int
 
 
-def _by_currency(qs: QuerySet[t.Any]) -> tuple[int, list[CurrencyAmount]]:
-    """Return the row count and the summed amount for each currency."""
-    rows = list(qs.order_by().values("currency").annotate(n=Count("pk"), total=Sum("amount")).order_by("currency"))
-    amounts = [CurrencyAmount(currency=r["currency"], amount=r["total"] or decimal.Decimal("0")) for r in rows]
-    return sum(r["n"] for r in rows), amounts
+def _amounts(totals: PaymentTotals) -> list[CurrencyAmount]:
+    return [CurrencyAmount(currency=currency, amount=amount) for currency, amount in totals.by_currency.items()]
 
 
 def _upcoming(organization: Organization, now: datetime.datetime) -> tuple[list[UpcomingEvent], int]:
@@ -97,17 +91,8 @@ def build_org_summary(
         cancelled_at__gte=start,
         cancelled_at__lt=end,
     ).count()
-    _, gross = _by_currency(
-        Payment.objects.filter(ticket__event__organization=organization, status__in=COLLECTED_STATUSES, **window)
-    )
-    refunds, refunded = _by_currency(
-        Refund.objects.filter(
-            payment__ticket__event__organization=organization,
-            status=Refund.RefundStatus.SUCCEEDED,
-            succeeded_at__gte=start,
-            succeeded_at__lt=end,
-        )
-    )
+    gross = ticket_payment_totals(start, end, organization)
+    refunds = ticket_refund_totals(start, end, organization)
     rsvps = dict(
         EventRSVP.objects.filter(event__organization=organization, **window)
         .order_by()
@@ -122,9 +107,9 @@ def build_org_summary(
     return OrgSummary(
         tickets_sold=tickets_sold,
         event_cancellations=event_cancellations,
-        gross=gross,
-        refunds=refunds,
-        refunded=refunded,
+        gross=_amounts(gross),
+        refunds=refunds.count,
+        refunded=_amounts(refunds),
         rsvps_yes=rsvps.get(EventRSVP.RsvpStatus.YES, 0),
         rsvps_no=rsvps.get(EventRSVP.RsvpStatus.NO, 0),
         rsvps_maybe=rsvps.get(EventRSVP.RsvpStatus.MAYBE, 0),
@@ -136,10 +121,14 @@ def build_org_summary(
 
 
 def is_empty(summary: OrgSummary) -> bool:
-    """True when the period had no activity. The pending count and the upcoming list are snapshots."""
+    """True when the period had no activity. The pending count and the upcoming list are snapshots.
+
+    ``gross`` counts on its own: the ticket of a removed account is gone, but its sale stays.
+    """
     return not (
         summary.tickets_sold
         or summary.event_cancellations
+        or summary.gross
         or summary.refunds
         or summary.rsvps_yes
         or summary.rsvps_no

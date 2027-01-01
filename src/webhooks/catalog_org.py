@@ -183,9 +183,11 @@ class OrganizationSummaryPayload(pydantic.BaseModel):
     timezone: str
     tickets_sold: int  # Sold in the period and still valid when the summary is sent.
     event_cancellations: int = 0  # Tickets cancelled with the event in the period (not in tickets_sold).
-    gross: list[CurrencyAmount]  # Online payments only; offline amounts are not included.
+    # Online ticket payments of the period, also of deleted accounts. Offline amounts are not included.
+    gross: list[CurrencyAmount]
     refunds: int
-    refunded: list[CurrencyAmount]  # Online refunds only; offline amounts are not included.
+    # Online ticket refunds of the period, also of deleted accounts. Offline amounts are not included.
+    refunded: list[CurrencyAmount]
     rsvps_yes: int
     rsvps_no: int
     rsvps_maybe: int

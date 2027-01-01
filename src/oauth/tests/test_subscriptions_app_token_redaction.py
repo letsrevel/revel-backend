@@ -6,6 +6,7 @@ are hidden and the register search fields do not apply to an app token.
 
 import datetime as dt
 import typing as t
+import uuid
 from decimal import Decimal
 
 import pytest
@@ -22,6 +23,7 @@ from events.models import (
     MembershipSubscriptionPlan,
     MembershipTier,
     Organization,
+    PlatformFeeRecord,
 )
 from oauth.models import OAuthApplication
 from oauth.tests.test_auth_class import make_access_token
@@ -206,3 +208,38 @@ def test_app_token_hides_record_id_of_a_linked_row_session_keeps_it(
         pay = _by_sub(ledger.json()["results"], "subscription_id", linked)
         assert row["record_id"] == detail.json()["record_id"] == pay["record_id"] == expected
         assert row["user_email"] == "linked@example.com"  # the account's own email is unchanged
+
+
+def test_app_token_sees_removed_payments_and_cannot_search_the_register(
+    app_client: Client,
+    organization_owner_client: Client,
+    organization: Organization,
+    accountless: MembershipSubscription,
+) -> None:
+    record = PlatformFeeRecord.objects.create(
+        id=uuid.uuid4(),
+        organization=organization,
+        source=PlatformFeeRecord.Source.MEMBERSHIP,
+        status=PlatformFeeRecord.Status.SUCCEEDED,
+        paid_at=timezone.now() - dt.timedelta(days=1),
+        sold_at=timezone.now() - dt.timedelta(days=1),
+        amount=Decimal("4.00"),
+        currency="EUR",
+        platform_fee=Decimal("0.00"),
+        item_name="Offline Gold",
+        stripe_invoice_id="in_removed",
+    )
+    url = _urls(organization, accountless)["ledger"]
+
+    def found(client: Client, **params: str) -> list[str]:
+        response = client.get(url, {"include_removed": "true", **params})
+        assert response.status_code == 200
+        assert response.json()["count"] == len(response.json()["results"])
+        return [row["id"] for row in response.json()["results"]]
+
+    live = str(accountless.payments.get().pk)
+    assert found(app_client) == [live, str(record.pk)]
+    assert found(app_client, search="in_removed") == [str(record.pk)]
+    for term in (ENTRY_NAME.split()[0], ENTRY_EMAIL):
+        assert found(app_client, search=term) == []
+        assert found(organization_owner_client, search=term) == [live]

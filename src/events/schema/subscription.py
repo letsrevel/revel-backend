@@ -69,6 +69,11 @@ def _subscriber_name(sub: MembershipSubscription, context: t.Any = None) -> str 
     return sub.record.full_name if sub.record is not None else ""
 
 
+def _is_removed(payment: MembershipPayment) -> bool:
+    """Whether ``payment`` shows a removed payment: its stand-in has no subscription id."""
+    return t.cast("UUID | None", payment.subscription_id) is None
+
+
 #: Statuses staff may set by hand; REFUNDED and VOIDED have dedicated flows.
 EDITABLE_PAYMENT_STATUSES: frozenset[str] = frozenset(
     {
@@ -388,15 +393,22 @@ class OrganizationMembershipPaymentSchema(MembershipPaymentSchema):
     The per-subscription listing already knows who and which plan it belongs to;
     the org-wide reconciliation listing does not, so each row carries it (flat
     fields, mirroring :class:`SubscriptionSchema`'s member identity).
+
+    ``subscription_id``, ``plan_id``, ``period_start``, ``period_end`` and ``payment_method`` are null only for a
+    removed payment (``include_removed``): an account deletion removed it, and the row is without the name.
+    ``payment_method`` is ``online`` for a removed payment with a Stripe id.
     """
 
+    subscription_id: UUID | None  # type: ignore[assignment]
+    period_start: AwareDatetime | None  # type: ignore[assignment]
+    period_end: AwareDatetime | None  # type: ignore[assignment]
     user_id: UUID | None = None
     record_id: UUID | None = None
     user_email: str | None
     user_display_name: str | None
-    plan_id: UUID
+    plan_id: UUID | None
     plan_name: str
-    payment_method: SubscriptionPaymentMethod
+    payment_method: SubscriptionPaymentMethod | None
 
     @staticmethod
     def resolve_user_id(obj: MembershipPayment) -> UUID | None:
@@ -410,16 +422,20 @@ class OrganizationMembershipPaymentSchema(MembershipPaymentSchema):
 
     @staticmethod
     def resolve_user_email(obj: MembershipPayment, context: t.Any) -> str | None:
-        """Return the subscriber's email."""
+        """Return the subscriber's email (``None`` for a removed payment)."""
+        if _is_removed(obj):
+            return None
         return _subscriber_email(obj.subscription, context)
 
     @staticmethod
     def resolve_user_display_name(obj: MembershipPayment, context: t.Any) -> str | None:
-        """Return the subscriber's display name."""
+        """Return the subscriber's display name (``None`` for a removed payment)."""
+        if _is_removed(obj):
+            return None
         return _subscriber_name(obj.subscription, context)
 
     @staticmethod
-    def resolve_plan_id(obj: MembershipPayment) -> UUID:
+    def resolve_plan_id(obj: MembershipPayment) -> UUID | None:
         """Return the id of the plan billed."""
         return obj.subscription.plan_id
 
@@ -429,7 +445,7 @@ class OrganizationMembershipPaymentSchema(MembershipPaymentSchema):
         return obj.subscription.plan.name
 
     @staticmethod
-    def resolve_payment_method(obj: MembershipPayment) -> str:
+    def resolve_payment_method(obj: MembershipPayment) -> str | None:
         """Payment method of the plan billed.
 
         Lets the ledger distinguish ONLINE rows (refunds must go through
@@ -437,7 +453,7 @@ class OrganizationMembershipPaymentSchema(MembershipPaymentSchema):
         in-app refund is the correct action). The ledger queryset
         ``select_related``s ``subscription__plan``, so this is join-backed.
         """
-        return obj.subscription.plan.payment_method
+        return obj.subscription.plan.payment_method or None
 
 
 class _BaseSubscriptionSchema(ModelSchema):
