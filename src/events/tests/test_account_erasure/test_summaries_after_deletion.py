@@ -255,6 +255,26 @@ def test_a_removed_payer_of_a_ticket_that_stays_counts_once(
     check()
 
 
+def test_a_record_without_a_sale_date_counts_at_its_payment_date_when_the_tier_becomes_online(
+    org: Organization, holder: RevelUser, old_event: Event, revel_user_factory: RevelUserFactory
+) -> None:
+    """The payer is gone and the ticket of the other person stays, so its tier decides, also after a change."""
+    other = revel_user_factory.create_user(username="other@example.com", email="other@example.com")
+    ticket = _ticket(other, old_event, method=TicketTier.PaymentMethod.OFFLINE, price="107.09")
+    payment = _payment(ticket, "107.09", user=holder)
+    _delete(holder)
+    record = PlatformFeeRecord.objects.get(pk=payment.pk)
+    assert record.sold_at is None
+    assert _summary(org, _MARCH) == ({}, 0, {})
+
+    TicketTier.objects.filter(pk=ticket.tier_id).update(payment_method=TicketTier.PaymentMethod.ONLINE)
+
+    money = {"EUR": D("107.09")}
+    assert _summary(org, _MARCH) == (money, 0, {})
+    assert _recap(_MARCH) == (1, money, 0, {})
+    assert _report_online(org, _MARCH) == (money, {})
+
+
 def test_the_window_of_records_includes_its_start_and_excludes_its_end(org: Organization) -> None:
     start, end = period_bounds(*_MARCH)
     inside = end - timedelta(microseconds=1)

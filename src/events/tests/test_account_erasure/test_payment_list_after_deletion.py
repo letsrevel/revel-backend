@@ -452,6 +452,29 @@ def test_payment_removed_while_the_page_is_read(
     assert [row["user_email"] for row in body["results"]] == [None, None, None]
 
 
+def test_payment_removed_between_the_two_loads_of_a_page(
+    client_: Client, org: Organization, leaver: RevelUser, sales: Sales
+) -> None:
+    """The live rows are read before the records, so a row that moves in between is not lost."""
+    loads: list[str] = []
+
+    def delete_after_first_load(execute: t.Any, sql: str, params: t.Any, many: bool, context: t.Any) -> t.Any:
+        result = execute(sql, params, many, context)
+        tables = [name for name in ("events_membershippayment", "events_platformfeerecord") if f'FROM "{name}"' in sql]
+        if not loads and len(tables) == 1 and "UNION" not in sql and sql.startswith("SELECT"):
+            loads.append(tables[0])
+            _delete(leaver)
+        return result
+
+    with connection.execute_wrapper(delete_after_first_load):
+        body = _get(client_, org, status="succeeded")
+
+    assert len(loads) == 1
+    assert not MembershipPayment.objects.filter(pk=sales.removed[0].pk).exists()
+    expected = [sales.kept[0], sales.removed[0], sales.removed[2], sales.kept[1]]
+    assert _ids(body["results"]) == [str(p.pk) for p in expected]
+
+
 @pytest.mark.parametrize("role", ["staff", "member"])
 def test_include_removed_needs_the_permission(
     org: Organization, revel_user_factory: RevelUserFactory, role: str
