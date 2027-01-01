@@ -62,13 +62,30 @@ class TestEnablingInvoicing:
         organization.refresh_from_db()
         assert organization.invoicing_mode == Organization.InvoicingMode.NONE
 
-    @pytest.mark.parametrize("country", ["BE", "PL", "IT", "DE", "ES"])
+    @pytest.mark.parametrize("country", ["BE", "PL", "IT", "DE"])
     def test_other_countries_can_enable(self, organization: Organization, country: str) -> None:
         _ready_in(organization, country, Organization.InvoicingMode.NONE)
 
         set_invoicing_mode(organization, Organization.InvoicingMode.AUTO)
 
         assert organization.invoicing_mode == Organization.InvoicingMode.AUTO
+
+    def test_spain_can_enable_until_2027(self, organization: Organization) -> None:
+        _ready_in(organization, "ES", Organization.InvoicingMode.NONE)
+
+        with freeze_time("2026-12-31 12:00"):
+            set_invoicing_mode(organization, Organization.InvoicingMode.AUTO)
+
+        assert organization.invoicing_mode == Organization.InvoicingMode.AUTO
+
+    def test_spain_cannot_enable_from_2027(self, organization: Organization) -> None:
+        _ready_in(organization, "ES", Organization.InvoicingMode.NONE)
+
+        with freeze_time("2027-01-01 12:00"), pytest.raises(CountryComplianceError, match=country_name("ES")):
+            set_invoicing_mode(organization, Organization.InvoicingMode.AUTO)
+
+        organization.refresh_from_db()
+        assert organization.invoicing_mode == Organization.InvoicingMode.NONE
 
     def test_none_is_always_allowed(self, organization: Organization) -> None:
         _ready_in(organization, "HR", Organization.InvoicingMode.HYBRID)
