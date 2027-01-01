@@ -36,6 +36,21 @@ Release authors: a release that the previous release's code cannot run against n
 - A later Stripe event no longer moves the date of a partial refund of a membership payment (#2141).
   - The date now moves only when the refunded amount goes up, so the refund stays in its period of the revenue report.
   - Dates that are already stored do not change.
+- Deleting a member in the Django admin now has the same effect on live subscriptions as in the API (#2152).
+  - The live subscription ends, and Stripe stops the billing.
+  - This applies to the delete page, to the delete checkbox on the organization page and to the bulk delete.
+  - On the organization page, the delete is refused if the user of that member changed after the page was opened.
+- The Django admin no longer moves a member with a live subscription to another user or organization (#2153).
+  - It shows an error, and nothing is saved.
+  - Staff must end the subscription first.
+  - Before, the first user stayed subscribed and Stripe kept billing them.
+- A save of more Django admin pages that were opened earlier no longer puts old values back (#2154).
+  - On the event page: invitations and waitlist entries.
+  - On the organization page: event series, venues, questionnaires and staff.
+  - On the pages of a membership tier and of an event invitation.
+  - An edited row is refused if it changed after the page was opened.
+  - The error asks for a reload of the page.
+  - A row that was removed after the page was opened no longer blocks the save, unless you edited that row.
 
 ## [3.42.1] - 2027-01-01
 
