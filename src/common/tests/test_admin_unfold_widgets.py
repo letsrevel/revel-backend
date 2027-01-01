@@ -1,6 +1,7 @@
 """Guard: every field declared on a Django admin form uses an Unfold widget.
 
 Plain Django widgets have no outline on the dark Unfold theme, so a declared field with one is hard to see.
+A hidden input is never visible, so it is exempt.
 The guard walks every registered ModelAdmin and its inlines, plus the admin forms that no ModelAdmin
 registers (the admin action and view forms).
 """
@@ -47,6 +48,6 @@ def test_declared_fields_use_unfold_widgets(form_cls: type[forms.BaseForm]) -> N
     offenders = [
         f"{name} ({type(field.widget).__name__})"
         for name, field in _own_fields(form_cls).items()
-        if not isinstance(field.widget, UNFOLD_WIDGETS)
+        if not field.widget.is_hidden and not isinstance(field.widget, UNFOLD_WIDGETS)
     ]
     assert not offenders, f"{form_cls.__qualname__} declares fields with plain Django widgets: {offenders}"
