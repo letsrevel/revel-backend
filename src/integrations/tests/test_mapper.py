@@ -248,6 +248,21 @@ def test_unlimited_tier_uses_max_attendees(clean_event: Event) -> None:
     assert mapped.tiers[0].remote.quantity_total == 250
 
 
+@pytest.mark.parametrize(
+    ("capacity", "total_quantity", "expected"),
+    [(50, 100, 50), (50, 20, 20), (0, 100, 100)],
+)
+def test_tier_quantity_is_not_above_the_event_capacity(
+    clean_event: Event, capacity: int, total_quantity: int, expected: int
+) -> None:
+    """A tier's own quantity is capped by the effective capacity, as in the Revel checkout (#2115)."""
+    clean_event.max_attendees = capacity
+    clean_event.save()
+    _tier(clean_event, "Capped", total_quantity=total_quantity)
+    mapped = mapper.map_event(clean_event, remote_paused={}, remote_tier_ids={})
+    assert [m.remote.quantity_total for m in mapped.tiers] == [expected]
+
+
 @pytest.mark.parametrize("max_attendees", [250, 0])
 def test_unlimited_tier_respects_the_venue_capacity(clean_event: Event, max_attendees: int) -> None:
     """The quantity is the effective capacity, as in the Revel checkout (#2042)."""
