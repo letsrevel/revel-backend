@@ -5,6 +5,7 @@ import threading
 import typing as t
 
 import pytest
+from django.contrib.auth.models import Permission
 from django.db import connection, transaction
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
@@ -185,11 +186,38 @@ def test_organization_page_still_adds_a_member_and_deletes_a_stale_row(
 def test_a_member_row_adds_one_hidden_input(admin: Client, organization_membership: OrganizationMember) -> None:
     """Django refuses a POST with over 1000 inputs, so a row has one hidden copy of its values."""
     data = _parse(admin.get(_url("organization", organization_membership)))
-    row = {k.removeprefix("memberships-0-") for k in data if k.startswith("memberships-0-")}
+    row = {k for k in data if k.startswith(("memberships-0-", "initial-memberships-0-"))}  # Django's own too
 
     # ``tier`` has no selected option here, so the parser does not list it.
-    assert row == {"id", "organization", "user", "status", "shown"}
+    assert row == {f"memberships-0-{name}" for name in ("id", "organization", "user", "status", "shown")}
     assert set(json.loads(data["memberships-0-shown"][0])) == {"user", "status", "tier"}
+
+
+def test_member_page_hides_the_row_of_the_shown_value(
+    admin: Client, organization_membership: OrganizationMember
+) -> None:
+    response = admin.get(_url("member", organization_membership))
+
+    hidden = {
+        field.field.name: "hidden" in fieldset.classes
+        for fieldset in response.context["adminform"]
+        for line in fieldset
+        for field in line
+        if not field.is_readonly
+    }
+    assert hidden == {"user": False, "organization": False, "tier": False, "status": False, "shown": True}
+
+
+@pytest.mark.parametrize("page", PAGES)
+def test_a_view_only_user_can_open_the_page(
+    client: Client, revel_user_factory: t.Any, organization_membership: OrganizationMember, page: Page
+) -> None:
+    viewer = revel_user_factory(is_staff=True)
+    codenames = ["view_organization", "view_organizationmember"]
+    viewer.user_permissions.add(*Permission.objects.filter(content_type__app_label="events", codename__in=codenames))
+    client.force_login(viewer)
+
+    assert client.get(_url(page, organization_membership)).status_code == 200
 
 
 # ---- Locks ----

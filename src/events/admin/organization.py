@@ -815,6 +815,11 @@ class OrganizationMemberAdmin(ModelAdmin, UserLinkMixin, OrganizationLinkMixin):
     readonly_fields = ["created_at", "updated_at"]
     date_hierarchy = "created_at"
 
+    def get_fieldsets(self, request: HttpRequest, obj: models.OrganizationMember | None = None) -> list[t.Any]:
+        """Keep the hidden ``shown`` value out of sight: Unfold draws a label row for a hidden input too."""
+        fields = [name for name in self.get_fields(request, obj) if name != "shown"]
+        return [(None, {"fields": fields}), (None, {"fields": ["shown"], "classes": ["hidden"]})]
+
     def save_model(self, request: HttpRequest, obj: models.OrganizationMember, form: t.Any, change: bool) -> None:
         """Lock the organization before a ban: the ban removes the staff role, as on the member page."""
         from events.service.blacklist_service import lock_organization_for_staff_changes
