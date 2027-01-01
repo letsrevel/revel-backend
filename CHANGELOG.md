@@ -9,6 +9,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+## [3.42.1] - 2027-01-01
+
 ### Fixed
 
 - A save in the Django admin no longer puts back an old status or tier of an organization member (#2144).
