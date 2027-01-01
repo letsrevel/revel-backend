@@ -1,5 +1,6 @@
 """The other inlines of the event and organization pages keep newer values, and a removed row does not block (#2154)."""
 
+import json
 import typing as t
 from datetime import timedelta
 
@@ -45,7 +46,11 @@ def waitlist(event: models.Event, member_user: RevelUser) -> models.EventWaitLis
 
 @pytest.fixture
 def staff(organization: models.Organization, member_user: RevelUser) -> models.OrganizationStaff:
-    return models.OrganizationStaff.objects.create(organization=organization, user=member_user)
+    """With a right that a new staff row does not have."""
+    row = models.OrganizationStaff.objects.create(organization=organization, user=member_user)
+    row.permissions["default"]["edit_organization"] = True
+    row.save()
+    return row
 
 
 class Row(t.NamedTuple):
@@ -358,6 +363,89 @@ def test_the_rows_add_no_many_to_many_query(
 
     assert count() == one
     assert one[0] > 0
+
+
+# ---- An untouched row that links to a deleted object ----
+
+
+class Linked(t.NamedTuple):
+    parent: str
+    prefix: str
+    edit: tuple[str, str]  # an input of the row and its new value
+
+
+LINKED = {
+    "invitation": Linked("event", "invitations", ("custom_message", "Late")),
+    "org_questionnaire": Linked("organization", "org_questionnaires", ("members_exempt", "on")),
+    "organization_membership": Linked("organization", "memberships", ("status", "paused")),
+}
+
+
+def _open_then_delete_the_linked_object(
+    admin: Client, request: pytest.FixtureRequest, name: str
+) -> tuple[t.Any, str, dict[str, t.Any], str]:
+    obj = request.getfixturevalue(name)
+    if name == "organization_membership":
+        linked: Model = models.MembershipTier.objects.create(organization=obj.organization, name="Gold")
+        _set(obj, tier=linked)
+    else:
+        linked = obj.tiers.get() if name == "invitation" else obj.event_series.get()
+    url = _change_url(getattr(obj, LINKED[name].parent))
+    data: dict[str, t.Any] = _parse(admin.get(url))
+    linked.delete()
+    return obj, url, data, _row_of(data, LINKED[name].prefix, obj)
+
+
+@pytest.mark.parametrize("name", LINKED)
+def test_an_untouched_row_with_a_deleted_link_does_not_block_and_is_not_written(
+    admin: Client, request: pytest.FixtureRequest, name: str
+) -> None:
+    obj, url, data, _ = _open_then_delete_the_linked_object(admin, request, name)
+    tables = [obj._meta.db_table, *(f.remote_field.through._meta.db_table for f in obj._meta.many_to_many)]
+
+    with CaptureQueriesContext(connection) as ctx:
+        response = admin.post(url, {**data, "name": "Renamed"})
+
+    assert response.status_code == 302, _errors(response)
+    parent = getattr(obj, LINKED[name].parent)
+    assert type(parent).objects.get(pk=parent.pk).name == "Renamed"
+    written = tuple(f'{verb} "{table}"' for verb in ("UPDATE", "INSERT INTO", "DELETE FROM") for table in tables)
+    assert [q["sql"] for q in ctx.captured_queries if q["sql"].startswith(written)] == []
+
+
+@pytest.mark.parametrize("name", LINKED)
+def test_an_edited_row_with_a_deleted_link_keeps_its_errors(
+    admin: Client, request: pytest.FixtureRequest, name: str
+) -> None:
+    obj, url, data, row = _open_then_delete_the_linked_object(admin, request, name)
+    before = type(obj).objects.filter(pk=obj.pk).values().get()
+    field, value = LINKED[name].edit
+
+    response = admin.post(url, {**data, row + field: value})
+
+    assert response.status_code == 200
+    assert "Select a valid choice" in _errors(response)
+    assert type(obj).objects.filter(pk=obj.pk).values().get() == before
+
+
+@pytest.mark.parametrize("forged", [False, True])
+def test_a_forged_shown_value_does_not_write_an_invalid_value(admin: Client, venue: models.Venue, forged: bool) -> None:
+    """With an honest shown value the changed value is validated. With a forged one the row is not written."""
+    url = _change_url(venue.organization)
+    data: dict[str, t.Any] = _parse(admin.get(url))
+    data[_row_of(data, "venues", venue) + "capacity"] = "-5"
+    if forged:
+        shown = json.loads(data["venues-SHOWN"][0])
+        shown[str(venue.pk)]["capacity"] = "-5"
+        data["venues-SHOWN"] = json.dumps(shown)
+
+    with CaptureQueriesContext(connection) as ctx:
+        response = admin.post(url, data)
+
+    assert response.status_code == (302 if forged else 200), _errors(response)
+    assert _updates(ctx, venue) == []
+    venue.refresh_from_db()
+    assert venue.capacity == 10
 
 
 # ---- The single pages ----

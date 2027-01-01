@@ -147,6 +147,19 @@ class ShownRowForm(forms.ModelForm):  # type: ignore[type-arg]
     def full_clean(self) -> None:
         super().full_clean()
         ignore_untouched_removed_row(self)
+        if self.errors and self._is_untouched_row():
+            self.errors.clear()
+            self.cleaned_data.clear()  # As for a removed row: an incomplete row must not count as a duplicate.
+
+    def _is_untouched_row(self) -> bool:
+        """Whether this is an existing inline row that the admin did not edit or tick. Django does not write it.
+
+        Its errors must not block the page, for example when an object that it links to was deleted meanwhile.
+        """
+        if self.prefix is None or self.instance._state.adding or self._shown() is None:
+            return False
+        ticked = "DELETE" in self.fields and self["DELETE"].data
+        return not ticked and not self.has_changed()
 
     def clean(self) -> dict[str, t.Any] | None:
         cleaned_data = super().clean()

@@ -51,6 +51,7 @@ Release authors: a release that the previous release's code cannot run against n
   - An edited row is refused if it changed after the page was opened.
   - The error asks for a reload of the page.
   - A row that was removed after the page was opened no longer blocks the save, unless you edited that row.
+  - The same applies to a row that links to something that was deleted meanwhile, for example a membership tier.
 
 ## [3.42.1] - 2027-01-01
 
