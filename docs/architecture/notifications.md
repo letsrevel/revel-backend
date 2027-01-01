@@ -307,6 +307,22 @@ Notifications are triggered from the service layer via Django signals and direct
     the transactional email templates. See `NotificationDigest._build_notification_groups`
     in `notifications/service/digest.py`.
 
+### Digest sweep
+
+`send_notification_digests` runs every hour. `NotificationPreference.last_digest_at` records the last sweep that served
+the user, also when there was nothing to send (#2105).
+
+- **Slot:** the current clock hour (hourly), or the latest send time (daily; weekly on Mondays). A daily or weekly slot
+  starts 30 minutes before the send time. It stays due until a sweep serves it, so a late sweep still sends the digest.
+- **No sweep has served the user yet** (`last_digest_at` is empty): there is nothing to catch up with. A daily or weekly slot
+  then ends 30 minutes after the send time.
+- **Lookback:** one period plus 24 hours. A notification that has an email delivery in any status is never in a
+  digest, so the overlap repeats nothing. An outage of more than about a day can still lose notifications.
+- **One transaction per user** (`send_due_digest`): lock the preferences, read the settings again, lock the
+  notifications, write the deliveries, publish the email, commit. The publish comes before the commit, on purpose: a stop
+  in the middle can repeat a digest once, but it cannot lose one that is recorded as sent.
+- **An error for one user** is logged as `digest_failed`. The sweep goes on, and the task fails at the end.
+
 !!! info "Event times render in the event's timezone (1.64.0)"
     Event times in notifications and emails are always rendered in the **event's own
     timezone** (via `format_event_datetime`), not the recipient's or the server's.

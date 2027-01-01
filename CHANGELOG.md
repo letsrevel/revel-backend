@@ -58,6 +58,14 @@ Release authors: a release that the previous release's code cannot run against n
   - The error asks for a reload of the page.
   - A row that was removed after the page was opened no longer blocks the save, unless you edited that row.
   - The same applies to a row that links to something that was deleted meanwhile, for example a membership tier.
+- Email digests no longer lose or skip notifications when the hourly digest job runs late, is missed or stops early (#2105).
+  - A daily or weekly digest goes out at the next run of the job, not a day or a week later.
+  - A digest looks 24 hours further back than its period, so a gap between two runs loses nothing. This also covers the 25-hour day in autumn.
+  - A notification is marked as sent only if it was in the email.
+  - If the job stops in the middle, the next run sends what is left. A digest can go out twice only if the job stops in the moment between the send and the save of its record.
+  - An error in the digest of one user no longer stops the digests of the other users.
+  - A change of the digest settings, or an unsubscribe, while the job runs is respected.
+  - If you move the send time to a time that is already past, the next run sends a digest with the new notifications.
 
 ## [3.42.1] - 2027-01-01
 

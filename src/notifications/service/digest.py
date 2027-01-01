@@ -3,9 +3,12 @@
 import html
 import re
 import typing as t
+from collections.abc import Iterable
 from datetime import UTC, datetime, time, timedelta
+from uuid import UUID
 
 import structlog
+from django.db import transaction
 from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.template.loader import render_to_string
 from django.utils import timezone, translation
@@ -18,9 +21,11 @@ from notifications.enums import (
     MANDATORY_TYPES,
     TRANSACTIONAL_TYPES,
     DeliveryChannel,
+    DeliveryStatus,
     NotificationType,
 )
-from notifications.models import Notification, NotificationPreference
+from notifications.models import Notification, NotificationDelivery, NotificationPreference
+from notifications.service.email_policy import may_email, suppression_for
 from notifications.service.preferences import get_or_create_preferences
 from notifications.utils import drop_gfm_tilde_escape, format_datetime, map_outside_code_spans
 
@@ -30,6 +35,11 @@ logger = structlog.get_logger(__name__)
 _IMMEDIATE_EMAIL_GRACE = timedelta(hours=1)
 # How long after the grace period the hourly task still dispatches a lost result of a guest again.
 _GUEST_RESULT_RECOVERY = timedelta(hours=24)
+# How much further back than one period a digest looks, for late and missed sweeps and the 25-hour day. It repeats
+# nothing: a notification with an email delivery is never pending.
+_LATE_SWEEP_MARGIN = timedelta(hours=24)
+# A daily or weekly digest may go out this long before its send time.
+_SEND_TIME_TOLERANCE = timedelta(minutes=30)
 
 
 class DigestNotification(t.TypedDict):
@@ -54,15 +64,15 @@ class DigestGroup(t.TypedDict):
 class NotificationDigest:
     """Service for building and sending notification digests."""
 
-    def __init__(self, user: RevelUser, notifications: QuerySet[Notification]):
+    def __init__(self, user: RevelUser, notifications: Iterable[Notification]):
         """Initialize digest.
 
         Args:
             user: User to send digest to
-            notifications: QuerySet of notifications to include
+            notifications: Notifications to include. They are read once, here.
         """
         self.user = user
-        self.notifications = notifications
+        self.notifications = sorted(notifications, key=lambda notification: notification.created_at)
 
     def build_digest_content(self) -> tuple[str, str, str]:
         """Build digest email content.
@@ -77,7 +87,7 @@ class NotificationDigest:
     def _build_digest_content(self) -> tuple[str, str, str]:
         """Render the digest; callers must have the recipient's language active."""
         # Count totals
-        total_count = self.notifications.count()
+        total_count = len(self.notifications)
 
         # Build subject
         # Same msgid the digest templates emit via {% blocktranslate count counter=... %},
@@ -139,7 +149,7 @@ class NotificationDigest:
         """
         groups: dict[str, DigestGroup] = {}
 
-        for notif in self.notifications.select_related("user").order_by("created_at"):
+        for notif in self.notifications:
             notif_type = notif.notification_type
 
             if notif_type not in groups:
@@ -187,7 +197,7 @@ class NotificationDigest:
         logger.info(
             "digest_email_sent",
             user_id=str(self.user.id),
-            notification_count=self.notifications.count(),
+            notification_count=len(self.notifications),
         )
 
         return True
@@ -329,12 +339,12 @@ def get_overdue_guest_results() -> QuerySet[Notification]:
 
 
 def should_send_digest_now(user: RevelUser) -> bool:
-    """Check if it's time to send digest to user based on their preferences.
+    """Check if a digest is due for the user.
 
-    Hourly digests run on every sweep. Daily/weekly digests match the user's
-    preferred send time, wrapping across midnight. The window is half-open
-    (30 minutes before included, 30 minutes after excluded), so that one hourly
-    sweep matches each send time.
+    The latest slot is the current clock hour (hourly), or the latest send time that is at most 30 minutes ahead
+    (daily, weekly on Mondays). It is due until a sweep has served it, so a late sweep still sends it (#2105).
+    A user that no sweep has served yet has no slot to catch up with: for them, a daily or weekly slot also ends
+    30 minutes after the send time.
 
     Args:
         user: User to check
@@ -343,35 +353,30 @@ def should_send_digest_now(user: RevelUser) -> bool:
         True if digest should be sent now
     """
     prefs = get_or_create_preferences(user)
+    now = timezone.now()
+    last = prefs.last_digest_at
 
     if prefs.digest_frequency == NotificationPreference.DigestFrequency.IMMEDIATE:
         return False  # No digest for immediate mode
 
     if prefs.digest_frequency == NotificationPreference.DigestFrequency.HOURLY:
-        return True  # Hourly digests ignore daily/weekly send time
+        return last is None or last < now.replace(minute=0, second=0, microsecond=0)
 
-    now = timezone.localtime(timezone.now()).replace(second=0, microsecond=0)
+    local_now = timezone.localtime(now)
     preferred_time = time(prefs.digest_send_time.hour, prefs.digest_send_time.minute)
-
-    def since_target(target: datetime) -> timedelta:
-        # In UTC: a subtraction in one zone counts wall-clock time, which jumps on summer time days.
-        return now.astimezone(UTC) - target.astimezone(UTC)
-
-    candidates = [
-        datetime.combine(now.date() + timedelta(days=offset), preferred_time, tzinfo=now.tzinfo)
-        for offset in (-1, 0, 1)
+    weekly = prefs.digest_frequency == NotificationPreference.DigestFrequency.WEEKLY
+    days = [local_now.date() + timedelta(days=offset) for offset in range(-7, 2)]
+    # In UTC: arithmetic in one zone counts wall-clock time, which jumps on summer time days.
+    targets = [
+        datetime.combine(day, preferred_time, tzinfo=local_now.tzinfo).astimezone(UTC)
+        for day in days
+        if not weekly or day.weekday() == 0
     ]
-    nearest_target = min(candidates, key=lambda dt: abs(since_target(dt)))
+    target = max(target for target in targets if target - _SEND_TIME_TOLERANCE <= now)
 
-    if not -timedelta(minutes=30) <= since_target(nearest_target) < timedelta(minutes=30):
-        return False  # Not within send window
-
-    # For weekly, also check day of week of the matched target window
-    if prefs.digest_frequency == NotificationPreference.DigestFrequency.WEEKLY:
-        if nearest_target.weekday() != 0:
-            return False
-
-    return True
+    if last is None:
+        return now < target + _SEND_TIME_TOLERANCE
+    return last < target - _SEND_TIME_TOLERANCE
 
 
 def get_digest_lookback_period(frequency: str) -> timedelta:
@@ -394,3 +399,79 @@ def get_digest_lookback_period(frequency: str) -> timedelta:
         return timedelta(weeks=1)
     else:
         raise ValueError(f"Invalid digest frequency: {frequency}")
+
+
+def get_digest_users() -> QuerySet[NotificationPreference]:
+    """Get the preferences of the users who want a digest and have not opted out of email globally.
+
+    Per-type opt-outs are applied per user in :func:`get_digest_items` (#1030). An erased account gets no
+    digest (#1476).
+    """
+    return NotificationPreference.objects.exclude(
+        digest_frequency=NotificationPreference.DigestFrequency.IMMEDIATE
+    ).filter(
+        silence_all_notifications=False,
+        enabled_channels__contains=[DeliveryChannel.EMAIL],
+        user__erased_at__isnull=True,
+    )
+
+
+def get_digest_items(prefs: NotificationPreference) -> QuerySet[Notification]:
+    """Get the notifications for the next digest of the user, restricted to the types they may be emailed."""
+    since = timezone.now() - get_digest_lookback_period(prefs.digest_frequency) - _LATE_SWEEP_MARGIN
+    emailable_types = [nt for nt in NotificationType if may_email(prefs.user, nt)]
+    return get_pending_notifications_for_digest(prefs.user, since).filter(notification_type__in=emailable_types)
+
+
+@transaction.atomic
+def send_due_digest(prefs_id: UUID) -> bool:
+    """Send the digest of one user, if it is still due, and record it in the same transaction.
+
+    The email is published before the commit, on purpose. A stop before the publish rolls everything back, and the
+    next sweep sends the digest. A stop between the publish and the commit repeats the digest once. The other order
+    would lose it with a record that says "sent". The email task reads nothing that this transaction writes.
+
+    The lock on the preferences makes a second sweep wait, and then it finds the slot served. All settings are read
+    after that lock. The locks on the notifications stop a dispatch from sending the same email at the same time.
+
+    Args:
+        prefs_id: Primary key of the user's notification preferences
+
+    Returns:
+        True if a digest was sent
+    """
+    prefs = NotificationPreference.objects.select_for_update(no_key=True).filter(pk=prefs_id).first()
+    if prefs is None or not prefs.is_channel_enabled(DeliveryChannel.EMAIL):
+        return False
+    # The user is loaded here, not joined above: that query can have waited for the lock, with an older user row.
+    if prefs.user.erased_at or not should_send_digest_now(prefs.user):
+        return False
+
+    now = timezone.now()
+    NotificationPreference.objects.filter(pk=prefs_id).update(last_digest_at=now)
+    if suppression_for(prefs.user.email) is not None:
+        return False
+
+    # In pk order, as "mark all as read" does, so that the two cannot deadlock.
+    locked = list(get_digest_items(prefs).order_by("pk").select_for_update(no_key=True, of=("self",)))
+    # A dispatch can have recorded its email while the query above waited for the lock.
+    emailed = set(
+        NotificationDelivery.objects.filter(notification__in=locked, channel=DeliveryChannel.EMAIL).values_list(
+            "notification_id", flat=True
+        )
+    )
+    notifications = [notification for notification in locked if notification.pk not in emailed]
+    if not notifications:
+        return False
+
+    NotificationDelivery.objects.bulk_create(
+        NotificationDelivery(
+            notification=notification,
+            channel=DeliveryChannel.EMAIL,
+            status=DeliveryStatus.SENT,
+            delivered_at=now,
+            metadata={"digest": True},
+        )
+        for notification in notifications
+    )
+    return NotificationDigest(prefs.user, notifications).send_digest_email()
