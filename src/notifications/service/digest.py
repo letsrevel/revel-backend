@@ -5,6 +5,7 @@ import re
 import typing as t
 from collections.abc import Iterable
 from datetime import UTC, datetime, time, timedelta
+from enum import Enum, auto
 from uuid import UUID
 
 import structlog
@@ -43,6 +44,14 @@ _GUEST_RESULT_RECOVERY = timedelta(hours=24)
 _DIGEST_OVERLAP = timedelta(hours=1)
 # A daily or weekly digest may go out this long before its send time.
 _SEND_TIME_TOLERANCE = timedelta(minutes=30)
+
+
+class DigestResult(Enum):
+    """What :func:`send_due_digest` did for one user."""
+
+    SENT = auto()
+    NOT_SENT = auto()
+    NOTHING_RENDERED = auto()
 
 
 class DigestNotification(t.TypedDict):
@@ -442,7 +451,7 @@ def get_digest_items(prefs: NotificationPreference) -> QuerySet[Notification]:
 
 
 @transaction.atomic
-def send_due_digest(prefs_id: UUID) -> bool:
+def send_due_digest(prefs_id: UUID) -> DigestResult:
     """Send the digest of one user, if it is still due, and record it in the same transaction.
 
     The email is published before the commit, on purpose. A stop before the publish rolls everything back, and the
@@ -457,19 +466,20 @@ def send_due_digest(prefs_id: UUID) -> bool:
         prefs_id: Primary key of the user's notification preferences
 
     Returns:
-        True if a digest was sent
+        What happened. ``NOTHING_RENDERED`` is not an exception: that would roll back the served slot, and the same
+        notifications would then block the digests of the user.
     """
     prefs = NotificationPreference.objects.select_for_update(no_key=True).filter(pk=prefs_id).first()
     if prefs is None or not prefs.is_channel_enabled(DeliveryChannel.EMAIL):
-        return False
+        return DigestResult.NOT_SENT
     # The user is loaded here, not joined above: that query can have waited for the lock, with an older user row.
     if prefs.user.erased_at or not should_send_digest_now(prefs.user):
-        return False
+        return DigestResult.NOT_SENT
 
     now = timezone.now()
     NotificationPreference.objects.filter(pk=prefs_id).update(last_digest_at=now)
     if suppression_for(prefs.user.email) is not None:
-        return False
+        return DigestResult.NOT_SENT
 
     # In pk order, as "mark all as read" does, so that the two cannot deadlock.
     locked = list(get_digest_items(prefs).order_by("pk").select_for_update(no_key=True, of=("self",)))
@@ -480,10 +490,12 @@ def send_due_digest(prefs_id: UUID) -> bool:
         )
     )
     notifications = [notification for notification in locked if notification.pk not in emailed]
+    if not notifications:
+        return DigestResult.NOT_SENT
     digest = NotificationDigest(prefs.user, notifications)
     content = digest.build_digest_content()
     if not digest.notifications:
-        return False  # nothing is pending, or nothing can be rendered: the slot is served
+        return DigestResult.NOTHING_RENDERED
 
     NotificationDelivery.objects.bulk_create(
         NotificationDelivery(
@@ -496,4 +508,4 @@ def send_due_digest(prefs_id: UUID) -> bool:
         for notification in digest.notifications
     )
     digest.publish(content)
-    return True
+    return DigestResult.SENT

@@ -324,7 +324,8 @@ the user, also when there was nothing to send (#2105).
   notifications, write the deliveries, publish the email, commit. The publish comes before the commit, on purpose: a stop
   in the middle can repeat a digest once, but it cannot lose one that is recorded as sent.
 - **A notification that cannot be rendered** is left out and logged as `digest_item_failed`, with its id and type. It gets no
-  delivery and stays unread in the app. If no notification can be rendered, no email goes out and the slot is served.
+  delivery and stays unread in the app. If no notification can be rendered, no email goes out, the slot is served, and the task
+  fails at the end.
 - **Any other error for one user** rolls back, so the next sweep tries again. It is logged as `digest_failed`.
   The sweep goes on, and the task fails at the end.
 

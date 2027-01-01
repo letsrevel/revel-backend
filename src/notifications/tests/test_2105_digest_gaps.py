@@ -19,6 +19,7 @@ from common.templatetags.markdown_tags import markdown
 from notifications.enums import DeliveryChannel, NotificationType
 from notifications.models import EmailSuppression, Notification, NotificationDelivery, NotificationPreference
 from notifications.service import digest
+from notifications.service.digest import DigestResult
 from notifications.service.email_policy import suppress
 from notifications.tasks import deliver_to_channel, send_notification_digests
 
@@ -205,19 +206,37 @@ class TestNotificationThatCannotBeRendered:
         assert [_sweep(MONDAY_9 + timedelta(hours=n)) for n in (1, 24)] == [0, 1]
         assert send.call_args.kwargs["subject"] == "1 new notification"
 
-    def test_only_bad_items_send_nothing_and_serve_the_slot(self, send: MagicMock, regular_user: RevelUser) -> None:
-        _digest_user(regular_user, Frequency.DAILY)
+    def test_only_bad_items_fail_the_task_once_and_serve_the_slot(
+        self, send: MagicMock, regular_user: RevelUser, member_user: RevelUser
+    ) -> None:
+        for user in (regular_user, member_user):
+            _digest_user(user, Frequency.DAILY)
+        _notify(member_user, MONDAY_9 - timedelta(hours=3), "Good")
         for _ in range(2):
             self._break(_notify(regular_user, MONDAY_9 - timedelta(hours=3), "Bad"), "context")
-        assert _sweep(MONDAY_9) == 0
-        send.assert_not_called()
-        assert _email_deliveries(regular_user) == 0
-        assert _last_digest_at(regular_user) == MONDAY_9
+        with pytest.raises(RuntimeError, match="1 digests failed"):
+            _sweep(MONDAY_9)
+        send.assert_called_once()
+        assert send.call_args.kwargs["to"] == member_user.email
+        assert [_email_deliveries(user) for user in (regular_user, member_user)] == [0, 1]
+        assert [_last_digest_at(user) for user in (regular_user, member_user)] == [MONDAY_9, MONDAY_9]
 
         _notify(regular_user, MONDAY_9 + timedelta(hours=1), "Next day")
         with patch("notifications.service.digest.logger") as logger:
             assert [_sweep(MONDAY_9 + timedelta(hours=n)) for n in (1, 24)] == [0, 1]
         logger.error.assert_not_called()  # the bad items are out of the window
+
+    def test_bad_item_in_the_overlap_fails_the_next_hourly_sweep_once_more(
+        self, send: MagicMock, regular_user: RevelUser
+    ) -> None:
+        """The next hourly digest looks back one more hour, so it tries the item a second time, and then no more."""
+        _digest_user(regular_user, Frequency.HOURLY)
+        self._break(_notify(regular_user, MONDAY_9 - timedelta(minutes=30), "Bad"), "context")
+        for hour in (0, 1):
+            with pytest.raises(RuntimeError):
+                _sweep(MONDAY_9 + timedelta(hours=hour))
+        assert _sweep(MONDAY_9 + timedelta(hours=2)) == 0
+        send.assert_not_called()
 
     def test_soft_time_limit_in_an_item_rolls_back(self, send: MagicMock, regular_user: RevelUser) -> None:
         _digest_user(regular_user, Frequency.DAILY)
@@ -417,7 +436,7 @@ class TestSettingsAreReadAtSendTime:
         _notify(user, MONDAY_9 - timedelta(hours=1), "Due")
         real = digest.send_due_digest
 
-        def change_first(prefs_id: UUID) -> bool:
+        def change_first(prefs_id: UUID) -> DigestResult:
             change()
             return real(prefs_id)
 
@@ -501,7 +520,7 @@ def test_two_sweeps_at_the_same_time_send_one_digest(regular_user: RevelUser) ->
         assert second_has_read.wait(20)
         sleep(0.5)  # the second sweep is now at the lock
 
-    def send_due(prefs_id: UUID) -> bool:
+    def send_due(prefs_id: UUID) -> DigestResult:
         if publishing.is_set():
             second_has_read.set()
         return real(prefs_id)
@@ -534,7 +553,7 @@ def test_digest_waits_for_a_dispatch_that_sends_the_same_email(send: MagicMock, 
     found_pending = Event()
     real = digest.send_due_digest
 
-    def send_due(prefs_id: UUID) -> bool:
+    def send_due(prefs_id: UUID) -> DigestResult:
         found_pending.set()
         return real(prefs_id)
 

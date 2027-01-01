@@ -307,10 +307,12 @@ def send_notification_digests() -> dict[str, t.Any]:
         Dict with digest stats
 
     Raises:
-        RuntimeError: If the digest of one or more users failed (after processing all). They stay due.
+        RuntimeError: If the digest of one or more users failed (after processing all). They stay due, except when
+            none of their notifications can be rendered.
     """
     from accounts.utils.email_normalization import normalize_email_for_matching
     from notifications.service.digest import (
+        DigestResult,
         get_digest_items,
         get_digest_users,
         get_overdue_guest_results,
@@ -344,10 +346,14 @@ def send_notification_digests() -> dict[str, t.Any]:
             try:
                 if not get_digest_items(prefs).exists():
                     nothing_to_send.append(prefs.pk)
-                elif send_due_digest(prefs.pk):
+                    continue
+                result = send_due_digest(prefs.pk)
+                if result is DigestResult.SENT:
                     digests_sent += 1
+                elif result is DigestResult.NOTHING_RENDERED:
+                    failed += 1  # each item is logged; the slot is served
                 else:
-                    digests_skipped += 1  # changed settings, another sweep was first, or no item can be rendered
+                    digests_skipped += 1  # the settings changed since the list was loaded, or another sweep was first
             except SoftTimeLimitExceeded:
                 raise  # the next sweep serves the rest
             except Exception as e:
