@@ -35,6 +35,7 @@ from events.admin.base import (
     LockStaffRowsMixin,
     MembershipTierInline,
     OrganizationLinkMixin,
+    OrganizationMemberForm,
     OrganizationMemberInline,
     OrganizationQuestionnaireInline,
     OrganizationStaffInline,
@@ -798,6 +799,8 @@ class OrganizationStaffAdmin(LockStaffRowsMixin, ModelAdmin, UserLinkMixin, Orga
 class OrganizationMemberAdmin(ModelAdmin, UserLinkMixin, OrganizationLinkMixin):  # type: ignore[misc]
     """Admin for OrganizationMember model."""
 
+    form = OrganizationMemberForm
+
     list_display = ["__str__", "user_link", "organization_link", "status", "tier_name", "created_at"]
     list_select_related = ["user", "organization", "tier"]
     list_filter = [
@@ -811,6 +814,11 @@ class OrganizationMemberAdmin(ModelAdmin, UserLinkMixin, OrganizationLinkMixin):
     autocomplete_fields = ["user", "organization", "tier"]
     readonly_fields = ["created_at", "updated_at"]
     date_hierarchy = "created_at"
+
+    def get_fieldsets(self, request: HttpRequest, obj: models.OrganizationMember | None = None) -> list[t.Any]:
+        """Keep the hidden ``shown`` value out of sight: Unfold draws a label row for a hidden input too."""
+        fields = [name for name in self.get_fields(request, obj) if name != "shown"]
+        return [(None, {"fields": fields}), (None, {"fields": ["shown"], "classes": ["hidden"]})]
 
     def save_model(self, request: HttpRequest, obj: models.OrganizationMember, form: t.Any, change: bool) -> None:
         """Lock the organization before a ban: the ban removes the staff role, as on the member page."""

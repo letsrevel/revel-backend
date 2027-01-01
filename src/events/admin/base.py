@@ -26,6 +26,7 @@ from accounts.utils.profile import normalized_name
 from common.models import SiteSettings
 from events import models
 from events.service.blacklist_service import lock_organization_for_staff_changes
+from events.utils.membership_access import is_banned_status
 from events.utils.refund_policy import MAX_CANCELLATION_DEADLINE_MINUTES, effective_cancellation_deadline_minutes
 from events.utils.ticket_tier_groups import waitlist_group_message
 
@@ -430,6 +431,94 @@ class OrganizationStaffForm(forms.ModelForm):  # type: ignore[type-arg]
         return t.cast(models.OrganizationStaff, super().save(commit))
 
 
+class OrganizationMemberForm(forms.ModelForm):  # type: ignore[type-arg]
+    """Keep a member status or tier that changed after the page was opened (#2144).
+
+    ``shown`` holds the values that the page showed, in one input per row: Django refuses a POST with too many
+    inputs (``DATA_UPLOAD_MAX_NUMBER_FIELDS``), so :class:`EditGuardForm` does not fit the inline. They are the
+    initial values of a bound form, so only an edit on the page counts as a change, and an untouched inline row is
+    not written. A checked row is locked, and refused when the stored values differ from the shown ones. The member
+    page checks always, as it writes the whole row.
+    """
+
+    shown = ShownValueField(required=False)
+
+    class Meta:
+        model = models.OrganizationMember
+        fields = "__all__"
+
+    def __init__(self, *args: t.Any, **kwargs: t.Any) -> None:
+        """Render the shown values, and compare a bound form with them."""
+        super().__init__(*args, **kwargs)
+        # In the inline, Django adds ``organization`` after this and it is not editable there.
+        self._guarded: list[str] = [name for name in ("user", "organization", "status", "tier") if name in self.fields]
+        if self.is_bound and (shown := self._shown()) is not None:
+            self.initial.update(shown)
+        if self.instance._state.adding:
+            return
+        values = {name: getattr(self.instance, self._column(name)) for name in self._guarded}
+        self.fields["shown"].initial = json.dumps(self._as_text(values))
+
+    def full_clean(self) -> None:
+        """An untouched inline row that another save removed must not block the page. Django does not write it."""
+        super().full_clean()
+        # An inline row that the page showed. A new row may be empty, and the member page has no prefix.
+        shown_row = self.prefix is not None and not self.empty_permitted
+        if shown_row and self.instance._state.adding and set(self.changed_data) <= {"id", "DELETE"}:
+            self.errors.clear()
+            self.cleaned_data.clear()  # Else the formset counts it as a duplicate of a new row for the same user.
+
+    def _column(self, name: str) -> str:
+        return t.cast(str, self._meta.model._meta.get_field(name).attname)
+
+    def _as_text(self, values: dict[str, t.Any]) -> dict[str, str]:
+        return {name: "" if value is None else str(value) for name, value in values.items()}
+
+    def _shown(self) -> dict[str, str] | None:
+        """The values that the page showed, or None when the hidden value is missing or malformed."""
+        try:
+            shown = json.loads(self.data.get(self.add_prefix("shown")) or "")
+        except ValueError:
+            return None
+        if not isinstance(shown, dict) or set(shown) != set(self._guarded):
+            return None
+        return shown
+
+    def clean(self) -> dict[str, t.Any] | None:
+        cleaned_data = super().clean()
+        if cleaned_data is None or self.instance._state.adding:
+            return cleaned_data
+        if self.prefix is not None and not self.has_changed():
+            return cleaned_data
+        # The organization before the member, as in the member services. A ban also removes the staff role.
+        if is_banned_status(cleaned_data.get("status")):
+            lock_organization_for_staff_changes(cleaned_data.get("organization") or self.instance.organization)
+        stored = (
+            models.OrganizationMember.objects.select_for_update(of=("self",))
+            .filter(pk=self.instance.pk)
+            .values_list(*(self._column(name) for name in self._guarded))
+            .first()
+        )
+        if stored is None or self._shown() != self._as_text(dict(zip(self._guarded, stored, strict=True))):
+            self.add_error(None, STALE_VALUE_MESSAGE)
+        return cleaned_data
+
+
+class OrganizationMemberFormSet(forms.BaseInlineFormSet):  # type: ignore[type-arg]
+    """Lock the edited member rows in pk order, before each form compares its row (#2144)."""
+
+    def full_clean(self) -> None:
+        if self.is_bound:
+            edited = [form.instance.pk for form in self.initial_forms if form.has_changed()]
+            list(
+                models.OrganizationMember.objects.select_for_update(of=("self",))
+                .filter(pk__in=edited)
+                .order_by("pk")
+                .values_list("pk", flat=True)
+            )
+        super().full_clean()
+
+
 # --- Inlines ---
 class OrganizationStaffInline(TabularInline):  # type: ignore[misc]
     model = models.OrganizationStaff
@@ -441,9 +530,20 @@ class OrganizationStaffInline(TabularInline):  # type: ignore[misc]
 
 class OrganizationMemberInline(TabularInline):  # type: ignore[misc]
     model = models.OrganizationMember
+    form = OrganizationMemberForm
+    formset = OrganizationMemberFormSet
     extra = 1
     autocomplete_fields = ["user", "tier"]
-    fields = ["user", "status", "tier"]
+    fields = ["user", "shown", "status", "tier"]
+
+    def get_fields(self, request: HttpRequest, obj: t.Any = None) -> list[t.Any]:
+        """No ``shown`` when the rows are read-only: Unfold would draw a cell for it that has no column header.
+
+        Django makes them read-only without the change right on the members, or on the organization.
+        """
+        fields = list(super().get_fields(request, obj))
+        editable = self.has_change_permission(request, obj) and request.user.has_perm("events.change_organization")
+        return fields if editable else [name for name in fields if name != "shown"]
 
 
 class EventSeriesInline(TabularInline):  # type: ignore[misc]

@@ -9,6 +9,14 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Fixed
+
+- A save in the Django admin no longer puts back an old status or tier of an organization member (#2144).
+  - A member row that you did not edit on the organization page is not written.
+  - An edited row, and each save on the member page, is refused if the member changed after the page was opened.
+  - The error asks for a reload of the page.
+  - A member row that was removed after the page was opened no longer blocks a save of the organization page, unless you edited that row.
+
 ## [3.42.0] - 2027-01-01
 
 ### Changed
