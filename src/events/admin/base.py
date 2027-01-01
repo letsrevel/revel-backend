@@ -528,9 +528,13 @@ class OrganizationMemberInline(TabularInline):  # type: ignore[misc]
     fields = ["user", "shown", "status", "tier"]
 
     def get_fields(self, request: HttpRequest, obj: t.Any = None) -> list[t.Any]:
-        """No ``shown`` for a view-only user: Unfold would draw a cell for it that has no column header."""
+        """No ``shown`` when the rows are read-only: Unfold would draw a cell for it that has no column header.
+
+        Django makes them read-only without the change right on the members, or on the organization.
+        """
         fields = list(super().get_fields(request, obj))
-        return fields if self.has_change_permission(request, obj) else [name for name in fields if name != "shown"]
+        editable = self.has_change_permission(request, obj) and request.user.has_perm("events.change_organization")
+        return fields if editable else [name for name in fields if name != "shown"]
 
 
 class EventSeriesInline(TabularInline):  # type: ignore[misc]

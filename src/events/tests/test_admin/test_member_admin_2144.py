@@ -209,12 +209,17 @@ def test_member_page_hides_the_row_of_the_shown_value(
     assert hidden == {"user": False, "organization": False, "tier": False, "status": False, "shown": True}
 
 
+@pytest.mark.parametrize("extra", [[], ["change_organizationmember"]])
 @pytest.mark.parametrize("page", PAGES)
-def test_a_view_only_user_can_open_the_page(
-    client: Client, revel_user_factory: t.Any, organization_membership: OrganizationMember, page: Page
+def test_a_user_who_cannot_change_the_organization_can_open_the_page(
+    client: Client,
+    revel_user_factory: t.Any,
+    organization_membership: OrganizationMember,
+    page: Page,
+    extra: list[str],
 ) -> None:
     viewer = revel_user_factory(is_staff=True)
-    codenames = ["view_organization", "view_organizationmember"]
+    codenames = ["view_organization", "view_organizationmember", *extra]
     viewer.user_permissions.add(*Permission.objects.filter(content_type__app_label="events", codename__in=codenames))
     client.force_login(viewer)
 
