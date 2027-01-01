@@ -103,6 +103,32 @@ def remove_members(loaded: dict[UUID, tuple[UUID, UUID]]) -> list[models.Organiz
     return members
 
 
+def move_refusals(form: forms.ModelForm, locked: dict[str, t.Any]) -> dict[str, str]:  # type: ignore[type-arg]
+    """Refuse to move a member row while the stored member has a live subscription (#2153).
+
+    Call it after the member row is locked: a subscription can commit between the subscription locks and that lock.
+
+    Args:
+        form: A clean form of an existing member, whose stale check passed.
+        locked: The stored values of the locked member row, by field name.
+
+    Returns:
+        Field name to message. Empty when the edit does not move the member, or may move it.
+    """
+    moved = [name for name in ("user", "organization") if name in form.changed_data]
+    if not moved:
+        return {}
+    live = models.MembershipSubscription.objects.filter(
+        user_id=locked["user"],
+        # The inline does not guard ``organization``: there it is the one of the page.
+        organization_id=locked.get("organization", form.instance.organization_id),
+    ).exclude(status__in=models.MembershipSubscription.TERMINAL_STATUSES)
+    if not live.exists():
+        return {}
+    message = "This member has a live subscription. End the subscription first, then change the {}."
+    return {name: message.format(name) for name in moved}
+
+
 def refusal_of(form: forms.ModelForm, locked: dict[str, t.Any]) -> str | None:  # type: ignore[type-arg]
     """The message with which ``update_member`` refuses the edit of the form, or None.
 

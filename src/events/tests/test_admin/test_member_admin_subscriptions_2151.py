@@ -334,6 +334,8 @@ def test_a_failed_pause_on_the_member_page_saves_nothing(
 ) -> None:
     """The admin also moves the row to another user: that edit is rolled back with the pause."""
     other = _subscribe(online_subscription.organization, nonmember_user, online_subscription.plan.tier, 3)
+    # A live subscription of the stored user would refuse the move (#2153).
+    MembershipSubscription.objects.filter(pk=online_subscription.pk).update(status=SubStatus.CANCELLED)
     url = _url("member", organization_membership)
     data: dict[str, t.Any] = {**_parse(admin.get(url)), "user": str(nonmember_user.pk), "status": Status.PAUSED}
     before = _state(organization_membership, other)
@@ -383,6 +385,8 @@ def test_a_failed_pause_keeps_the_other_edit_of_the_same_row(
 ) -> None:
     """Only the status waits for the commit: the new user of the row is saved with the page, and the message says so."""
     other = _subscribe(online_subscription.organization, nonmember_user, online_subscription.plan.tier, 3)
+    # A live subscription of the stored user would refuse the move (#2153).
+    MembershipSubscription.objects.filter(pk=online_subscription.pk).update(status=SubStatus.CANCELLED)
     url = _url("organization", organization_membership)
     data: dict[str, t.Any] = {
         **_parse(admin.get(url)),
@@ -584,7 +588,8 @@ def test_a_move_to_another_user_locks_the_subscriptions_of_both_before_the_membe
     with mock.patch("stripe.Subscription.cancel"), CaptureQueriesContext(connection) as ctx:
         response = admin.post(url, data)
 
-    assert response.status_code == 302, _errors(response)
+    assert response.status_code == 200  # refused: the member has a live subscription (#2153)
+    assert "This member has a live subscription." in _errors_of(response, page)
     locks = _locks(ctx)
     subscriptions = locks[_first(locks, SUBSCRIPTION_TABLE)].replace("-", "")
     assert organization_membership.user_id.hex in subscriptions

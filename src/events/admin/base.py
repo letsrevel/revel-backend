@@ -432,6 +432,8 @@ class OrganizationStaffForm(forms.ModelForm):  # type: ignore[type-arg]
 class OrganizationMemberForm(ShownRowForm):
     """Keep a newer member status or tier (#2144), and refuse what ``update_member`` refuses (#2151).
 
+    A member with a live subscription cannot be moved to another user or organization (#2153).
+
     See :class:`ShownRowForm`. A checked row is locked before it is compared, after its live subscriptions. The
     member page checks always.
     """
@@ -477,7 +479,10 @@ class OrganizationMemberForm(ShownRowForm):
         cleaned_data = super().clean()
         # Without errors, the stale check passed, and it read the locked row if status or tier was edited.
         if cleaned_data is not None and not self.instance._state.adding and not self.errors:
-            if refusal := member_status.refusal_of(self, getattr(self, "_locked_row", {})):
+            locked = getattr(self, "_locked_row", {})
+            for name, message in member_status.move_refusals(self, locked).items():
+                self.add_error(name, message)
+            if not self.errors and (refusal := member_status.refusal_of(self, locked)):
                 self.add_error(None, refusal)
         return cleaned_data
 
