@@ -401,7 +401,7 @@ def _never_paid_offline_handled(instance: MembershipSubscription) -> bool:
 
 
 def _skips_member_sync(instance: MembershipSubscription) -> bool:
-    """True for an account-less row (#1874) or one flagged ``_skip_member_sync`` by the register transfer."""
+    """True for an account-less row (#1874) or one flagged ``_skip_member_sync`` by a caller."""
     return instance.user_id is None or bool(getattr(instance, "_skip_member_sync", False))
 
 
@@ -446,7 +446,8 @@ def sync_member_from_subscription(
     - Does nothing for an account-less subscription (``user_id`` is None, a register-entry OFFLINE row, #1874):
       it grants nothing and never touches an :class:`OrganizationMember`.
     - Does nothing when the transient flag ``_skip_member_sync`` is set on the instance. The register
-      transfer sets it while it moves a subscription to an account, so that save cannot clobber the member.
+      transfer sets it while it moves a subscription to an account, and ``clear_schedule_fields`` sets it
+      for a subscription that already ended, so those saves cannot clobber the member.
     """
     target_status = None if _skips_member_sync(instance) else _SUBSCRIPTION_TO_MEMBER_STATUS.get(instance.status)
     if target_status is None:

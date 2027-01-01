@@ -13,6 +13,7 @@ from events.models import (
     MembershipSubscriptionPlan,
     MembershipTier,
     Organization,
+    OrganizationMember,
 )
 from events.service.subscription import plans as subscription_plans
 from events.tasks import expire_subscriptions_past_grace
@@ -295,6 +296,40 @@ class TestReconcileStripeSubscriptions:
         assert counters["checked"] == 1
         cancel_mock.assert_called_once()
         assert cancel_mock.call_args.args[0] == "sub_reconcile"
+
+    def test_retry_with_a_schedule_leaves_a_member_who_joined_again_active(
+        self,
+        tier: MembershipTier,
+        organization: Organization,
+        subscriber: RevelUser,
+    ) -> None:
+        """The retry releases the pending downgrade of the ended row. The new membership is not its business."""
+        from unittest.mock import patch
+
+        import stripe as stripe_sdk
+
+        from events.tasks.subscriptions import reconcile_stripe_subscriptions
+
+        sub = self._make_online_sub(
+            tier, organization, subscriber, status=MembershipSubscription.SubscriptionStatus.CANCELLED
+        )
+        MembershipSubscription.objects.filter(pk=sub.pk).update(stripe_schedule_id="sub_sched_1")
+        OrganizationMember.objects.filter(organization=organization, user=subscriber).delete()
+        member = OrganizationMember.objects.create(organization=organization, user=subscriber)
+        refusal = stripe_sdk.error.InvalidRequestError("Managed by a subscription schedule.", None)
+        with (
+            patch("stripe.Subscription.retrieve", return_value=self._terminal_row_payload("active")),
+            patch("stripe.Subscription.cancel", side_effect=[refusal, None]) as cancel_mock,
+            patch("stripe.SubscriptionSchedule.release") as release_mock,
+        ):
+            reconcile_stripe_subscriptions()
+
+        assert cancel_mock.call_count == 2
+        release_mock.assert_called_once()
+        sub.refresh_from_db()
+        assert sub.stripe_schedule_id == ""
+        member.refresh_from_db()
+        assert member.status == OrganizationMember.MembershipStatus.ACTIVE
 
     def test_terminal_row_already_closed_on_stripe_is_not_cancelled_again(
         self,

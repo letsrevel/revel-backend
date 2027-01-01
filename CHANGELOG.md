@@ -40,6 +40,8 @@ Release authors: a release that the previous release's code cannot run against n
   - The live subscription ends, and Stripe stops the billing.
   - This applies to the delete page, to the delete checkbox on the organization page and to the bulk delete.
   - On the organization page, the delete is refused if the user of that member changed after the page was opened.
+- A person who becomes a member again keeps the new membership when Stripe ends their old subscription late (#2152).
+  - Before, this cancelled the new membership if the old subscription had a pending downgrade.
 - The Django admin no longer moves a member with a live subscription to another user or organization (#2153).
   - It shows an error, and nothing is saved.
   - Staff must end the subscription first.

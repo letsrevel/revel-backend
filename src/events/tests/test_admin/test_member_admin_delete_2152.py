@@ -221,6 +221,45 @@ def test_a_row_can_take_the_user_of_a_row_that_is_removed_in_the_same_save(
     assert records.filter(valid_until=None).count() == 1  # of the row that took the user
 
 
+@pytest.mark.parametrize("row", ["existing", "new"])
+def test_the_release_of_a_pending_downgrade_leaves_the_new_row_of_the_user_active(
+    admin: Client,
+    organization_membership: OrganizationMember,
+    online_subscription: MembershipSubscription,
+    revel_user_factory: t.Any,
+    django_capture_on_commit_callbacks: t.Any,
+    row: str,
+) -> None:
+    """Stripe refuses the cancel until the schedule is released, and that saves the ended subscription again."""
+    organization = organization_membership.organization
+    other = OrganizationMember.objects.create(organization=organization, user=revel_user_factory())
+    MembershipSubscription.objects.filter(pk=online_subscription.pk).update(stripe_schedule_id="sub_sched_1")
+    url, data = _post_delete(admin, "inline", [organization_membership])
+    if row == "existing":
+        data[f"memberships-{_row_of(data, other)}-user"] = str(organization_membership.user_id)
+    else:
+        empty = int(data["memberships-TOTAL_FORMS"][0]) - 1
+        data[f"memberships-{empty}-user"] = str(organization_membership.user_id)
+        data[f"memberships-{empty}-status"] = Status.ACTIVE
+    refusal = stripe.error.InvalidRequestError("The subscription is managed by a subscription schedule.", None)
+
+    with (
+        mock.patch("stripe.Subscription.cancel", side_effect=[refusal, None]) as cancel,
+        mock.patch("stripe.SubscriptionSchedule.release") as release,
+    ):
+        with django_capture_on_commit_callbacks(execute=True):
+            response = admin.post(url, data)
+
+    assert response.status_code == 302, _errors(response)
+    assert cancel.call_count == 2
+    assert release.call_count == 1
+    assert _status(online_subscription) == SubStatus.CANCELLED
+    assert online_subscription.stripe_schedule_id == ""
+    member = OrganizationMember.objects.get(organization=organization, user=organization_membership.user)
+    assert member.pk != organization_membership.pk
+    assert member.status == Status.ACTIVE
+
+
 def test_a_ticked_row_whose_stored_user_changed_is_refused(
     admin: Client,
     organization_membership: OrganizationMember,
