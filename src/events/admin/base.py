@@ -462,10 +462,11 @@ class OrganizationMemberForm(forms.ModelForm):  # type: ignore[type-arg]
     def full_clean(self) -> None:
         """An untouched inline row that another save removed must not block the page. Django does not write it."""
         super().full_clean()
-        # Only an inline row posts an ``id``. Without its row, Django gives it a new instance.
-        removed = self.instance._state.adding and self.data.get(self.add_prefix("id"))
-        if removed and set(self.changed_data) <= {"id", "DELETE"}:
+        # An inline row that the page showed. A new row may be empty, and the member page has no prefix.
+        shown_row = self.prefix is not None and not self.empty_permitted
+        if shown_row and self.instance._state.adding and set(self.changed_data) <= {"id", "DELETE"}:
             self.errors.clear()
+            self.cleaned_data.clear()  # Else the formset counts it as a duplicate of a new row for the same user.
 
     def _column(self, name: str) -> str:
         return t.cast(str, self._meta.model._meta.get_field(name).attname)

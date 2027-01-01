@@ -207,6 +207,38 @@ def test_organization_page_ignores_a_row_that_was_removed(
     assert [(m.pk, m.status) for m in members] == [(m.pk, Status.PAUSED) for m in expected]
 
 
+def test_organization_page_adds_again_a_member_whose_row_was_removed(
+    admin: Client, organization_membership: OrganizationMember
+) -> None:
+    url = _url("organization", organization_membership)
+    data: dict[str, t.Any] = _parse(admin.get(url))
+    user = organization_membership.user
+    organization_membership.delete()
+    new = {"memberships-1-user": str(user.pk), "memberships-1-status": Status.PAUSED}
+
+    response = admin.post(url, {**data, **new})
+
+    assert response.status_code == 302, _errors(response)
+    members = OrganizationMember.objects.filter(organization=organization_membership.organization)
+    assert [(m.user, m.status) for m in members] == [(user, Status.PAUSED)]
+
+
+@pytest.mark.parametrize("page", ["organization", "add"])
+def test_a_new_member_with_a_forged_id_and_no_user_is_refused(
+    admin: Client, organization_membership: OrganizationMember, page: str
+) -> None:
+    if page == "add":
+        url, row = reverse("admin:events_organizationmember_add"), ""
+    else:
+        url, row = _url("organization", organization_membership), "memberships-1-"
+    data: dict[str, t.Any] = _parse(admin.get(url))
+
+    response = admin.post(url, {**data, f"{row}id": "junk", f"{row}status": Status.ACTIVE})
+
+    assert response.status_code == 200
+    assert OrganizationMember.objects.count() == 1
+
+
 def test_organization_page_refuses_an_edit_of_a_row_that_was_removed(
     admin: Client, organization_membership: OrganizationMember
 ) -> None:
