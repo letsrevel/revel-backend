@@ -16,6 +16,16 @@ Release authors: a release that the previous release's code cannot run against n
   - An edited row, and each save on the member page, is refused if the member changed after the page was opened.
   - The error asks for a reload of the page.
   - A member row that was removed after the page was opened no longer blocks a save of the organization page, unless you edited that row.
+- A change of a member's status in the Django admin now has the same effect on live subscriptions as in the API (#2151).
+  - Banned or cancelled: the live subscription ends, and Stripe stops the billing.
+  - Paused: the live subscription is paused too.
+  - Active: a paused subscription stays paused.
+  - The admin refuses these changes, as the API does:
+    - A ban of the organization owner.
+    - The status "awaiting payment" set by hand.
+    - A change from "awaiting payment" to active or paused.
+    - A tier that differs from the plan of the live subscription.
+  - If Stripe does not answer, the member is not paused, and the admin shows an error.
 - A save of a Django admin page that was opened earlier no longer puts old values back (#2150).
   - On the event page, an RSVP or a waitlist offer that you did not edit is not written.
   - On the organization page, a membership tier that you did not edit is not written.

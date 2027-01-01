@@ -575,6 +575,25 @@ def _ensure_tier_not_locked_by_subscription(member: OrganizationMember, tier: Me
         )
 
 
+def lock_live_subscriptions_of(pairs: t.Iterable[tuple[UUID, UUID]]) -> None:
+    """Lock the live subscriptions of several ``(user_id, organization_id)`` pairs in one query, in pk order.
+
+    See :func:`lock_live_subscriptions` for the lock order. One query for all pairs keeps the pk order across them.
+    """
+    condition = Q()
+    for user_id, organization_id in pairs:
+        condition |= Q(user_id=user_id, organization_id=organization_id)
+    if not condition:
+        return
+    list(
+        MembershipSubscription.objects.select_for_update(of=("self",))
+        .filter(condition)
+        .exclude(status__in=MembershipSubscription.TERMINAL_STATUSES)
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )
+
+
 def lock_live_subscriptions(user_id: UUID, organization_id: UUID) -> None:
     """Lock the user's live subscriptions for the org, in pk order (two staff requests cannot cross).
 
@@ -583,13 +602,7 @@ def lock_live_subscriptions(user_id: UUID, organization_id: UUID) -> None:
     locks the member or register rows itself; ``update_member`` re-takes these locks, which is a no-op for
     a transaction that already holds them.
     """
-    list(
-        MembershipSubscription.objects.select_for_update(of=("self",))
-        .filter(user_id=user_id, organization_id=organization_id)
-        .exclude(status__in=MembershipSubscription.TERMINAL_STATUSES)
-        .order_by("pk")
-        .values_list("pk", flat=True)
-    )
+    lock_live_subscriptions_of([(user_id, organization_id)])
 
 
 def _lock_member_for_update(member: OrganizationMember) -> None:
@@ -605,24 +618,55 @@ def _lock_member_for_update(member: OrganizationMember) -> None:
     member.refresh_from_db()
 
 
-def _lock_member_for_status(
-    member: OrganizationMember, status: OrganizationMember.MembershipStatus | None, changed_by: RevelUser | None
-) -> None:
-    """Lock the member as :func:`_lock_member_for_update`; for a ban, lock the organization first and check it.
+def _lock_member_for_status(member: OrganizationMember, status: OrganizationMember.MembershipStatus | None) -> None:
+    """Lock the member as :func:`_lock_member_for_update`; for a ban, lock the organization first.
 
     The organization comes first, as in the blacklist path, so that nobody is made staff during the ban.
+    """
+    if status == OrganizationMember.MembershipStatus.BANNED:
+        blacklist_service.lock_organization_for_staff_changes(member.organization)
+    _lock_member_for_update(member)
+
+
+def refuse_member_update(
+    member: OrganizationMember,
+    *,
+    status: OrganizationMember.MembershipStatus | None = None,
+    tier: MembershipTier | None = None,
+    clear_tier: bool = False,
+    changed_by: RevelUser | None = None,
+    by_platform_admin: bool = False,
+) -> None:
+    """Refuse a member change that :func:`update_member` does not allow. Writes nothing and locks nothing.
+
+    The caller holds the locks, and ``member`` has the stored status. The arguments are the ones of
+    :func:`update_member`.
 
     Raises:
-        HttpError: 403 for a ban of the organization owner, or of a staff member when ``changed_by`` is not the owner.
+        HttpError: 400 for "awaiting payment" set by hand or a refused exit from it; 403 for a ban of the
+            organization owner, or of a staff member when ``changed_by`` is not the owner.
+        SubscriptionPlanChangeRefusedError: (409) the tier follows a live subscription.
     """
-    if status != OrganizationMember.MembershipStatus.BANNED:
-        _lock_member_for_update(member)
-        return
-    blacklist_service.lock_organization_for_staff_changes(member.organization)
-    _lock_member_for_update(member)
-    if member.user_id == member.organization.owner_id:
-        raise HttpError(403, str(_("Not allowed.")))
-    blacklist_service.refuse_staff_ban_unless_owner(member.organization, changed_by, user=member.user)
+    if status == OrganizationMember.MembershipStatus.AWAITING_PAYMENT:
+        raise HttpError(400, str(_("This status is set by the system.")))
+    if status == OrganizationMember.MembershipStatus.BANNED:
+        if member.user_id == member.organization.owner_id:
+            raise HttpError(403, str(_("Not allowed.")))
+        if not by_platform_admin:
+            blacklist_service.refuse_staff_ban_unless_owner(member.organization, changed_by, user=member.user)
+    if member.status == OrganizationMember.MembershipStatus.AWAITING_PAYMENT and status not in (
+        None,
+        OrganizationMember.MembershipStatus.CANCELLED,
+        OrganizationMember.MembershipStatus.BANNED,
+    ):
+        # The only staff exits from an unpaid hold are closing it (cancel / ban) or recording the payment.
+        if status == OrganizationMember.MembershipStatus.PAUSED:
+            raise HttpError(
+                400, str(_("A member awaiting their first payment can't be paused. Cancel their request instead."))
+            )
+        raise HttpError(400, str(_("Record their first payment to activate this member.")))
+    if clear_tier or tier is not None:
+        _ensure_tier_not_locked_by_subscription(member, tier)
 
 
 @transaction.atomic
@@ -633,6 +677,7 @@ def update_member(
     tier: MembershipTier | None = None,
     clear_tier: bool = False,
     changed_by: RevelUser | None = None,
+    by_platform_admin: bool = False,
 ) -> OrganizationMember:
     """Update a member's status and/or tier.
 
@@ -662,26 +707,20 @@ def update_member(
         tier: New membership tier (if provided)
         clear_tier: If True, sets tier to None
         changed_by: Who makes the change; only the organization owner can ban a staff member
+        by_platform_admin: The Django admin makes the change: skip only the "only the owner bans staff" rule
 
     Returns:
         Updated OrganizationMember instance
     """
-    if status == OrganizationMember.MembershipStatus.AWAITING_PAYMENT:
-        raise HttpError(400, str(_("This status is set by the system.")))
-    _lock_member_for_status(member, status, changed_by)
-    if member.status == OrganizationMember.MembershipStatus.AWAITING_PAYMENT and status not in (
-        None,
-        OrganizationMember.MembershipStatus.CANCELLED,
-        OrganizationMember.MembershipStatus.BANNED,
-    ):
-        # The only staff exits from an unpaid hold are closing it (cancel / ban) or recording the payment.
-        if status == OrganizationMember.MembershipStatus.PAUSED:
-            raise HttpError(
-                400, str(_("A member awaiting their first payment can't be paused. Cancel their request instead."))
-            )
-        raise HttpError(400, str(_("Record their first payment to activate this member.")))
-    if clear_tier or tier is not None:
-        _ensure_tier_not_locked_by_subscription(member, tier)
+    _lock_member_for_status(member, status)
+    refuse_member_update(
+        member,
+        status=status,
+        tier=tier,
+        clear_tier=clear_tier,
+        changed_by=changed_by,
+        by_platform_admin=by_platform_admin,
+    )
 
     updated_fields = []
 

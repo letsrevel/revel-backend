@@ -325,9 +325,23 @@ nothing. The data-export task takes the same lock for the whole export.
   the organization page and of the staff page in the Django admin uses `lock_organization_for_staff_changes`, then locks
   the staff rows in pk order, and only then loads the objects (`LockStaffRowsMixin`). Do not make a network call in
   these saves: use `transaction.on_commit`.
-- An admin save of a member (#2144) locks the edited member rows, in pk order on the organization page, and compares
-  them with the values that the page showed (`OrganizationMemberForm`). For a ban on the member page it locks the
-  `Organization` row first. It takes no subscription lock after the member lock.
+- An admin save of a member (#2144, #2151) locks in this order: the `Organization` row (for a ban; the organization page
+  always holds it, then its staff rows), the live subscriptions of the edited members in pk order, the edited member
+  rows in pk order. It locks the subscriptions of the stored and of the posted account, because staff can edit `user`.
+  Then it compares the member rows with the values that the page showed (`OrganizationMemberForm`), and saves the
+  status and the tier with `update_member`.
+  - A pause of an ONLINE subscription calls Stripe. On the organization page it runs after the commit, in one
+    transaction for each member, because the page holds the organization lock. It is skipped when the status of the
+    member changed after the commit. On the member page it is the last write, as in the API.
+  - If the process stops between the commit and a pause, that member keeps the old status. Staff must pause again.
+  - Accepted limit: the account deletion locks all subscriptions of the account and then the organizations of its
+    blacklist entries. The organization page and a ban take the organization first. The deletion cancels the live
+    subscriptions before, in separate transactions, and the page locks only live ones. So the two can deadlock only when
+    a subscription is still live after that step, and the account has a blacklist entry in that organization.
+    Postgres stops one side.
+  - Accepted limit: the organization page raises its organization lock to `FOR UPDATE` when it saves the organization.
+    A subscription that starts after the page locked the subscriptions is locked after that, and its commit needs
+    `KEY SHARE` on the organization. The two can deadlock, and Postgres stops one side.
 - A ban (`ban_existing_member`) and `remove_member` take the live subscriptions, then the member, then the
   `MembershipRecord` (#1653). This is the order of `record_payment`. The lock helper is `lock_live_subscriptions`.
   The waitlist cleanup of a ban locks `Event` rows, which come before `MembershipRecord`. So it runs after commit in

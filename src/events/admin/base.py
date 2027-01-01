@@ -25,6 +25,7 @@ from unfold.widgets import UnfoldBooleanWidget
 from accounts.utils.profile import normalized_name
 from common.models import SiteSettings
 from events import models
+from events.admin import member_status
 from events.admin.row_guard import (
     STALE_VALUE_MESSAGE,
     ShownRowForm,
@@ -417,11 +418,13 @@ class OrganizationStaffForm(forms.ModelForm):  # type: ignore[type-arg]
 
 
 class OrganizationMemberForm(ShownRowForm):
-    """Keep a member status or tier that changed after the page was opened (#2144).
+    """Keep a newer member status or tier (#2144), and refuse what ``update_member`` refuses (#2151).
 
-    See :class:`ShownRowForm`. A checked row is locked before it is compared. The member page checks always, as it
-    writes the whole row.
+    See :class:`ShownRowForm`. A checked row is locked before it is compared, after its live subscriptions. The
+    member page checks always.
     """
+
+    _locked_row: dict[str, t.Any]
 
     # In the inline, Django adds ``organization`` after ``__init__`` and it is not editable there.
     guarded_fields = ("user", "organization", "status", "tier")
@@ -436,13 +439,35 @@ class OrganizationMemberForm(ShownRowForm):
         # The organization before the member, as in the member services. A ban also removes the staff role.
         if is_banned_status(cleaned_data.get("status")):
             lock_organization_for_staff_changes(cleaned_data.get("organization") or self.instance.organization)
+        # The subscriptions before the member: the stored pair and the posted one.
+        user, organization = cleaned_data.get("user"), cleaned_data.get("organization")
+        member_status.lock_row_subscriptions(
+            [
+                (self.instance.user_id, self.instance.organization_id),
+                (
+                    user.pk if user else self.instance.user_id,
+                    organization.pk if organization else self.instance.organization_id,
+                ),
+            ]
+        )
         stored = (
             models.OrganizationMember.objects.select_for_update(of=("self",))
             .filter(pk=self.instance.pk)
             .values_list(*(self._column(name) for name in self._guarded))
             .first()
         )
-        return None if stored is None else dict(zip(self._guarded, stored, strict=True))
+        if stored is None:
+            return None
+        self._locked_row = dict(zip(self._guarded, stored, strict=True))
+        return self._locked_row
+
+    def clean(self) -> dict[str, t.Any] | None:
+        cleaned_data = super().clean()
+        # Without errors, the stale check passed, and it read the locked row if status or tier was edited.
+        if cleaned_data is not None and not self.instance._state.adding and not self.errors:
+            if refusal := member_status.refusal_of(self, getattr(self, "_locked_row", {})):
+                self.add_error(None, refusal)
+        return cleaned_data
 
 
 class OrganizationMemberRowForm(OrganizationMemberForm):
@@ -452,18 +477,48 @@ class OrganizationMemberRowForm(OrganizationMemberForm):
 
 
 class OrganizationMemberFormSet(ShownRowsFormSet):
-    """Lock the edited member rows in pk order, before each form compares its row (#2144)."""
+    """The member rows: locks in one order (#2144), and a save through ``update_member`` (#2151).
+
+    ``pauses`` holds the rows that ``OrganizationAdmin`` pauses after the commit of the page.
+    """
+
+    pauses: list[member_status.DeferredPause]
 
     def full_clean(self) -> None:
+        """Lock the live subscriptions of all edited rows, then the rows in pk order, before any form compares."""
         if self.is_bound:
-            edited = [form.instance.pk for form in self.initial_forms if form.has_changed()]
+            edited = [form for form in self.initial_forms if form.has_changed()]
+            member_status.lock_row_subscriptions(
+                (user_id, self.instance.pk)
+                for form in edited
+                for user_id in (form.instance.user_id, self.data.get(form.add_prefix("user")))
+            )
             list(
                 models.OrganizationMember.objects.select_for_update(of=("self",))
-                .filter(pk__in=edited)
+                .filter(pk__in=[form.instance.pk for form in edited])
                 .order_by("pk")
                 .values_list("pk", flat=True)
             )
         super().full_clean()
+
+    def save_existing_objects(self, commit: bool = True) -> t.Any:
+        """As Django, but the log entry of the page does not name a status that is not saved yet."""
+        self.pauses = []
+        saved = super().save_existing_objects(commit)
+        paused = {pause.member_pk for pause in self.pauses}
+        changed = (
+            (obj, [name for name in fields if not (name == "status" and obj.pk in paused)])
+            for obj, fields in self.changed_objects
+        )
+        self.changed_objects = [(obj, fields) for obj, fields in changed if fields]
+        return saved
+
+    def save_existing(self, form: t.Any, obj: t.Any, commit: bool = True) -> t.Any:
+        """Save a row as the member page does, but leave a pause for after the commit."""
+        obj = form.save(commit=False)
+        if commit and (stored := member_status.save_member_edit(form, defer_pause=True)):
+            self.pauses.append(member_status.DeferredPause(obj.pk, stored, str(obj.user)))
+        return obj
 
 
 # --- Inlines ---

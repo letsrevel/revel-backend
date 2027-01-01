@@ -445,3 +445,10 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - behaviour: each person in the attendee list of an event has `role`: `owner`, `staff` or `null`. Everyone who can see the person in the list sees the role. Owners and staff have no opt-out for the label (owner decision 2026-12-31). The role never adds a person to the list.
 - boundary: a role that puts a person in the list, or a role on a person the viewer cannot see in the list, is a valid finding.
 - reference: `events/service/attendee_list.py`.
+
+## Member changes in the Django admin
+- behaviour: an edit of an existing member uses `update_member` with the API rules (#2151). One rule differs: a platform admin can ban a staff member; the API allows this only to the organization owner (owner decision 2027-01-01).
+- behaviour: a member row that is added in the admin is a plain insert and does not touch subscriptions. Set to active makes no Stripe call, and a paused subscription stays paused, as in the API.
+- behaviour: on the organization page a pause runs after the commit, one transaction for each member. A failed pause leaves that member unchanged and shows an error; the other edits of the page stay.
+- boundary: an admin edit of an existing member's status that leaves a live subscription billing, or a pause that replaces a newer status, is a valid finding. The delete of a member in the admin is #2152.
+- reference: `docs/engineering-notes.md` ("Lock order"), `src/events/admin/member_status.py`.

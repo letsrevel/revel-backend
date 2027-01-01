@@ -28,6 +28,7 @@ from accounts.models import RevelUser
 from common.models import STRIPE_CONNECTED_Q
 from common.service.stripe_connect_service import apply_stripe_status
 from events import models
+from events.admin import member_status
 from events.admin.base import (
     EditGuardForm,
     EventSeriesInline,
@@ -36,6 +37,7 @@ from events.admin.base import (
     MembershipTierInline,
     OrganizationLinkMixin,
     OrganizationMemberForm,
+    OrganizationMemberFormSet,
     OrganizationMemberInline,
     OrganizationQuestionnaireInline,
     OrganizationStaffInline,
@@ -170,7 +172,7 @@ class OrganizationAdminForm(forms.ModelForm):  # type: ignore[type-arg]
 
 
 @admin.register(models.Organization)
-class OrganizationAdmin(LockStaffRowsMixin, ModelAdmin, UserLinkMixin):  # type: ignore[misc]
+class OrganizationAdmin(member_status.MemberChangeRefusalMixin, LockStaffRowsMixin, ModelAdmin, UserLinkMixin):  # type: ignore[misc]
     """Admin model for Organizations."""
 
     form = OrganizationAdminForm
@@ -289,6 +291,13 @@ class OrganizationAdmin(LockStaffRowsMixin, ModelAdmin, UserLinkMixin):  # type:
             hostname = obj.custom_domain
             transaction.on_commit(lambda: invalidate_tenant_cache(hostname))
             turnstile_hostname_service.schedule_reconcile()  # the switch adds or removes the hostname on the widget
+
+    def save_formset(self, request: HttpRequest, form: t.Any, formset: t.Any, change: bool) -> None:
+        """Pause members after the commit: a pause calls Stripe, and this transaction holds the org lock (#2151)."""
+        super().save_formset(request, form, formset, change)
+        if isinstance(formset, OrganizationMemberFormSet):
+            for pause in getattr(formset, "pauses", []):
+                member_status.pause_on_commit(self, request, form.instance, pause)
 
     list_display = [
         "name",
@@ -796,7 +805,7 @@ class OrganizationStaffAdmin(LockStaffRowsMixin, ModelAdmin, UserLinkMixin, Orga
 
 
 @admin.register(models.OrganizationMember)
-class OrganizationMemberAdmin(ModelAdmin, UserLinkMixin, OrganizationLinkMixin):  # type: ignore[misc]
+class OrganizationMemberAdmin(member_status.MemberChangeRefusalMixin, ModelAdmin, UserLinkMixin, OrganizationLinkMixin):  # type: ignore[misc]
     """Admin for OrganizationMember model."""
 
     form = OrganizationMemberForm
@@ -821,10 +830,16 @@ class OrganizationMemberAdmin(ModelAdmin, UserLinkMixin, OrganizationLinkMixin):
         return [(None, {"fields": fields}), (None, {"fields": ["shown"], "classes": ["hidden"]})]
 
     def save_model(self, request: HttpRequest, obj: models.OrganizationMember, form: t.Any, change: bool) -> None:
-        """Lock the organization before a ban: the ban removes the staff role, as on the member page."""
+        """Change a member as the API does (#2151). A new member is a plain insert.
+
+        A new banned member locks the organization first: the ban removes the staff role.
+        """
         from events.service.blacklist_service import lock_organization_for_staff_changes
         from events.utils.membership_access import is_banned_status
 
+        if change:
+            member_status.save_member_edit(form)
+            return
         if is_banned_status(obj.status):
             lock_organization_for_staff_changes(obj.organization)
         super().save_model(request, obj, form, change)

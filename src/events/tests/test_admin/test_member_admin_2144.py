@@ -75,7 +75,7 @@ def tier(organization: Organization) -> MembershipTier:
 
 @pytest.fixture
 def subscription(organization_membership: OrganizationMember, tier: MembershipTier) -> MembershipSubscription:
-    """A live subscription of the member: a member save must not lock it."""
+    """A live subscription of the member: a member save locks it before the member row."""
     plan = MembershipSubscriptionPlan.objects.create(tier=tier, name="Monthly", price=10, currency="EUR")
     return MembershipSubscription.objects.create(
         user=organization_membership.user,
@@ -314,7 +314,7 @@ def _locks(ctx: CaptureQueriesContext) -> list[str]:
 
 
 @pytest.mark.parametrize("page", PAGES)
-def test_a_ban_locks_the_organization_before_the_member_and_no_subscription(
+def test_a_ban_locks_the_organization_then_the_subscription_then_the_member(
     admin: Client,
     organization_membership: OrganizationMember,
     subscription: MembershipSubscription,
@@ -331,9 +331,11 @@ def test_a_ban_locks_the_organization_before_the_member_and_no_subscription(
 
     assert response.status_code == 302, _errors(response)
     locks = _locks(ctx)
-    organization_lock = next(i for i, sql in enumerate(locks) if 'FROM "events_organization" ' in sql)
-    assert organization_lock < next(i for i, sql in enumerate(locks) if MEMBER_TABLE in sql)
-    assert not [sql for sql in locks if "events_membershipsubscription" in sql]
+    organization_lock, subscription_lock, member_lock = (
+        next(i for i, sql in enumerate(locks) if table in sql)
+        for table in ('FROM "events_organization" ', 'FROM "events_membershipsubscription"', MEMBER_TABLE)
+    )
+    assert organization_lock < subscription_lock < member_lock
 
 
 def test_organization_page_locks_only_the_edited_rows_in_pk_order(
