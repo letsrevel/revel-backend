@@ -425,8 +425,8 @@ def start_tracking_digest_users() -> None:
     """Prepare ``last_digest_at`` for a sweep.
 
     A user without a digest loses the value. If they turn the digest on again, they wait for the next send time, and
-    that digest covers one period as usual, not the whole time without a digest. A digest user without a value gets one, so that a later
-    sweep catches up when this one fails.
+    that digest covers one period as usual, not the whole time without a digest. A digest user without a value gets
+    one, so that a later sweep catches up when this one fails.
     """
     digest_users = get_digest_users()
     NotificationPreference.objects.filter(last_digest_at__isnull=False).exclude(
