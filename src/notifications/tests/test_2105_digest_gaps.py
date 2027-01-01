@@ -15,6 +15,7 @@ from django.test.utils import CaptureQueriesContext
 from freezegun import freeze_time
 
 from accounts.models import RevelUser
+from common.templatetags.markdown_tags import markdown
 from notifications.enums import DeliveryChannel, NotificationType
 from notifications.models import EmailSuppression, Notification, NotificationDelivery, NotificationPreference
 from notifications.service import digest
@@ -163,14 +164,13 @@ class TestNotificationThatCannotBeRendered:
 
     @pytest.fixture(autouse=True)
     def _markdown_fails_for_one_body(self) -> t.Iterator[None]:
-        real = digest.markdown
 
-        def markdown(value: str) -> str:
+        def fail_for_one(value: str) -> str:
             if value == "broken":
                 raise ValueError
-            return real(value)
+            return markdown(value)
 
-        with patch("notifications.service.digest.markdown", side_effect=markdown):
+        with patch("notifications.service.digest.markdown", side_effect=fail_for_one):
             yield
 
     @staticmethod
