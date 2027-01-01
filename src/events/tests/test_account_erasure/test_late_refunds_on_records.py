@@ -343,7 +343,7 @@ def test_the_notice_of_a_failed_shared_refund_needs_the_permission_on_every_even
         user=denied,
         permissions=PermissionsSchema(
             default=PermissionMap(manage_tickets=True),
-            event_overrides={other_event.pk: PermissionMap(manage_tickets=False)},
+            event_overrides={other_event.pk: {"manage_tickets": False}},
         ).model_dump(mode="json"),
     )
     denied_on_kept = django_user_model.objects.create_user(username="kept@example.com", email="kept@example.com")
@@ -352,7 +352,7 @@ def test_the_notice_of_a_failed_shared_refund_needs_the_permission_on_every_even
         user=denied_on_kept,
         permissions=PermissionsSchema(
             default=PermissionMap(manage_tickets=True),
-            event_overrides={kept.ticket.event_id: PermissionMap(manage_tickets=False)},
+            event_overrides={kept.ticket.event_id: {"manage_tickets": False}},
         ).model_dump(mode="json"),
     )
     # The owner and the allowed person muted this notice, so nobody gets the shared one.
@@ -386,7 +386,7 @@ def test_the_notice_of_a_removed_ticket_follows_the_permission_on_its_event(
             user=user,
             permissions=PermissionsSchema(
                 default=PermissionMap(manage_tickets=not on_event),
-                event_overrides={record.event_id: PermissionMap(manage_tickets=on_event)},
+                event_overrides={record.event_id: {"manage_tickets": on_event}},
             ).model_dump(mode="json"),
         )
     metadata = {

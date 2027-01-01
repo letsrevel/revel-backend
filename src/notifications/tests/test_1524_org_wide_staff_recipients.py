@@ -13,7 +13,7 @@ import pytest
 
 from accounts.models import RevelUser
 from events.models import Event, Organization, OrganizationMembershipRequest, OrganizationStaff
-from events.models.organization import PermissionMap, PermissionsSchema
+from events.models.organization import PermissionsSchema
 from events.service import whitelist_service
 from events.service.membership_manager.notifications import notify_membership_request_created
 from notifications.enums import NotificationType
@@ -41,9 +41,8 @@ def _make_staff(
 ) -> RevelUser:
     """Create a staff user with the given permission maps."""
     user = RevelUser.objects.create_user(username=email, email=email, password="pass")
-    permissions: dict[str, t.Any] = PermissionsSchema(
-        default=PermissionMap(**default),
-        event_overrides={eid: PermissionMap(**m) for eid, m in (overrides or {}).items()},
+    permissions: dict[str, t.Any] = PermissionsSchema.model_validate(
+        {"default": default, "event_overrides": overrides or {}}
     ).model_dump(mode="json")
     OrganizationStaff.objects.create(organization=organization, user=user, permissions=permissions)
     return user

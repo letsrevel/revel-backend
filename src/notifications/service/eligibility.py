@@ -574,7 +574,7 @@ def get_organization_staff_with_permission(
 
     Owners always have all permissions. Without ``event_id``, staff are filtered by the
     ``default`` map of their stored permissions. With ``event_id``, each staff member's
-    effective permission for that event decides (an event override replaces ``default``),
+    effective permission for that event decides (a permission that the event override names wins over ``default``),
     by the same rule as ``OrganizationStaff.has_permission`` (#1913). With ``event_ids``
     (one notification about several events), a staff member needs the permission on every
     one of them.

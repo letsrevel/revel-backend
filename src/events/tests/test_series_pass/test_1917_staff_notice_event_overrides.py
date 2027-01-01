@@ -12,7 +12,7 @@ import pytest
 
 from accounts.models import RevelUser
 from events.models import Event, HeldSeriesPass, Organization, OrganizationStaff, SeriesPass
-from events.models.organization import PermissionMap, PermissionsSchema
+from events.models.organization import PermissionsSchema
 from events.service.series_pass_purchase import SeriesPassPurchaseService
 from events.tests.test_series_pass.covered_events import CANCELLED
 from events.tests.test_series_pass.covered_events import cover as _cover
@@ -35,10 +35,7 @@ def _make_staff(
 ) -> RevelUser:
     """Create a staff user with the given permission maps."""
     user = RevelUser.objects.create_user(username=email, email=email, password="pass")
-    schema = PermissionsSchema(
-        default=PermissionMap(**default),
-        event_overrides={eid: PermissionMap(**m) for eid, m in (overrides or {}).items()},
-    )
+    schema = PermissionsSchema.model_validate({"default": default, "event_overrides": overrides or {}})
     OrganizationStaff.objects.create(organization=organization, user=user, permissions=schema.model_dump(mode="json"))
     return user
 
@@ -99,6 +96,20 @@ class TestSeriesPassStaffNotices:
         )
         send = _fire(kind, held_pass)
         assert _was_notified(send, kind, granted)
+
+    def test_a_right_left_out_of_the_override_follows_the_default(
+        self,
+        kind: NotificationType,
+        organization: Organization,
+        held_pass: HeldSeriesPass,
+        three_upcoming: list[Event],
+    ) -> None:
+        overrides = {three_upcoming[0].id: {"check_in_attendees": True}}
+        on = _make_staff(organization, "on@example.com", {TICKET_PERM: True}, overrides)
+        off = _make_staff(organization, "off@example.com", {TICKET_PERM: False}, overrides)
+        send = _fire(kind, held_pass)
+        assert _was_notified(send, kind, on)
+        assert not _was_notified(send, kind, off)
 
     def test_override_on_a_cancelled_linked_event_is_ignored(
         self,

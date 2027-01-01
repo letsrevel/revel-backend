@@ -1,8 +1,8 @@
 """Staff notification recipients must follow the effective permission for the event (#1913).
 
-``OrganizationStaff.permissions`` holds a default map plus per-event override maps. A non-empty override
-replaces the default for that event. These tests check that the recipient resolver and the event-scoped
-signal paths use that rule, not the default map alone.
+``OrganizationStaff.permissions`` holds a default map plus per-event override maps. A permission that an override
+names wins for that event; any other follows the default (#2137). These tests check that the recipient resolver and
+the event-scoped signal paths use that rule, not the default map alone.
 """
 
 import typing as t
@@ -25,7 +25,7 @@ from events.models import (
     Ticket,
     TicketTier,
 )
-from events.models.organization import PermissionMap, PermissionsSchema
+from events.models.organization import PermissionsSchema
 from events.service import follow_service
 from notifications.enums import NotificationType
 from notifications.service.eligibility import NOTIFICATION_REQUIRED_PERMISSIONS, get_staff_for_notification
@@ -42,10 +42,7 @@ def _perms(
     overrides: dict[uuid.UUID, dict[str, bool]] | None = None,
 ) -> dict[str, t.Any]:
     """Build a valid permissions JSON value from partial permission maps."""
-    schema = PermissionsSchema(
-        default=PermissionMap(**(default or {})),
-        event_overrides={eid: PermissionMap(**m) for eid, m in (overrides or {}).items()},
-    )
+    schema = PermissionsSchema.model_validate({"default": default or {}, "event_overrides": overrides or {}})
     return schema.model_dump(mode="json")
 
 
@@ -104,6 +101,17 @@ def test_default_on_override_off_is_excluded_for_that_event(organization: Organi
     assert on_staff.id in with_event
     assert off_for_event.id not in with_event
     assert {on_staff.id, off_for_event.id} <= without_event  # the default map still decides without an event
+
+
+def test_a_right_left_out_of_the_override_follows_the_default(organization: Organization, public_event: Event) -> None:
+    overrides = {public_event.id: {"check_in_attendees": True}}
+    on = _make_staff(organization, "left-out-on@example.com", {TICKET_PERM: True}, overrides)
+    off = _make_staff(organization, "left-out-off@example.com", {TICKET_PERM: False}, overrides)
+
+    recipients = _ids(organization, TICKET_TYPE, public_event.id)
+
+    assert on.id in recipients
+    assert off.id not in recipients
 
 
 def test_default_off_override_on_is_included_for_that_event(organization: Organization, public_event: Event) -> None:

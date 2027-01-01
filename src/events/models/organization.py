@@ -621,8 +621,8 @@ class Organization(
         """Check if user has a specific permission on this organization.
 
         The owner is always allowed. A staff member is checked against the default permission map.
-        With ``event_id``, a non-empty override of the staff member for that event decides instead
-        (a permission missing from it is denied). Override keys are strings, so the id is converted here.
+        With ``event_id``, a permission that the staff member's override for that event names decides instead.
+        Override keys are strings, so the id is converted here.
         """
         if self.owner_id == user_id:
             return True
@@ -690,12 +690,46 @@ class PermissionMap(BaseModel):
     manage_webhooks: bool = False  # Organization webhook destinations (session-only, no OAuth scope)
 
 
+class EventPermissionOverrides(t.TypedDict, total=False):
+    """The rights of a staff member that differ for one event. A right that is left out follows ``default``."""
+
+    # A ``TypedDict`` and not a model, so a right that is left out stays absent in the stored value and in the
+    # response (#2137). A model would fill it with its own default.
+    # Without its own config, it inherits ``extra="forbid"``: a stored right that is later removed would break reads.
+    __pydantic_config__ = ConfigDict(extra="ignore")  # type: ignore[misc]
+
+    view_organization_details: bool
+    create_event: bool
+    create_event_series: bool
+    edit_event_series: bool
+    delete_event_series: bool
+    edit_event: bool
+    delete_event: bool
+    open_event: bool
+    manage_tickets: bool
+    close_event: bool
+    manage_event: bool
+    check_in_attendees: bool
+    invite_to_event: bool
+    edit_organization: bool
+    manage_members: bool
+    manage_potluck: bool
+    create_questionnaire: bool
+    edit_questionnaire: bool
+    delete_questionnaire: bool
+    evaluate_questionnaire: bool
+    send_announcements: bool
+    manage_subscriptions: bool
+    manage_polls: bool
+    manage_webhooks: bool
+
+
 class PermissionsSchema(BaseModel):
     model_config = ConfigDict(extra="forbid")
     default: PermissionMap = Field(default_factory=PermissionMap)
     # String keys in every dump: Ninja dumps a response in python mode, and ``json.dumps`` rejects UUID keys.
     # The key serializer drops the ``uuid`` format from the output schema, so ``json_schema_extra`` restores it.
-    event_overrides: dict[t.Annotated[uuid.UUID, PlainSerializer(str)], PermissionMap] = Field(
+    event_overrides: dict[t.Annotated[uuid.UUID, PlainSerializer(str)], EventPermissionOverrides] = Field(
         default_factory=dict, json_schema_extra={"propertyNames": {"format": "uuid"}}
     )
 
@@ -739,11 +773,14 @@ class OrganizationStaff(TimeStampedModel):
         return f"{self.user_id} @ {self.organization_id} (staff)"
 
     def has_permission(self, permission: str, event_id: str | None = None) -> bool:
-        """Verify if a user has permission to perform this action."""
+        """Verify if a user has permission to perform this action.
+
+        With ``event_id``, a right that the override of the event names decides. Any other right follows ``default``.
+        """
         if event_id:
-            event_permissions = self.permissions.get("event_overrides", {}).get(event_id, {})
-            if event_permissions:
-                return bool(event_permissions.get(permission, False))
+            override = self.permissions.get("event_overrides", {}).get(event_id, {})
+            if permission in override:
+                return bool(override[permission])
         return bool(self.permissions.get("default", {}).get(permission, False))
 
 

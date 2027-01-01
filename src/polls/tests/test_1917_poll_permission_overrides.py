@@ -16,10 +16,13 @@ from questionnaires.models import Questionnaire
 pytestmark = pytest.mark.django_db
 
 
-def _client(organization: Organization, user: RevelUser, event: Event, default: bool, override: bool) -> Client:
+def _client(organization: Organization, user: RevelUser, event: Event, default: bool, override: bool | None) -> Client:
+    """``override=None``: the event override names only another right."""
     schema = PermissionsSchema(
         default=PermissionMap(manage_polls=default),
-        event_overrides={event.id: PermissionMap(manage_polls=override)},
+        event_overrides={
+            event.id: {"view_organization_details": True} if override is None else {"manage_polls": override}
+        },
     )
     OrganizationStaff.objects.create(organization=organization, user=user, permissions=schema.model_dump(mode="json"))
     return Client(HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(user).access_token}")  # type: ignore[attr-defined]
@@ -56,6 +59,14 @@ def test_override_revokes_when_default_on(
     assert _patch(client, poll) == 403
 
 
+@pytest.mark.parametrize("default", [True, False])
+def test_a_right_left_out_of_the_override_follows_the_default(
+    organization: Organization, revel_user_factory: t.Any, event: Event, poll: Poll, default: bool
+) -> None:
+    client = _client(organization, revel_user_factory(), event, default=default, override=None)
+    assert (_patch(client, poll) == 200) is default
+
+
 def test_poll_without_event_uses_the_default_map(
     organization: Organization, revel_user_factory: t.Any, event: Event, questionnaire: Questionnaire
 ) -> None:
@@ -79,8 +90,8 @@ def _two_event_client(
     schema = PermissionsSchema(
         default=PermissionMap(manage_polls=default),
         event_overrides={
-            allowed.id: PermissionMap(manage_polls=True),
-            denied.id: PermissionMap(manage_polls=False),
+            allowed.id: {"manage_polls": True},
+            denied.id: {"manage_polls": False},
         },
     )
     OrganizationStaff.objects.create(organization=organization, user=user, permissions=schema.model_dump(mode="json"))

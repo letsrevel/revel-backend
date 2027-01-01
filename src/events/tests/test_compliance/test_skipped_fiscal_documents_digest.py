@@ -2,6 +2,7 @@
 
 import re
 import typing as t
+import uuid
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -14,6 +15,7 @@ from freezegun import freeze_time
 from accounts.models import RevelUser
 from events.models import (
     Event,
+    EventPermissionOverrides,
     Organization,
     OrganizationStaff,
     Payment,
@@ -38,6 +40,8 @@ from notifications.models import Notification
 from notifications.service.templates.registry import get_template
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("_no_pdf")]
+
+Overrides = dict[uuid.UUID, EventPermissionOverrides]
 
 TYPE = NotificationType.FISCAL_DOCUMENT_SKIPPED
 
@@ -269,17 +273,20 @@ class TestRecipients:
         organization_staff_user: RevelUser,
         public_user: RevelUser,
         member_user: RevelUser,
+        nonmember_user: RevelUser,
     ) -> None:
         """Each staff member sees only the documents of events where they hold manage_tickets (#1913)."""
         other = Event.objects.create(
             organization=organization, name="Other Event", slug="other-event", start=event.start, status="open"
         )
-        override_off = {event.id: PermissionMap(manage_tickets=False)}
-        override_on = {event.id: PermissionMap(manage_tickets=True)}
+        override_off: Overrides = {event.id: {"manage_tickets": False}}
+        override_on: Overrides = {event.id: {"manage_tickets": True}}
+        left_out: Overrides = {event.id: {"check_in_attendees": True}}  # does not name manage_tickets (#2137)
         for user, default_on, overrides in (
             (organization_staff_user, True, override_off),  # default ON, OFF for `event`: only `other`
             (public_user, False, override_on),  # default OFF, ON for `event`: only `event`
-            (member_user, False, {}),  # nothing: no digest
+            (member_user, False, left_out),  # nothing: no digest
+            (nonmember_user, True, left_out),  # default ON: both
         ):
             OrganizationStaff.objects.create(
                 organization=organization,
@@ -307,12 +314,18 @@ class TestRecipients:
         notify_skipped_documents()
 
         by_user = {d.user_id: d.context for d in _digests()}
-        assert set(by_user) == {organization_owner_user.id, organization_staff_user.id, public_user.id}
+        assert set(by_user) == {
+            organization_owner_user.id,
+            organization_staff_user.id,
+            public_user.id,
+            nonmember_user.id,
+        }
 
         def buyers(user: RevelUser) -> set[str]:
             return {item["buyer_name"] for item in by_user[user.id]["items"]}
 
         assert buyers(organization_owner_user) == {"Buyer A", "Buyer B"}
+        assert buyers(nonmember_user) == {"Buyer A", "Buyer B"}
         assert by_user[organization_owner_user.id]["document_count"] == 2
         assert buyers(organization_staff_user) == {"Buyer B"}
         assert by_user[organization_staff_user.id]["document_count"] == 1
@@ -334,8 +347,8 @@ class TestRecipients:
             organization=organization, name="Other Event", slug="other-event", start=event.start, status="open"
         )
         other_tier = TicketTier.objects.create(event=other, name="Other Tier", price=Decimal("10.00"), currency="EUR")
-        on_a_only = {event.id: PermissionMap(manage_tickets=True)}
-        on_both = {event.id: PermissionMap(manage_tickets=True), other.id: PermissionMap(manage_tickets=True)}
+        on_a_only: Overrides = {event.id: {"manage_tickets": True}}
+        on_both: Overrides = {event.id: {"manage_tickets": True}, other.id: {"manage_tickets": True}}
         for user, overrides in ((organization_staff_user, on_a_only), (public_user, on_both)):
             OrganizationStaff.objects.create(
                 organization=organization,
@@ -387,8 +400,8 @@ class TestRecipients:
             organization=organization, name="Other Event", slug="other-event", start=event.start, status="open"
         )
         other_tier = TicketTier.objects.create(event=other, name="Other Tier", price=Decimal("10.00"), currency="EUR")
-        on_b = {other.id: PermissionMap(manage_tickets=True)}
-        on_a_and_b = {event.id: PermissionMap(manage_tickets=True), other.id: PermissionMap(manage_tickets=True)}
+        on_b: Overrides = {other.id: {"manage_tickets": True}}
+        on_a_and_b: Overrides = {event.id: {"manage_tickets": True}, other.id: {"manage_tickets": True}}
         for user, overrides in ((public_user, on_b), (organization_staff_user, on_a_and_b)):
             OrganizationStaff.objects.create(
                 organization=organization,

@@ -56,7 +56,7 @@ async def _check_staff_permission(
 ) -> bool:
     """Check if a user has a specific staff permission on an organization.
 
-    With ``event_id``, a non-empty override of the staff member for that event decides.
+    With ``event_id``, a permission that the staff member's override for that event names decides.
     """
     if organization.owner_id == user.id:
         return True
