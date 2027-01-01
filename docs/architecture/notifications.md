@@ -314,10 +314,12 @@ the user, also when there was nothing to send (#2105).
 
 - **Slot:** the current clock hour (hourly), or the latest send time (daily; weekly on Mondays). A daily or weekly slot
   starts 30 minutes before the send time. It stays due until a sweep serves it, so a late sweep still sends the digest.
-- **No sweep has served the user yet** (`last_digest_at` is empty): there is nothing to catch up with. A daily or weekly slot
-  then ends 30 minutes after the send time.
-- **Lookback:** one period plus 24 hours. A notification that has an email delivery in any status is never in a
-  digest, so the overlap repeats nothing. An outage of more than about a day can still lose notifications.
+- **First sweep that sees a digest user:** it sets an empty `last_digest_at` to one hour ago. A slot that is at most 30 minutes
+  past is due, and there is no older one to catch up with.
+- **No digest wanted** (immediate mode, all notifications silenced, or email off): the sweep clears `last_digest_at`. If the
+  user turns the digest on again, they wait for the next send time.
+- **Lookback:** one period, or the time since `last_digest_at` if that is longer, plus one hour for rows that were committed
+  late. A notification that has an email delivery in any status is never in a digest, so the overlap repeats nothing.
 - **One transaction per user** (`send_due_digest`): lock the preferences, read the settings again, lock the
   notifications, write the deliveries, publish the email, commit. The publish comes before the commit, on purpose: a stop
   in the middle can repeat a digest once, but it cannot lose one that is recorded as sent.

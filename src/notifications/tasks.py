@@ -316,10 +316,12 @@ def send_notification_digests() -> dict[str, t.Any]:
         get_overdue_guest_results,
         send_due_digest,
         should_send_digest_now,
+        start_tracking_digest_users,
     )
     from notifications.service.email_policy import suppressed_addresses
 
     started = timezone.now()
+    start_tracking_digest_users()
     users_with_digests = list(get_digest_users().select_related("user"))
     suppressed = suppressed_addresses(prefs.user.email for prefs in users_with_digests)
 
@@ -328,36 +330,37 @@ def send_notification_digests() -> dict[str, t.Any]:
     nothing_to_send = []
     failed = 0
 
-    for prefs in users_with_digests:
-        if not should_send_digest_now(prefs.user):
-            digests_skipped += 1
-            continue
+    try:
+        for prefs in users_with_digests:
+            if not should_send_digest_now(prefs.user):
+                digests_skipped += 1
+                continue
 
-        if normalize_email_for_matching(prefs.user.email) in suppressed:
-            digests_skipped += 1
-            nothing_to_send.append(prefs.pk)
-            continue
-
-        try:
-            if not get_digest_items(prefs).exists():
+            if normalize_email_for_matching(prefs.user.email) in suppressed:
+                digests_skipped += 1
                 nothing_to_send.append(prefs.pk)
-            elif send_due_digest(prefs.pk):
-                digests_sent += 1
-            else:
-                digests_skipped += 1  # the settings changed since the list was loaded, or another sweep was first
-        except SoftTimeLimitExceeded:
-            raise  # the next sweep serves the rest
-        except Exception as e:
-            failed += 1
-            logger.error(
-                "digest_failed",
-                user_id=str(prefs.user_id),
-                error=error_summary(e),
-                exception=traceback_without_text(e),
-            )
+                continue
 
-    # Their slot is served too: a notification that comes later waits for the next one.
-    NotificationPreference.objects.filter(pk__in=nothing_to_send).update(last_digest_at=started)
+            try:
+                if not get_digest_items(prefs).exists():
+                    nothing_to_send.append(prefs.pk)
+                elif send_due_digest(prefs.pk):
+                    digests_sent += 1
+                else:
+                    digests_skipped += 1  # the settings changed since the list was loaded, or another sweep was first
+            except SoftTimeLimitExceeded:
+                raise  # the next sweep serves the rest
+            except Exception as e:
+                failed += 1
+                logger.error(
+                    "digest_failed",
+                    user_id=str(prefs.user_id),
+                    error=error_summary(e),
+                    exception=traceback_without_text(e),
+                )
+    finally:
+        # Their slot is served too, also when the sweep stops early: a later notification waits for the next slot.
+        NotificationPreference.objects.filter(pk__in=nothing_to_send).update(last_digest_at=started)
 
     # The dispatch of these is late or lost. A second one is safe: each channel gets one delivery.
     # Last, so that a failed publish stops no digest; the next hourly run tries again.

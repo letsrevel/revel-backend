@@ -127,7 +127,7 @@ class TestInterruptedSweep:
         with pytest.raises(RuntimeError):
             _sweep(MONDAY_9)
         assert _email_deliveries(regular_user) == 0
-        assert _last_digest_at(regular_user) is None
+        assert _last_digest_at(regular_user) == MONDAY_9 - timedelta(hours=1)  # not served
 
         send.side_effect = None
         assert _sweep(MONDAY_9 + timedelta(hours=1)) == 1
@@ -194,7 +194,7 @@ class TestSlot:
         _digest_user(regular_user, frequency)
         _notify(regular_user, MONDAY_9 - timedelta(hours=3), "Old")
         assert _sweep(MONDAY_9 + timedelta(hours=3)) == 0
-        assert _last_digest_at(regular_user) is None
+        assert _sweep(MONDAY_9 + timedelta(hours=4)) == 0
 
     def test_first_digest_after_the_deploy_has_no_old_notifications(
         self, send: MagicMock, regular_user: RevelUser
@@ -203,7 +203,92 @@ class TestSlot:
         for days in range(1, 31):
             _notify(regular_user, MONDAY_9 - timedelta(days=days, minutes=-1), f"<{days} days>")
         assert _sweep(MONDAY_9) == 1
-        assert [f"<{days} days>" in _bodies(send)[0] for days in (1, 2, 3, 30)] == [True, True, False, False]
+        assert [f"<{days} days>" in _bodies(send)[0] for days in (1, 2, 3, 30)] == [True, False, False, False]
+
+    @pytest.mark.parametrize("frequency", [Frequency.DAILY, Frequency.WEEKLY])
+    def test_first_digest_that_fails_is_sent_by_the_next_sweep(
+        self, send: MagicMock, regular_user: RevelUser, frequency: str
+    ) -> None:
+        _digest_user(regular_user, frequency)
+        _notify(regular_user, MONDAY_9 - timedelta(hours=3), "Due")
+        send.side_effect = [ConnectionError, None]
+        with pytest.raises(RuntimeError):
+            _sweep(MONDAY_9)
+        assert _sweep(MONDAY_9 + timedelta(hours=1)) == 1
+
+    @pytest.mark.parametrize("frequency", [Frequency.DAILY, Frequency.WEEKLY])
+    def test_digest_sent_before_its_send_time_is_not_due_again(
+        self, send: MagicMock, regular_user: RevelUser, frequency: str
+    ) -> None:
+        _digest_user(regular_user, frequency, time(9, 15))
+        _notify(regular_user, MONDAY_9 - timedelta(hours=1), "First")
+        assert _sweep(MONDAY_9) == 1
+        _notify(regular_user, MONDAY_9 + timedelta(minutes=5), "Second")
+        period = timedelta(days=1 if frequency == Frequency.DAILY else 7)
+        assert [_sweep(MONDAY_9 + at) for at in (timedelta(hours=1), period)] == [0, 1]
+
+    @pytest.mark.parametrize("frequency", [Frequency.HOURLY, Frequency.DAILY])
+    def test_outage_of_several_days_loses_nothing(
+        self, send: MagicMock, regular_user: RevelUser, frequency: str
+    ) -> None:
+        _digest_user(regular_user, frequency)
+        _sweep(MONDAY_9)
+        for hours in range(1, 100, 9):
+            _notify(regular_user, MONDAY_9 + timedelta(hours=hours), f"<{hours} hours>")
+        assert _sweep(MONDAY_9 + timedelta(hours=100)) == 1
+        assert all(f"<{hours} hours>" in _bodies(send)[0] for hours in range(1, 100, 9))
+
+    def test_notification_committed_after_the_sweep_is_in_the_next_digest(
+        self, send: MagicMock, regular_user: RevelUser
+    ) -> None:
+        _digest_user(regular_user, Frequency.HOURLY)
+        _sweep(MONDAY_9)
+        _notify(regular_user, MONDAY_9 - timedelta(minutes=1), "Slow transaction")
+        assert _sweep(MONDAY_9 + timedelta(hours=1)) == 1
+
+    def test_early_stop_still_marks_the_users_with_nothing_to_send(
+        self, send: MagicMock, regular_user: RevelUser, member_user: RevelUser
+    ) -> None:
+        for user in (regular_user, member_user):
+            _digest_user(user, Frequency.DAILY)
+        with patch(
+            "notifications.service.digest.get_digest_items",
+            side_effect=[Notification.objects.none(), SoftTimeLimitExceeded],
+        ):
+            with pytest.raises(SoftTimeLimitExceeded):
+                _sweep(MONDAY_9)
+        assert sorted(t.cast(datetime, _last_digest_at(user)) for user in (regular_user, member_user)) == [
+            MONDAY_9 - timedelta(hours=1),
+            MONDAY_9,
+        ]
+
+    @pytest.mark.parametrize(
+        "off",
+        [
+            {"silence_all_notifications": True},
+            {"enabled_channels": [DeliveryChannel.IN_APP]},
+            {"digest_frequency": Frequency.IMMEDIATE},
+        ],
+        ids=lambda off: next(iter(off)),
+    )
+    def test_digest_turned_on_again_waits_for_the_send_time(
+        self, send: MagicMock, regular_user: RevelUser, off: dict[str, t.Any]
+    ) -> None:
+        _digest_user(regular_user, Frequency.WEEKLY)
+        prefs = NotificationPreference.objects.filter(user=regular_user)
+        on = prefs.values(*off).get()
+        _sweep(MONDAY_9)
+        prefs.update(**off)
+        _sweep(MONDAY_9 + timedelta(days=1))
+        _notify(regular_user, MONDAY_9 + timedelta(days=1), "While off")
+        prefs.update(**on)
+
+        wednesday = MONDAY_9 + timedelta(days=16)
+        _notify(regular_user, wednesday, "While on")
+        assert [_sweep(wednesday + timedelta(hours=n)) for n in (7, 8)] == [0, 0]
+        assert _sweep(MONDAY_9 + timedelta(days=21)) == 1
+        assert "While on" in _bodies(send)[0]
+        assert "While off" not in _bodies(send)[0]
 
 
 class TestSettingsAreReadAtSendTime:
@@ -261,7 +346,7 @@ class TestDirectEmailNeverComesBack:
     def test_not_in_a_later_digest(self, send: MagicMock, regular_user: RevelUser, case: str) -> None:
         _digest_user(regular_user, Frequency.DAILY)
         prefs = NotificationPreference.objects.filter(user=regular_user)
-        created = MONDAY_9 - timedelta(hours=30)
+        created = MONDAY_9 - timedelta(hours=20)
         notification = _notify(regular_user, created, "Direct")
         with freeze_time(created):
             delivery = NotificationDelivery.objects.create(notification=notification, channel=DeliveryChannel.EMAIL)
@@ -278,6 +363,11 @@ class TestDirectEmailNeverComesBack:
         prefs.update(notification_type_settings={})
         assert [_sweep(MONDAY_9 + timedelta(days=n)) for n in range(3)] == [0, 0, 0]
         send.assert_not_called()
+
+        # Control: without the delivery row, the same lookback does include it.
+        delivery.delete()
+        prefs.update(last_digest_at=MONDAY_9 - timedelta(days=1))
+        assert _sweep(MONDAY_9 + timedelta(days=3)) == 1
 
 
 def _sweep_queries(at: datetime) -> int:

@@ -35,9 +35,9 @@ logger = structlog.get_logger(__name__)
 _IMMEDIATE_EMAIL_GRACE = timedelta(hours=1)
 # How long after the grace period the hourly task still dispatches a lost result of a guest again.
 _GUEST_RESULT_RECOVERY = timedelta(hours=24)
-# How much further back than one period a digest looks, for late and missed sweeps and the 25-hour day. It repeats
-# nothing: a notification with an email delivery is never pending.
-_LATE_SWEEP_MARGIN = timedelta(hours=24)
+# A digest starts this long before the last sweep that served the user: a notification can be committed some time after
+# its ``created_at``. It repeats nothing: a notification with an email delivery is never pending.
+_DIGEST_OVERLAP = timedelta(hours=1)
 # A daily or weekly digest may go out this long before its send time.
 _SEND_TIME_TOLERANCE = timedelta(minutes=30)
 
@@ -338,13 +338,20 @@ def get_overdue_guest_results() -> QuerySet[Notification]:
     ).exclude(deliveries__channel=DeliveryChannel.EMAIL)
 
 
+def _last_served(prefs: NotificationPreference, now: datetime) -> datetime:
+    """When a sweep last served the user.
+
+    For a user that no sweep has seen yet, this is one hour ago, the full width of the window around a send time. So a
+    slot is due only inside its window, and there is no older slot to catch up with.
+    """
+    return prefs.last_digest_at or now - 2 * _SEND_TIME_TOLERANCE
+
+
 def should_send_digest_now(user: RevelUser) -> bool:
     """Check if a digest is due for the user.
 
     The latest slot is the current clock hour (hourly), or the latest send time that is at most 30 minutes ahead
     (daily, weekly on Mondays). It is due until a sweep has served it, so a late sweep still sends it (#2105).
-    A user that no sweep has served yet has no slot to catch up with: for them, a daily or weekly slot also ends
-    30 minutes after the send time.
 
     Args:
         user: User to check
@@ -354,13 +361,13 @@ def should_send_digest_now(user: RevelUser) -> bool:
     """
     prefs = get_or_create_preferences(user)
     now = timezone.now()
-    last = prefs.last_digest_at
+    last = _last_served(prefs, now)
 
     if prefs.digest_frequency == NotificationPreference.DigestFrequency.IMMEDIATE:
         return False  # No digest for immediate mode
 
     if prefs.digest_frequency == NotificationPreference.DigestFrequency.HOURLY:
-        return last is None or last < now.replace(minute=0, second=0, microsecond=0)
+        return last < now.replace(minute=0, second=0, microsecond=0)
 
     local_now = timezone.localtime(now)
     preferred_time = time(prefs.digest_send_time.hour, prefs.digest_send_time.minute)
@@ -374,8 +381,6 @@ def should_send_digest_now(user: RevelUser) -> bool:
     ]
     target = max(target for target in targets if target - _SEND_TIME_TOLERANCE <= now)
 
-    if last is None:
-        return now < target + _SEND_TIME_TOLERANCE
     return last < target - _SEND_TIME_TOLERANCE
 
 
@@ -416,9 +421,30 @@ def get_digest_users() -> QuerySet[NotificationPreference]:
     )
 
 
+def start_tracking_digest_users() -> None:
+    """Prepare ``last_digest_at`` for a sweep.
+
+    A user without a digest loses the value. If they turn the digest on again, they wait for the next send time and do
+    not get the notifications of the time without a digest. A digest user without a value gets one, so that a later
+    sweep catches up when this one fails.
+    """
+    digest_users = get_digest_users()
+    NotificationPreference.objects.filter(last_digest_at__isnull=False).exclude(
+        pk__in=digest_users.values("pk")
+    ).update(last_digest_at=None)
+    NotificationPreference.objects.filter(last_digest_at__isnull=True, pk__in=digest_users.values("pk")).update(
+        last_digest_at=timezone.now() - 2 * _SEND_TIME_TOLERANCE
+    )
+
+
 def get_digest_items(prefs: NotificationPreference) -> QuerySet[Notification]:
-    """Get the notifications for the next digest of the user, restricted to the types they may be emailed."""
-    since = timezone.now() - get_digest_lookback_period(prefs.digest_frequency) - _LATE_SWEEP_MARGIN
+    """Get the notifications for the next digest of the user, restricted to the types they may be emailed.
+
+    The digest covers one period, or the time since the last served sweep if that is longer.
+    """
+    now = timezone.now()
+    period_start = now - get_digest_lookback_period(prefs.digest_frequency)
+    since = min(period_start, _last_served(prefs, now)) - _DIGEST_OVERLAP
     emailable_types = [nt for nt in NotificationType if may_email(prefs.user, nt)]
     return get_pending_notifications_for_digest(prefs.user, since).filter(notification_type__in=emailable_types)
 

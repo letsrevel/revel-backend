@@ -60,13 +60,15 @@ Release authors: a release that the previous release's code cannot run against n
   - The same applies to a row that links to something that was deleted meanwhile, for example a membership tier.
 - Email digests no longer lose or skip notifications when the hourly digest job runs late, is missed or stops early (#2105).
   - A daily or weekly digest goes out at the next run of the job, not a day or a week later.
-  - A digest looks 24 hours further back than its period, so a gap between two runs or the 25-hour day in autumn loses nothing.
+  - A digest starts at the last run that served the user, so a gap between two runs or the 25-hour day in autumn loses nothing.
   - A notification is marked as sent only if it was in the email.
   - If the job stops in the middle, the next run sends what is left.
   - A digest can go out twice only if the job stops in the moment between the send and the save of its record.
   - An error in the digest of one user no longer stops the digests of the other users.
   - A change of the digest settings, or an unsubscribe, while the job runs is respected.
-  - If you move the send time to a time that is already past, the next run sends a digest with the new notifications.
+  - If you move the send time to a time that is past but later than your last digest run, the next run sends a digest with the new notifications.
+  - The same can happen when you change from a weekly to a daily or hourly digest.
+  - The digest job starts to track each user at its first run after this release, so a digest that was missed before that run is not sent late.
 
 ## [3.42.1] - 2027-01-01
 
