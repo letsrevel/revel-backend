@@ -34,8 +34,6 @@ from events.admin.base import (
     LockStaffRowsMixin,
     MembershipTierInline,
     OrganizationLinkMixin,
-    OrganizationMemberFormSet,
-    OrganizationMemberInline,
     OrganizationQuestionnaireInline,
     OrganizationStaffInline,
     SaveEditedFieldsMixin,
@@ -45,6 +43,7 @@ from events.admin.base import (
     frontend_url,
     view_on_revel_link,
 )
+from events.admin.member_rows import OrganizationMemberFormSet, OrganizationMemberInline
 from events.admin.ownership_transfer import transfer_ownership_view
 from events.exceptions import EventHasTicketsError, OrgVisibilityBelowLiveEventsError
 from events.service import custom_domain_service, organization_service, pending_checkout, turnstile_hostname_service

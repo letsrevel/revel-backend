@@ -22,10 +22,10 @@ from events.admin.base import (
     EditGuardForm,
     LockStaffRowsMixin,
     OrganizationLinkMixin,
-    OrganizationMemberForm,
     SaveEditedFieldsMixin,
     UserLinkMixin,
 )
+from events.admin.member_rows import OrganizationMemberForm
 from events.exceptions import MembershipTierInUseError
 from events.service.blacklist_service import lock_organization_for_staff_changes
 from events.service.organization_service import membership_tier_delete as membership_service
