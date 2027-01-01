@@ -9,6 +9,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+## [3.42.0] - 2027-01-01
+
 ### Changed
 
 - **An account deletion no longer changes the organizer's revenue** (#2099).
@@ -34,6 +36,7 @@ Release authors: a release that the previous release's code cannot run against n
 - Migration `events/0191_delete_expired_sale_records_periodic_task` adds the daily task that deletes old records.
 - After a rollback to the previous release, a deletion keeps only the platform fee of a sale.
   - Those sales do not come back.
+  - The previous release does not record a refund that Stripe reports for a kept sale. Check those refunds by hand, or replay the events after the next upgrade.
 - After a rollback to the previous release, saved event permissions that name only some rights deny all the others for that event (#2137).
   - An event without any named right is not affected.
   - The general permissions of the staff member decide again after the next upgrade.
