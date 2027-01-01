@@ -8,7 +8,7 @@
 == {{ group.label }} ==
 {% for item in group.notifications %}
 * {{ item.title }} ({{ item.created_at_formatted }})
-{% if item.body %}  {{ item.body }}
+{% if item.text_body %}  {{ item.text_body }}
 {% endif %}{% if item.url %}  {{ item.url }}
 {% endif %}{% endfor %}{% endfor %}
 

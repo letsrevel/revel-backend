@@ -156,7 +156,6 @@ class TestDigestSweep:
         prefs.notification_type_settings[NotificationType.EVENT_OPEN] = {"enabled": False}
         prefs.save()
         with patch("notifications.service.digest.NotificationDigest") as digest_cls:
-            digest_cls.return_value.send_digest_email.return_value = True
             send_notification_digests()
         (_, pending), _ = digest_cls.call_args
         assert {n.notification_type for n in pending} == {NotificationType.ORG_ANNOUNCEMENT}

@@ -1,5 +1,5 @@
 {% extends "emails/base.html" %}
-{% load i18n markdown_tags %}
+{% load i18n %}
 {% block extra_styles %}
 .group { margin: 0 0 28px; }
 .group-label { font-size: 13px; text-transform: uppercase; letter-spacing: 0.05em; color: #8C3CDD; font-weight: 700; margin: 0 0 12px; padding-bottom: 6px; border-bottom: 2px solid #eee; }
@@ -22,7 +22,7 @@
     {% for item in group.notifications %}
     <div class="item">
         <div class="item-title">{{ item.title }}</div>
-        {% if item.body %}<div class="item-body">{{ item.body|markdown }}</div>{% endif %}
+        {% if item.html_body %}<div class="item-body">{{ item.html_body }}</div>{% endif %}
         <div class="item-meta">{{ item.created_at_formatted }}</div>
         {% if item.url %}<a class="item-link" href="{{ item.url }}">{% trans "View details →" %}</a>{% endif %}
     </div>

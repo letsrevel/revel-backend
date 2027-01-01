@@ -8,6 +8,7 @@ from datetime import UTC, datetime, time, timedelta
 from uuid import UUID
 
 import structlog
+from celery.exceptions import SoftTimeLimitExceeded
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.template.loader import render_to_string
@@ -15,6 +16,8 @@ from django.utils import timezone, translation
 from django.utils.translation import ngettext
 
 from accounts.models import RevelUser
+from common.exception_logging import error_summary, traceback_without_text
+from common.templatetags.markdown_tags import markdown
 from common.utils import render_plain_text
 from notifications.enums import (
     GUEST_REQUIRED_EMAIL_TYPES,
@@ -46,10 +49,9 @@ class DigestNotification(t.TypedDict):
     """Structure for a single notification row in a digest."""
 
     title: str
-    body: str
-    notification_type: str
+    text_body: str
+    html_body: str
     created_at_formatted: str
-    context: dict[str, t.Any]
     url: str
 
 
@@ -86,7 +88,14 @@ class NotificationDigest:
 
     def _build_digest_content(self) -> tuple[str, str, str]:
         """Render the digest; callers must have the recipient's language active."""
-        # Count totals
+        from common.models import SiteSettings
+        from notifications.service.unsubscribe import generate_unsubscribe_token
+
+        site_settings = SiteSettings.get_solo()
+        frontend_base_url = site_settings.frontend_base_url
+
+        # First: it drops the notifications that cannot be rendered, and the count below must not include them.
+        groups = self._build_notification_groups(frontend_base_url)
         total_count = len(self.notifications)
 
         # Build subject
@@ -97,16 +106,6 @@ class NotificationDigest:
             "%(counter)s new notifications",
             total_count,
         ) % {"counter": total_count}
-
-        # Build bodies
-        from common.models import SiteSettings
-        from notifications.service.unsubscribe import generate_unsubscribe_token
-
-        site_settings = SiteSettings.get_solo()
-        frontend_base_url = site_settings.frontend_base_url
-
-        # Group notifications by type (needs the base URL to build per-item CTAs)
-        groups = self._build_notification_groups(frontend_base_url)
 
         # Generate unsubscribe link
         unsubscribe_token = generate_unsubscribe_token(self.user)
@@ -122,15 +121,8 @@ class NotificationDigest:
             "unsubscribe_link": unsubscribe_link,
         }
 
-        # Stored bodies are rendered from the in-app markdown template with autoescape on, so
-        # they hold entities such as ``&amp;``. Undo that for the plain-text part only; the HTML
-        # part keeps the escaped values. Titles are stored raw and need no decoding.
-        text_context = {**context, "notification_groups": _unescape_groups(groups)}
-        text_body = render_plain_text("notifications/emails/digest.txt", text_context)
-
-        # Python-Markdown has no strikethrough, so it would print the GFM ``\~`` escape as is.
-        html_context = {**context, "notification_groups": _drop_tilde_escape(groups)}
-        html_body = render_to_string("notifications/emails/digest.html", html_context)
+        text_body = render_plain_text("notifications/emails/digest.txt", context)
+        html_body = render_to_string("notifications/emails/digest.html", context)
 
         return subject, text_body, html_body
 
@@ -141,6 +133,9 @@ class NotificationDigest:
         name) and each row carries a CTA link derived from its context, so the
         template can render rich, actionable digest content.
 
+        A notification that cannot be rendered is logged and removed from ``self.notifications``, so that it does not
+        stop the digest of its user (#2105).
+
         Args:
             frontend_base_url: Base URL used to build per-item CTAs and fallbacks.
 
@@ -149,46 +144,46 @@ class NotificationDigest:
         """
         groups: dict[str, DigestGroup] = {}
 
+        rendered = []
         for notif in self.notifications:
-            notif_type = notif.notification_type
-
-            if notif_type not in groups:
-                groups[notif_type] = {
-                    "label": _humanize_notification_type(notif_type),
-                    "notification_type": notif_type,
-                    "notifications": [],
-                }
-
-            label = groups[notif_type]["label"]
-            # Resolve the best available title here (not in the template) so a row
-            # always has a heading even when title is unrendered or the context
-            # carries no event name.
-            display_title = notif.title or notif.context.get("event_name") or label
-
-            groups[notif_type]["notifications"].append(
+            try:
+                item = _build_digest_item(notif, frontend_base_url)
+            except SoftTimeLimitExceeded:
+                raise
+            except Exception as e:
+                logger.error(
+                    "digest_item_failed",
+                    notification_id=str(notif.id),
+                    notification_type=notif.notification_type,
+                    error=error_summary(e),
+                    exception=traceback_without_text(e),
+                )
+                continue
+            rendered.append(notif)
+            group = groups.setdefault(
+                notif.notification_type,
                 {
-                    "title": display_title,
-                    "body": notif.body or "",
-                    "notification_type": notif_type,
-                    "created_at_formatted": format_datetime(timezone.localtime(notif.created_at), "short"),
-                    "context": notif.context,
-                    "url": _build_notification_url(notif.context, frontend_base_url),
-                }
+                    "label": _humanize_notification_type(notif.notification_type),
+                    "notification_type": notif.notification_type,
+                    "notifications": [],
+                },
             )
+            group["notifications"].append(item)
 
+        self.notifications = rendered
         return list(groups.values())
 
-    def send_digest_email(self) -> bool:
-        """Send digest email to user.
+    def publish(self, content: tuple[str, str, str]) -> None:
+        """Queue the digest email.
 
-        Returns:
-            True if digest was sent successfully
+        Args:
+            content: The result of :meth:`build_digest_content`
         """
         from common.tasks import send_email
         from notifications.service.org_sender import build_list_unsubscribe_headers
         from notifications.service.unsubscribe import generate_unsubscribe_token
 
-        subject, text_body, html_body = self.build_digest_content()
+        subject, text_body, html_body = content
 
         # Type-less token: one-click turns email (and the digest) off altogether.
         headers = build_list_unsubscribe_headers(generate_unsubscribe_token(self.user))
@@ -200,8 +195,6 @@ class NotificationDigest:
             notification_count=len(self.notifications),
         )
 
-        return True
-
 
 _NAME_MARKUP_ESCAPE = re.compile(r"\\([\\`*_\[\]~])")
 
@@ -211,28 +204,27 @@ def _unescape_names(body: str) -> str:
     return map_outside_code_spans(body, lambda chunk: _NAME_MARKUP_ESCAPE.sub(r"\1", chunk))
 
 
-def _drop_tilde_escape(groups: list[DigestGroup]) -> list[DigestGroup]:
-    """Return copies of ``groups`` whose bodies lack the GFM-only tilde escape (for Python-Markdown)."""
-    return [
-        {
-            **group,
-            "notifications": [{**item, "body": drop_gfm_tilde_escape(item["body"])} for item in group["notifications"]],
-        }
-        for group in groups
-    ]
-
-
-def _unescape_groups(groups: list[DigestGroup]) -> list[DigestGroup]:
-    """Return copies of ``groups`` with each stored body's entities and name escapes decoded (plain-text use)."""
-    return [
-        {
-            **group,
-            "notifications": [
-                {**item, "body": _unescape_names(html.unescape(item["body"]))} for item in group["notifications"]
-            ],
-        }
-        for group in groups
-    ]
+def _build_digest_item(notification: Notification, frontend_base_url: str) -> DigestNotification:
+    """Render one row. All the work that the data of one notification can break is here, not in the templates."""
+    # Resolve the best available title here (not in the template) so a row always has a heading even when title is
+    # unrendered or the context carries no event name.
+    title = (
+        notification.title
+        or notification.context.get("event_name")
+        or _humanize_notification_type(notification.notification_type)
+    )
+    body = notification.body or ""
+    return {
+        "title": title,
+        # Stored bodies are rendered from the in-app markdown template with autoescape on, so they hold entities
+        # such as ``&amp;``. Undo that for the plain-text part only; the HTML part keeps the escaped values. Titles
+        # are stored raw and need no decoding.
+        "text_body": _unescape_names(html.unescape(body)),
+        # Python-Markdown has no strikethrough, so it would print the GFM ``\~`` escape as is.
+        "html_body": markdown(drop_gfm_tilde_escape(body)),
+        "created_at_formatted": format_datetime(timezone.localtime(notification.created_at), "short"),
+        "url": _build_notification_url(notification.context, frontend_base_url),
+    }
 
 
 def _humanize_notification_type(notification_type: str) -> str:
@@ -458,7 +450,8 @@ def send_due_digest(prefs_id: UUID) -> bool:
     would lose it with a record that says "sent". The email task reads nothing that this transaction writes.
 
     The lock on the preferences makes a second sweep wait, and then it finds the slot served. All settings are read
-    after that lock. The locks on the notifications stop a dispatch from sending the same email at the same time.
+    after that lock. A notification that cannot be rendered is left out and gets no record; any other error rolls back.
+    The locks on the notifications stop a dispatch from sending the same email at the same time.
 
     Args:
         prefs_id: Primary key of the user's notification preferences
@@ -487,8 +480,10 @@ def send_due_digest(prefs_id: UUID) -> bool:
         )
     )
     notifications = [notification for notification in locked if notification.pk not in emailed]
-    if not notifications:
-        return False
+    digest = NotificationDigest(prefs.user, notifications)
+    content = digest.build_digest_content()
+    if not digest.notifications:
+        return False  # nothing is pending, or nothing can be rendered: the slot is served
 
     NotificationDelivery.objects.bulk_create(
         NotificationDelivery(
@@ -498,6 +493,7 @@ def send_due_digest(prefs_id: UUID) -> bool:
             delivered_at=now,
             metadata={"digest": True},
         )
-        for notification in notifications
+        for notification in digest.notifications
     )
-    return NotificationDigest(prefs.user, notifications).send_digest_email()
+    digest.publish(content)
+    return True

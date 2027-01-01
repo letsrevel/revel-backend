@@ -158,6 +158,77 @@ class TestInterruptedSweep:
         assert _sweep(MONDAY_9 + timedelta(hours=1)) == 2
 
 
+class TestNotificationThatCannotBeRendered:
+    """It is left out and logged. It must not stop the digests of its user."""
+
+    @pytest.fixture(autouse=True)
+    def _markdown_fails_for_one_body(self) -> t.Iterator[None]:
+        real = digest.markdown
+
+        def markdown(value: str) -> str:
+            if value == "broken":
+                raise ValueError
+            return real(value)
+
+        with patch("notifications.service.digest.markdown", side_effect=markdown):
+            yield
+
+    @staticmethod
+    def _break(notification: Notification, how: str) -> None:
+        change: dict[str, t.Any] = {"context": ["not a dict"]} if how == "context" else {"body": "broken"}
+        Notification.objects.filter(pk=notification.pk).update(**change)
+
+    @pytest.mark.parametrize("how", ["context", "body"])
+    def test_the_rest_goes_out(self, send: MagicMock, regular_user: RevelUser, how: str) -> None:
+        _digest_user(regular_user, Frequency.DAILY)
+        titles = ("First", "Secret title", "Third")
+        first, bad, third = (_notify(regular_user, MONDAY_9 - timedelta(hours=3), title) for title in titles)
+        self._break(bad, how)
+
+        with patch("notifications.service.digest.logger") as logger:
+            assert _sweep(MONDAY_9) == 1
+        assert [title in _bodies(send)[0] for title in titles] == [True, False, True]
+        assert send.call_args.kwargs["subject"] == "2 new notifications"
+        emailed = NotificationDelivery.objects.filter(channel=DeliveryChannel.EMAIL)
+        assert set(emailed.values_list("notification_id", flat=True)) == {first.pk, third.pk}
+        logger.error.assert_called_once()
+        assert logger.error.call_args.args == ("digest_item_failed",)
+        logged = logger.error.call_args.kwargs
+        assert logged["notification_id"] == str(bad.pk)
+        assert logged["notification_type"] == NotificationType.EVENT_OPEN
+        assert "Secret title" not in str(logged)
+        bad.refresh_from_db()
+        assert bad.read_at is None
+
+        _notify(regular_user, MONDAY_9 + timedelta(hours=1), "Next day")
+        assert [_sweep(MONDAY_9 + timedelta(hours=n)) for n in (1, 24)] == [0, 1]
+        assert send.call_args.kwargs["subject"] == "1 new notification"
+
+    def test_only_bad_items_send_nothing_and_serve_the_slot(self, send: MagicMock, regular_user: RevelUser) -> None:
+        _digest_user(regular_user, Frequency.DAILY)
+        for _ in range(2):
+            self._break(_notify(regular_user, MONDAY_9 - timedelta(hours=3), "Bad"), "context")
+        assert _sweep(MONDAY_9) == 0
+        send.assert_not_called()
+        assert _email_deliveries(regular_user) == 0
+        assert _last_digest_at(regular_user) == MONDAY_9
+
+        _notify(regular_user, MONDAY_9 + timedelta(hours=1), "Next day")
+        with patch("notifications.service.digest.logger") as logger:
+            assert [_sweep(MONDAY_9 + timedelta(hours=n)) for n in (1, 24)] == [0, 1]
+        logger.error.assert_not_called()  # the bad items are out of the window
+
+    def test_soft_time_limit_in_an_item_rolls_back(self, send: MagicMock, regular_user: RevelUser) -> None:
+        _digest_user(regular_user, Frequency.DAILY)
+        _sweep(MONDAY_9 - timedelta(days=1))
+        _notify(regular_user, MONDAY_9 - timedelta(hours=3), "Due")
+        with patch("notifications.service.digest.markdown", side_effect=SoftTimeLimitExceeded):
+            with pytest.raises(SoftTimeLimitExceeded):
+                _sweep(MONDAY_9)
+        assert _last_digest_at(regular_user) == MONDAY_9 - timedelta(days=1)
+        assert _sweep(MONDAY_9 + timedelta(hours=1)) == 1
+
+
 class TestSlot:
     def test_hourly_digest_after_a_long_outage(self, send: MagicMock, regular_user: RevelUser) -> None:
         _digest_user(regular_user, Frequency.HOURLY)

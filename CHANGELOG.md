@@ -64,6 +64,7 @@ Release authors: a release that the previous release's code cannot run against n
   - A notification is marked as sent only if it was in the email.
   - If the job stops in the middle, the next run sends what is left.
   - A digest can go out twice only if the job stops in the moment between the send and the save of its record.
+  - A notification that cannot be shown in the email is left out and logged as an error, and the rest of the digest goes out.
   - An error in the digest of one user no longer stops the digests of the other users.
   - A change of the digest settings, or an unsubscribe, while the job runs is respected.
   - If you move the send time to a time that is past but later than your last digest run, the next run sends one digest with the new notifications, outside the usual send time.

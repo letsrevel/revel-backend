@@ -347,7 +347,7 @@ def send_notification_digests() -> dict[str, t.Any]:
                 elif send_due_digest(prefs.pk):
                     digests_sent += 1
                 else:
-                    digests_skipped += 1  # the settings changed since the list was loaded, or another sweep was first
+                    digests_skipped += 1  # changed settings, another sweep was first, or no item can be rendered
             except SoftTimeLimitExceeded:
                 raise  # the next sweep serves the rest
             except Exception as e:
