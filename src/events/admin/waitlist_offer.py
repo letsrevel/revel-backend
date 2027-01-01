@@ -5,12 +5,14 @@ from unfold.admin import ModelAdmin
 
 from events import models
 
-from .base import EventLinkMixin, UserLinkMixin
+from .base import EditGuardForm, EventLinkMixin, SaveEditedFieldsMixin, UserLinkMixin
 
 
 @admin.register(models.WaitlistOffer)
-class WaitlistOfferAdmin(ModelAdmin, UserLinkMixin, EventLinkMixin):  # type: ignore[misc]
+class WaitlistOfferAdmin(SaveEditedFieldsMixin, ModelAdmin, UserLinkMixin, EventLinkMixin):  # type: ignore[misc]
     """Admin for WaitlistOffer model."""
+
+    form = EditGuardForm
 
     list_display = [
         "id",

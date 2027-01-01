@@ -172,6 +172,13 @@ def _whitelist_form(whitelist_request: WhitelistRequest, status: str, entries: l
         "status": status,
         "decided_by": "",
         "matched_blacklist_entries": [str(e.pk) for e in entries],
+        # The hidden values of the change page: the row as stored (#2150).
+        "initial-organization": str(whitelist_request.organization_id),
+        "initial-user": str(whitelist_request.user_id),
+        "initial-message": whitelist_request.message,
+        "initial-status": whitelist_request.status,
+        "initial-decided_by": "",
+        "initial-matched_blacklist_entries": [str(e.pk) for e in entries],
     }
 
 

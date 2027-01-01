@@ -554,7 +554,9 @@ class EventInvitationAdmin(ModelAdmin, UserLinkMixin, EventLinkMixin):  # type: 
 
 
 @admin.register(models.EventRSVP)
-class EventRSVPAdmin(ModelAdmin, UserLinkMixin, EventLinkMixin):  # type: ignore[misc]
+class EventRSVPAdmin(SaveEditedFieldsMixin, ModelAdmin, UserLinkMixin, EventLinkMixin):  # type: ignore[misc]
+    form = EditGuardForm
+
     list_display = ["__str__", "event_link", "user_link", "status", "source", "short_note", "created_at", "updated_at"]
     list_select_related = ["user", "event"]
     list_per_page = 50
@@ -691,8 +693,10 @@ class EventTokenAdmin(SaveEditedFieldsMixin, ModelAdmin, UserLinkMixin, EventLin
 
 
 @admin.register(models.EventInvitationRequest)
-class EventInvitationRequestAdmin(ModelAdmin, UserLinkMixin, EventLinkMixin):  # type: ignore[misc]
+class EventInvitationRequestAdmin(SaveEditedFieldsMixin, ModelAdmin, UserLinkMixin, EventLinkMixin):  # type: ignore[misc]
     """Admin for EventInvitationRequest model."""
+
+    form = EditGuardForm
 
     list_display = ["__str__", "user_link", "event_link", "status_display", "decided_by_link", "created_at"]
     list_select_related = ["user", "event", "decided_by"]

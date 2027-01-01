@@ -49,6 +49,10 @@ def _field(page: Page, name: str, row: int = 0) -> str:
     return f"memberships-{row}-{name}" if page == "organization" else name
 
 
+def _shown_field(page: Page) -> str:
+    return "memberships-SHOWN" if page == "organization" else "shown"
+
+
 def _store(member: OrganizationMember, **values: t.Any) -> None:
     """Another save changes the stored member."""
     OrganizationMember.objects.filter(pk=member.pk).update(**values)
@@ -71,7 +75,7 @@ def tier(organization: Organization) -> MembershipTier:
 
 @pytest.fixture
 def subscription(organization_membership: OrganizationMember, tier: MembershipTier) -> MembershipSubscription:
-    """A live subscription of the member: a member save must not lock it."""
+    """A live subscription of the member: a member save locks it before the member row."""
     plan = MembershipSubscriptionPlan.objects.create(tier=tier, name="Monthly", price=10, currency="EUR")
     return MembershipSubscription.objects.create(
         user=organization_membership.user,
@@ -132,7 +136,7 @@ def test_an_edited_row_with_old_values_is_refused(
 
     # The page that is shown again keeps the first shown values: a second save without a reload is refused too.
     again = _parse(response)
-    assert again[_field(page, "shown")] == data[_field(page, "shown")]
+    assert again[_shown_field(page)] == data[_shown_field(page)]
     assert admin.post(url, again).status_code == 200
     assert _stored(organization_membership) == (Status.ACTIVE, tier.pk)
 
@@ -144,9 +148,9 @@ def test_an_edited_row_without_a_valid_shown_value_is_refused(
 ) -> None:
     url = _url(page, organization_membership)
     data: dict[str, t.Any] = {**_parse(admin.get(url)), _field(page, "status"): Status.PAUSED}
-    del data[_field(page, "shown")]
+    del data[_shown_field(page)]
     if shown is not None:
-        data[_field(page, "shown")] = shown
+        data[_shown_field(page)] = shown
 
     response = admin.post(url, data)
 
@@ -253,14 +257,15 @@ def test_organization_page_refuses_an_edit_of_a_row_that_was_removed(
     assert not OrganizationMember.objects.filter(organization=organization).exists()
 
 
-def test_a_member_row_adds_one_hidden_input(admin: Client, organization_membership: OrganizationMember) -> None:
-    """Django refuses a POST with over 1000 inputs, so a row has one hidden copy of its values."""
+def test_a_member_row_adds_no_hidden_input(admin: Client, organization_membership: OrganizationMember) -> None:
+    """Django refuses a POST with over 1000 inputs, so the inline has one hidden copy of the values of all rows."""
     data = _parse(admin.get(_url("organization", organization_membership)))
     row = {k for k in data if k.startswith(("memberships-0-", "initial-memberships-0-"))}  # Django's own too
 
     # ``tier`` has no selected option here, so the parser does not list it.
-    assert row == {f"memberships-0-{name}" for name in ("id", "organization", "user", "status", "shown")}
-    assert set(json.loads(data["memberships-0-shown"][0])) == {"user", "status", "tier"}
+    assert row == {f"memberships-0-{name}" for name in ("id", "organization", "user", "status")}
+    (shown,) = json.loads(data["memberships-SHOWN"][0]).values()
+    assert set(shown) == {"user", "status", "tier"}
 
 
 def test_member_page_hides_the_row_of_the_shown_value(
@@ -309,7 +314,7 @@ def _locks(ctx: CaptureQueriesContext) -> list[str]:
 
 
 @pytest.mark.parametrize("page", PAGES)
-def test_a_ban_locks_the_organization_before_the_member_and_no_subscription(
+def test_a_ban_locks_the_organization_then_the_subscription_then_the_member(
     admin: Client,
     organization_membership: OrganizationMember,
     subscription: MembershipSubscription,
@@ -326,9 +331,11 @@ def test_a_ban_locks_the_organization_before_the_member_and_no_subscription(
 
     assert response.status_code == 302, _errors(response)
     locks = _locks(ctx)
-    organization_lock = next(i for i, sql in enumerate(locks) if 'FROM "events_organization" ' in sql)
-    assert organization_lock < next(i for i, sql in enumerate(locks) if MEMBER_TABLE in sql)
-    assert not [sql for sql in locks if "events_membershipsubscription" in sql]
+    organization_lock, subscription_lock, member_lock = (
+        next(i for i, sql in enumerate(locks) if table in sql)
+        for table in ('FROM "events_organization" ', 'FROM "events_membershipsubscription"', MEMBER_TABLE)
+    )
+    assert organization_lock < subscription_lock < member_lock
 
 
 def test_organization_page_locks_only_the_edited_rows_in_pk_order(

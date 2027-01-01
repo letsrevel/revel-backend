@@ -28,6 +28,7 @@ from accounts.models import RevelUser
 from common.models import STRIPE_CONNECTED_Q
 from common.service.stripe_connect_service import apply_stripe_status
 from events import models
+from events.admin import member_status
 from events.admin.base import (
     EditGuardForm,
     EventSeriesInline,
@@ -36,6 +37,7 @@ from events.admin.base import (
     MembershipTierInline,
     OrganizationLinkMixin,
     OrganizationMemberForm,
+    OrganizationMemberFormSet,
     OrganizationMemberInline,
     OrganizationQuestionnaireInline,
     OrganizationStaffInline,
@@ -49,12 +51,14 @@ from events.admin.base import (
 from events.admin.ownership_transfer import transfer_ownership_view
 from events.exceptions import EventHasTicketsError, MembershipTierInUseError, OrgVisibilityBelowLiveEventsError
 from events.service import custom_domain_service, organization_service, pending_checkout, turnstile_hostname_service
+from events.service.blacklist_service import lock_organization_for_staff_changes
 from events.service.org_visibility import check_org_lowering
 from events.service.organization_service import contact as contact_service
 from events.service.organization_service import membership_tier_delete as membership_service
 from events.service.organization_service.tokens import GRANT_INVARIANT_MESSAGE
 from events.service.sold_ticket_guard import ORGANIZATION_HAS_TICKETS_MESSAGE, sold_tickets
 from events.service.tenant_service import invalidate_tenant_cache
+from events.utils.membership_access import is_banned_status
 
 
 class StripeConnectedFilter(admin.SimpleListFilter):
@@ -170,7 +174,7 @@ class OrganizationAdminForm(forms.ModelForm):  # type: ignore[type-arg]
 
 
 @admin.register(models.Organization)
-class OrganizationAdmin(LockStaffRowsMixin, ModelAdmin, UserLinkMixin):  # type: ignore[misc]
+class OrganizationAdmin(member_status.MemberChangeRefusalMixin, LockStaffRowsMixin, ModelAdmin, UserLinkMixin):  # type: ignore[misc]
     """Admin model for Organizations."""
 
     form = OrganizationAdminForm
@@ -289,6 +293,13 @@ class OrganizationAdmin(LockStaffRowsMixin, ModelAdmin, UserLinkMixin):  # type:
             hostname = obj.custom_domain
             transaction.on_commit(lambda: invalidate_tenant_cache(hostname))
             turnstile_hostname_service.schedule_reconcile()  # the switch adds or removes the hostname on the widget
+
+    def save_formset(self, request: HttpRequest, form: t.Any, formset: t.Any, change: bool) -> None:
+        """Pause members after the commit: a pause calls Stripe, and this transaction holds the org lock (#2151)."""
+        super().save_formset(request, form, formset, change)
+        if isinstance(formset, OrganizationMemberFormSet):
+            for pause in getattr(formset, "pauses", []):
+                member_status.pause_on_commit(self, request, form.instance, pause)
 
     list_display = [
         "name",
@@ -796,7 +807,7 @@ class OrganizationStaffAdmin(LockStaffRowsMixin, ModelAdmin, UserLinkMixin, Orga
 
 
 @admin.register(models.OrganizationMember)
-class OrganizationMemberAdmin(ModelAdmin, UserLinkMixin, OrganizationLinkMixin):  # type: ignore[misc]
+class OrganizationMemberAdmin(member_status.MemberChangeRefusalMixin, ModelAdmin, UserLinkMixin, OrganizationLinkMixin):  # type: ignore[misc]
     """Admin for OrganizationMember model."""
 
     form = OrganizationMemberForm
@@ -821,10 +832,13 @@ class OrganizationMemberAdmin(ModelAdmin, UserLinkMixin, OrganizationLinkMixin):
         return [(None, {"fields": fields}), (None, {"fields": ["shown"], "classes": ["hidden"]})]
 
     def save_model(self, request: HttpRequest, obj: models.OrganizationMember, form: t.Any, change: bool) -> None:
-        """Lock the organization before a ban: the ban removes the staff role, as on the member page."""
-        from events.service.blacklist_service import lock_organization_for_staff_changes
-        from events.utils.membership_access import is_banned_status
+        """Change a member as the API does (#2151). A new member is a plain insert.
 
+        A new banned member locks the organization first: the ban removes the staff role.
+        """
+        if change:
+            member_status.save_member_edit(form)
+            return
         if is_banned_status(obj.status):
             lock_organization_for_staff_changes(obj.organization)
         super().save_model(request, obj, form, change)
@@ -835,8 +849,10 @@ class OrganizationMemberAdmin(ModelAdmin, UserLinkMixin, OrganizationLinkMixin):
 
 
 @admin.register(models.OrganizationMembershipRequest)
-class OrganizationMembershipRequestAdmin(ModelAdmin, UserLinkMixin, OrganizationLinkMixin):  # type: ignore[misc]
+class OrganizationMembershipRequestAdmin(SaveEditedFieldsMixin, ModelAdmin, UserLinkMixin, OrganizationLinkMixin):  # type: ignore[misc]
     """Admin for OrganizationMembershipRequest model."""
+
+    form = EditGuardForm
 
     list_display = ["__str__", "user_link", "organization_link", "status_display", "decided_by_link", "created_at"]
     list_select_related = ["user", "organization", "decided_by"]

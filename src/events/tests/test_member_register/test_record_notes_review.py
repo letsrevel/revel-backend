@@ -139,7 +139,9 @@ class TestAdminLink:
         record.user = claimant
         request = RequestFactory().post("/")
         request.user = admin_user
-        MembershipRecordAdmin(MembershipRecord, admin.site).save_model(request, record, None, True)
+        model_admin = MembershipRecordAdmin(MembershipRecord, admin.site)
+        form = model_admin.get_form(request)(instance=record)  # the add form: there the account is editable
+        model_admin.save_model(request, record, form, True)
         note.refresh_from_db()
         assert (note.user_id, note.record_id, note.body, note.updated_at) == (claimant.pk, None, "staff text", STAMP)
 
