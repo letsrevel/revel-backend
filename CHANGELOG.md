@@ -9,6 +9,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+## [3.43.0] - 2027-01-02
+
 ### Added
 
 - The membership payment list of an organization can also show the succeeded and refunded payments of deleted accounts, without the name (#2140).
