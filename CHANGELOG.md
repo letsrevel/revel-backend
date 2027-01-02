@@ -9,11 +9,28 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Changed
+
+- Tickets and passes that stay after an account deletion are now removed when their time is over, with the holder's name, email address and billing details (#2100).
+  - A ticket goes 120 days after its event, also when it was cancelled or has an open refund or dispute.
+  - A series pass goes 120 days after its last covered event, when its series has no upcoming event.
+  - The attendee count of the past event goes down with each removed ticket, and the ticket is no longer in the lists and exports.
+  - The revenue, the sold count of the ticket tier, and the issued invoices and credit notes do not change.
+
 ### Fixed
 
 - A membership that a person paid after it ended no longer stays active in Stripe when the first cancel fails (#2169).
   - The nightly check sends the cancel again until Stripe confirms it, for 30 days.
   - Revel does not return the first payment, so staff still refund it by hand.
+- The waitlist of a full event no longer gets the notice of a free place after the event has ended (#2100).
+- A kept ticket of a deleted account that was cancelled later stays for its full time, also when the deletion of the account runs again (#2100).
+
+### Deployment
+
+- Migration `events/0192_remove_due_kept_holdings_periodic_task` adds a daily task that is switched off.
+  - Run `python manage.py remove_due_kept_holdings` to see the counts. It deletes nothing without `--apply`.
+  - Then switch on "Remove due kept tickets of deleted accounts" in the admin.
+  - The first runs also remove everything that is already overdue.
 
 ## [3.43.0] - 2027-01-02
 

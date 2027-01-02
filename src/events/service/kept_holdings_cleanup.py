@@ -25,6 +25,8 @@ from django.db.models import Count, Exists, Max, OuterRef, Q, QuerySet, Subquery
 from django.db.models.functions import Greatest
 
 from accounts.models import RevelUser
+from accounts.service.account_erasure import delete_related_files_after_commit
+from accounts.tasks.gdpr import delete_user_account
 from common.exception_logging import error_summary, traceback_without_text
 from events.models import (
     AttendeeInvoice,
@@ -127,8 +129,6 @@ def _remove_due_holdings(user_id: UUID, now: datetime) -> tuple[int, int, bool]:
     Returns:
         The number of tickets and of passes removed, and whether the account has nothing left.
     """
-    from accounts.service.account_erasure import delete_related_files_after_commit
-
     user = RevelUser.objects.select_for_update(no_key=True).filter(pk=user_id, erased_at__isnull=False).first()
     if user is None:  # deleted meanwhile
         return 0, 0, False
@@ -163,8 +163,6 @@ def remove_due_kept_holdings(now: datetime, *, limit: int | None = None, user_id
         limit: The most accounts to handle; None for all.
         user_id: Only this account; None for all.
     """
-    from accounts.tasks.gdpr import delete_user_account
-
     accounts = _accounts_with_work(now).order_by("erased_at", "pk")
     if user_id is not None:
         accounts = accounts.filter(pk=user_id)

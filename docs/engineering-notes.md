@@ -1329,8 +1329,7 @@ sweep, the admin delete). After it locks the account's checkouts (`release_capac
 reads `kept_holdings` under those locks:
 
 - ACTIVE or CHECKED_IN tickets whose event `end` is at or after `now - 120 days` (full datetimes).
-- Every ACTIVE held series pass, also one whose series has no event yet. (PR 3's retention job deletes
-  it 120 days after its last covered event, and only when the series has no upcoming event.)
+- Every ACTIVE held series pass, also one whose series has no event yet.
 - The held pass of every kept ticket (`Ticket.held_pass` is `RESTRICT`).
 
 No kept holdings: `user.delete()`, as before. Otherwise `account_erasure.erase_account_keeping_holdings`
@@ -1465,7 +1464,7 @@ for each account before it sends). A queued data export is skipped for an erased
 pending; the export holds the account row lock (also across its emails; each email is sent in its own savepoint, so a
 database error in its `EmailLog` write does not roll back the FAILED or READY status of the export), so an erasure cannot commit in the
 middle of it, and the account's checkouts, sign-in and token refresh wait for it. A second run on an erased account with
-holdings does nothing; the superuser admin action "Force full delete" passes `force_full_delete=True`.
+a ticket or pass of any status does nothing; the superuser admin action "Force full delete" passes `force_full_delete=True`.
 
 On both paths, before the rows go:
 
@@ -1480,6 +1479,26 @@ On both paths, before the rows go:
   `dispatch_notification` reads the context again under the row lock, and the contact form step checks the message
   again after it made the notifications, so neither keeps the address. "Mark all as read" and the erasure lock
   the notifications in pk order.
+
+**End of the 120 days (#2100).** The daily task `events.remove_due_kept_holdings` (`events.service.kept_holdings_cleanup`)
+removes what an erased account kept. Migration `events.0192` adds the beat row **switched off**. First check the counts of
+`python manage.py remove_due_kept_holdings` (it deletes only with `--apply`; `--user <id>` takes one account). Then switch
+the task on in the admin.
+
+- A ticket goes when its event ended more than 120 days ago, in any status. Each ticket has its own limit.
+- A pass goes when its last covered event ended more than 120 days ago and its series has no upcoming event. Upcoming
+  means: not ended, not cancelled, not the series template; a draft counts. A cancelled pass does not wait for upcoming events.
+- The last covered event is read from `SeriesPassTierLink` and from the tickets of the pass. The tickets alone are not
+  enough, because they go before the pass.
+- A pass without any covered event stays. The log `kept_holdings_cleanup_done` counts them (`passes_without_event`).
+- An open refund or dispute does not extend the time. A refund that settles later changes the sale record. Until #2143 is
+  built, it makes no credit note.
+- Payments, refunds and files go with the ticket, and the checkbox answers go with their last ticket or pass.
+  `record_removed_sales` writes the sale records first, so the revenue stays the same.
+- `attendee_count` of the past event goes down with each removed ticket, as on a full account deletion.
+  `TicketTier.quantity_sold` stays: it says how many places were sold (#1639).
+- One transaction for each account, with the locks of the account deletion. When no ticket and no pass is left, the task
+  queues `delete_user_account` for the row. An erased row without holdings is found again on the next run.
 
 Rules for new code:
 
