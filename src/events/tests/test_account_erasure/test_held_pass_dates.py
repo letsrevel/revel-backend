@@ -159,25 +159,48 @@ def test_a_deleted_event_that_never_took_place_gives_no_date(
     assert not _exists(held)
 
 
-@pytest.mark.parametrize("other_event", [False, True])
-def test_a_deleted_cancelled_event_counts_only_when_nothing_else_is_known(
-    holder: RevelUser, ended_event_factory: Factory, committed: Commit, other_event: bool
+@pytest.mark.parametrize("first", ["older", "later"])
+def test_a_pass_with_only_cancelled_events_goes_after_the_latest_one(
+    holder: RevelUser, ended_event_factory: Factory, committed: Commit, first: str
 ) -> None:
-    """A pass whose only event was cancelled still goes. With another covered event, that event decides."""
-    cancelled, covered = ended_event_factory(UPCOMING), ended_event_factory(UPCOMING)
+    """Both cancelled events are deleted. The latest end counts, in any order of the deletes."""
+    older, later = ended_event_factory(UPCOMING), ended_event_factory(UPCOMING)
+    held = _pass(holder, older)
+    _link(held, later)
+    make_ticket(holder, older, status=Ticket.TicketStatus.CANCELLED, held_pass=held)
+    Event.objects.filter(pk__in=[older.pk, later.pk]).update(status=Event.EventStatus.CANCELLED)
+    _erase(holder)
+    _age(older, timedelta(days=130))
+    _age(later, timedelta(days=20))
+
+    for event in (older, later) if first == "older" else (later, older):
+        _delete(event, committed)
+
+    later_end = later.end
+    assert _stored(held) == later_end
+    _run()
+    assert _exists(held)
+
+    HeldSeriesPass.objects.filter(pk=held.pk).update(last_covered_end=later_end - timedelta(days=101))
+    _run()
+    assert not _exists(held)
+
+
+def test_a_deleted_cancelled_event_keeps_its_date_while_a_future_event_is_linked(
+    holder: RevelUser, ended_event_factory: Factory, committed: Commit
+) -> None:
+    """The future event can be deleted later too. The pass still has a date then."""
+    cancelled, future = ended_event_factory(UPCOMING), ended_event_factory(-timedelta(days=300))
     held = _pass(holder, cancelled)
-    if other_event:
-        _link(held, covered)
-    make_ticket(holder, cancelled, status=Ticket.TicketStatus.CANCELLED, held_pass=held)
+    _link(held, future)
     Event.objects.filter(pk=cancelled.pk).update(status=Event.EventStatus.CANCELLED)
     _erase(holder)
-    _age(covered, timedelta(days=121))
-    _age(cancelled, timedelta(days=121 if not other_event else 10))
+    _age(cancelled, timedelta(days=121))
 
     _delete(cancelled, committed)
-
-    assert (_stored(held) is None) is other_event
+    _delete(future, committed)
     _run()
+
     assert not _exists(held)
 
 

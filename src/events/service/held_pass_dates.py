@@ -7,7 +7,6 @@ When a link or a ticket is removed, its date is stored in ``HeldSeriesPass.last_
 import functools
 import typing as t
 from datetime import datetime
-from uuid import UUID
 
 from django.db.models import Max, OuterRef, QuerySet, Subquery, Value
 from django.db.models.functions import Coalesce, Greatest
@@ -21,8 +20,8 @@ def with_last_end(passes: QuerySet[HeldSeriesPass]) -> QuerySet[HeldSeriesPass]:
     """Annotate ``last_end``, the end of the last covered event, or None for a pass that never covered an event.
 
     The latest of three dates counts: the linked events, the tickets and the stored date. A cancelled event is not
-    covered (``SeriesPass.covered_tier_links``), so its link counts only when no other date is known. Its ticket always
-    counts: it holds the pass.
+    covered (``SeriesPass.covered_tier_links``), so its live link counts only when no other date is known. Its ticket
+    always counts: it holds the pass.
     """
     links = SeriesPassTierLink.objects.filter(series_pass=OuterRef("series_pass_id")).order_by().values("series_pass")
     tickets = Ticket.objects.filter(held_pass=OuterRef("pk")).order_by().values("held_pass")
@@ -41,7 +40,7 @@ def store_ends_of_removed_tickets(tickets: QuerySet[Ticket]) -> None:
     """Store the event ends of ``tickets`` on their passes. Call it before the delete, under the locks of the passes."""
     ended = tickets.filter(held_pass__isnull=False, event__end__lt=timezone.now())
     for pass_id, end in list(ended.order_by().values_list("held_pass").annotate(Max("event__end"))):
-        _store(pass_id, end)
+        _store(HeldSeriesPass.objects.filter(pk=pass_id), end)
 
 
 def store_end_of_removed_link(link: SeriesPassTierLink) -> None:
@@ -51,25 +50,24 @@ def store_end_of_removed_link(link: SeriesPassTierLink) -> None:
     The write waits for the commit, because the delete holds tier and event locks, and a held pass comes before them
     in the lock order.
     """
-    event = Event.objects.filter(pk=link.event_id, end__lt=timezone.now()).values_list("end", "status").first()
-    if event is None:
+    # ponytail: no date is stored when this write fails after the commit (it is logged), when staff point a link to
+    # another event in the admin, or when they delete a ticket by hand that has no link. A pass that loses its only date
+    # that way stays, and each clean-up run counts it (``passes_without_event``). Upgrade path: a retried task, and
+    # receivers for these two edits.
+    end = Event.objects.filter(pk=link.event_id, end__lt=timezone.now()).values_list("end", flat=True).first()
+    if end is None:
         return
-    end, status = event
     on_commit_independent(
-        functools.partial(_store_for_holders, link.series_pass_id, end, status == Event.EventStatus.CANCELLED),
+        functools.partial(_store, HeldSeriesPass.objects.filter(series_pass_id=link.series_pass_id), end),
         "held_pass_date_store_failed",
         series_pass_id=str(link.series_pass_id),
     )
 
 
-def _store_for_holders(series_pass_id: UUID, end: datetime, cancelled: bool) -> None:
-    """Store ``end`` on the held passes of one series pass; for a cancelled event, only where no other date is known."""
-    passes = HeldSeriesPass.objects.filter(series_pass_id=series_pass_id)
-    if cancelled:
-        passes = with_last_end(passes).filter(last_end__isnull=True)  # type: ignore[misc]
-    for pass_id in list(passes.order_by("pk").values_list("pk", flat=True)):
-        _store(pass_id, end)
+def _store(passes: QuerySet[HeldSeriesPass], end: datetime) -> None:
+    """Keep the later of ``end`` and the stored date.
 
-
-def _store(pass_id: UUID, end: datetime) -> None:
-    HeldSeriesPass.objects.filter(pk=pass_id).update(last_covered_end=Greatest("last_covered_end", Value(end)))
+    A cancelled event counts here too. So a pass can stay longer, until 120 days after that event at most, but it never
+    goes too early and never stays without a date.
+    """
+    passes.update(last_covered_end=Greatest("last_covered_end", Value(end)))
