@@ -1,7 +1,8 @@
 """Tests for the nightly cancel of a Stripe subscription that was paid after its row ended (#2169).
 
 The ended row gets no link to that subscription. ``events.reconcile_stripe_subscriptions``
-finds it through the Checkout Session id of the row, and cancels it until Stripe confirms.
+starts ``events.cancel_unlinked_stripe_subscriptions``, which finds it through the Checkout
+Session id of the row, and cancels it until Stripe confirms.
 """
 
 import datetime
@@ -18,7 +19,7 @@ from accounts.models import RevelUser
 from events.models import MembershipSubscription, MembershipSubscriptionPlan, MembershipTier, Organization
 from events.service.stripe_webhooks import StripeEventHandler
 from events.service.subscription import cancel_subscriptions_for_membership_loss
-from events.tasks.subscriptions import reconcile_stripe_subscriptions
+from events.tasks.subscriptions import cancel_unlinked_stripe_subscriptions, reconcile_stripe_subscriptions
 
 pytestmark = pytest.mark.django_db
 
@@ -70,7 +71,6 @@ def stripe_api() -> t.Iterator[mock.MagicMock]:
     api = mock.MagicMock()
     with (
         mock.patch("stripe.checkout.Session.retrieve", api.session_retrieve),
-        mock.patch("stripe.Subscription.retrieve", api.subscription_retrieve),
         mock.patch("stripe.Subscription.cancel", api.cancel),
     ):
         yield api
@@ -129,12 +129,12 @@ def test_failed_cancel_after_a_removal_is_sent_again_by_the_nightly_task(
 
     # The outage lasts one more night, then Stripe answers.
     stripe_api.session_retrieve.return_value = _session(row)
-    failed = reconcile_stripe_subscriptions()
+    failed = cancel_unlinked_stripe_subscriptions()
     stripe_api.cancel.side_effect = None
-    done = reconcile_stripe_subscriptions()
+    done = cancel_unlinked_stripe_subscriptions()
 
-    assert (failed["errors"], failed["unlinked_cancelled"]) == (1, 0)
-    assert (done["errors"], done["unlinked_cancelled"]) == (0, 1)
+    assert (failed["errors"], failed["cancelled"]) == (1, 0)
+    assert (done["errors"], done["cancelled"]) == (0, 1)
     assert stripe_api.cancel.call_args_list == [mock.call(STRIPE_SUB_ID, stripe_account="acct_late")] * 3
     stripe_api.session_retrieve.assert_called_with(SESSION_ID, expand=["subscription"], stripe_account="acct_late")
     row.refresh_from_db()
@@ -147,11 +147,11 @@ def test_subscription_already_closed_at_stripe_gets_no_cancel(
 ) -> None:
     stripe_api.session_retrieve.return_value = _session(make_row(), sub_status=sub_status)
 
-    counters = reconcile_stripe_subscriptions()
+    counters = cancel_unlinked_stripe_subscriptions()
 
     stripe_api.session_retrieve.assert_called_once()
     stripe_api.cancel.assert_not_called()
-    assert (counters["errors"], counters["unlinked_cancelled"]) == (0, 0)
+    assert (counters["errors"], counters["cancelled"]) == (0, 0)
 
 
 def test_cancel_of_a_subscription_that_is_gone_counts_as_done(
@@ -162,10 +162,10 @@ def test_cancel_of_a_subscription_that_is_gone_counts_as_done(
         "No such subscription", param="id", code="resource_missing"
     )
 
-    counters = reconcile_stripe_subscriptions()
+    counters = cancel_unlinked_stripe_subscriptions()
 
     stripe_api.cancel.assert_called_once()
-    assert (counters["errors"], counters["unlinked_cancelled"]) == (0, 1)
+    assert (counters["errors"], counters["cancelled"]) == (0, 1)
 
 
 def test_session_without_a_subscription_gets_no_cancel(
@@ -174,7 +174,7 @@ def test_session_without_a_subscription_gets_no_cancel(
     """The person never paid: the session is open or expired."""
     stripe_api.session_retrieve.return_value = {**_session(make_row()), "status": "expired", "subscription": None}
 
-    counters = reconcile_stripe_subscriptions()
+    counters = cancel_unlinked_stripe_subscriptions()
 
     stripe_api.session_retrieve.assert_called_once()
     stripe_api.cancel.assert_not_called()
@@ -189,11 +189,11 @@ def test_subscription_of_another_row_is_never_cancelled(
     owner = {other: str(other_row.pk)}
     stripe_api.session_retrieve.return_value = _session(make_row(), **t.cast(t.Any, owner))
 
-    counters = reconcile_stripe_subscriptions()
+    counters = cancel_unlinked_stripe_subscriptions()
 
     stripe_api.session_retrieve.assert_called_once()
     stripe_api.cancel.assert_not_called()
-    assert counters["unlinked_cancelled"] == 0
+    assert counters["cancelled"] == 0
 
 
 def test_subscription_linked_to_a_live_row_is_never_cancelled(
@@ -202,13 +202,12 @@ def test_subscription_linked_to_a_live_row_is_never_cancelled(
     """The metadata names the ended row, but a live membership carries the link."""
     make_row("linked", status=Status.ACTIVE, stripe_checkout_session_id="", stripe_subscription_id=STRIPE_SUB_ID)
     stripe_api.session_retrieve.return_value = _session(make_row())
-    stripe_api.subscription_retrieve.side_effect = NETWORK_ERROR  # the main pass is not under test
 
-    counters = reconcile_stripe_subscriptions()
+    counters = cancel_unlinked_stripe_subscriptions()
 
     stripe_api.session_retrieve.assert_called_once()
     stripe_api.cancel.assert_not_called()
-    assert counters["unlinked_cancelled"] == 0
+    assert counters["cancelled"] == 0
 
 
 def test_rows_outside_the_scope_make_no_session_read(
@@ -220,7 +219,7 @@ def test_rows_outside_the_scope_make_no_session_read(
     old = make_row("old")
     MembershipSubscription.objects.filter(pk=old.pk).update(updated_at=timezone.now() - datetime.timedelta(days=31))
 
-    reconcile_stripe_subscriptions()
+    cancel_unlinked_stripe_subscriptions()
 
     stripe_api.session_retrieve.assert_not_called()
     stripe_api.cancel.assert_not_called()
@@ -233,22 +232,22 @@ def test_row_that_ended_29_days_ago_is_still_retried(
     MembershipSubscription.objects.filter(pk=row.pk).update(updated_at=timezone.now() - datetime.timedelta(days=29))
     stripe_api.session_retrieve.return_value = _session(row)
 
-    assert reconcile_stripe_subscriptions()["unlinked_cancelled"] == 1
+    assert cancel_unlinked_stripe_subscriptions()["cancelled"] == 1
 
 
-def test_time_limit_in_this_step_does_not_stop_the_linked_rows(
-    make_row: t.Callable[..., MembershipSubscription], stripe_api: mock.MagicMock
+def test_nightly_reconcile_starts_the_task_before_its_own_work(
+    make_row: t.Callable[..., MembershipSubscription],
 ) -> None:
-    """Slow Stripe reads can use up the time limit of the task, so the linked rows go first."""
-    make_row("linked", stripe_checkout_session_id="", stripe_subscription_id="sub_linked")
-    make_row()
-    stripe_api.subscription_retrieve.return_value = {"id": "sub_linked", "status": "active"}
-    stripe_api.session_retrieve.side_effect = SoftTimeLimitExceeded
-
-    with pytest.raises(SoftTimeLimitExceeded):
+    """A reconcile run that fails or uses up its time limit must not stop the cancel."""
+    make_row(status=Status.ACTIVE, stripe_subscription_id="sub_linked")
+    with (
+        mock.patch("events.tasks.subscriptions.cancel_unlinked_stripe_subscriptions.delay") as delay,
+        mock.patch("stripe.Subscription.retrieve", side_effect=SoftTimeLimitExceeded),
+        pytest.raises(SoftTimeLimitExceeded),
+    ):
         reconcile_stripe_subscriptions()
 
-    stripe_api.cancel.assert_called_once_with("sub_linked")
+    delay.assert_called_once_with()
 
 
 def test_one_failed_session_read_does_not_stop_the_next_rows(
@@ -270,10 +269,10 @@ def test_one_failed_session_read_does_not_stop_the_next_rows(
 
     stripe_api.session_retrieve.side_effect = retrieve
 
-    counters = reconcile_stripe_subscriptions()
+    counters = cancel_unlinked_stripe_subscriptions()
 
     assert [call.args[0] for call in stripe_api.session_retrieve.call_args_list] == ["cs_gone", "cs_down", "cs_good"]
-    assert (counters["missing"], counters["errors"], counters["unlinked_cancelled"]) == (1, 1, 1)
+    assert (counters["missing"], counters["errors"], counters["cancelled"]) == (1, 1, 1)
     stripe_api.cancel.assert_called_once_with(STRIPE_SUB_ID)
 
 
@@ -287,4 +286,4 @@ def test_removal_moves_the_30_day_window(
     cancel_subscriptions_for_membership_loss(row.user, row.organization)
     stripe_api.session_retrieve.return_value = _session(row)
 
-    assert reconcile_stripe_subscriptions()["unlinked_cancelled"] == 1
+    assert cancel_unlinked_stripe_subscriptions()["cancelled"] == 1

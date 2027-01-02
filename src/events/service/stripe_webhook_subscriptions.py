@@ -38,7 +38,7 @@ def cancel_unlinked_stripe_subscription(
     """Close a Stripe Subscription we refused to link onto a terminal row.
 
     Call it outside any row lock: the webhook runs it post-commit, and the nightly
-    ``events.reconcile_stripe_subscriptions`` runs it again while Stripe still reports
+    ``events.cancel_unlinked_stripe_subscriptions`` runs it again while Stripe still reports
     the subscription as live. ``stripe_sub_id`` is stamped on the in-memory instance
     only — the terminal row must not carry a link the rest of the pipeline would act
     on — which is all ``cancel_stripe_subscription_best_effort`` needs to address the

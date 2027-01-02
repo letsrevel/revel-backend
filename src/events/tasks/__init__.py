@@ -75,6 +75,7 @@ from events.tasks.seating import cleanup_expired_seat_holds
 from events.tasks.series_pass import materialize_series_pass_holders, reconcile_series_pass_tickets
 from events.tasks.stripe_webhooks import prune_stripe_webhook_events
 from events.tasks.subscriptions import (
+    cancel_unlinked_stripe_subscriptions,
     expire_subscriptions_past_grace,
     migrate_plan_subscribers,
     reconcile_stripe_subscriptions,
@@ -156,4 +157,5 @@ __all__ = [
     "send_ownership_transfer_notice",
     "complete_due_ownership_transfers",
     "send_waitlist_offer_notification_task",
+    "cancel_unlinked_stripe_subscriptions",
 ]

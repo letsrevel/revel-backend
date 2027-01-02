@@ -476,7 +476,6 @@ class SubscriptionReconcileCounters(t.TypedDict):
     errors: int
     stale_pending_cleared: int
     ledger_backfilled: int
-    unlinked_cancelled: int
 
 
 def _sweep_stale_pending_checkouts(now: "datetime.datetime") -> int:
@@ -552,7 +551,17 @@ def _sweep_stale_pending_checkouts(now: "datetime.datetime") -> int:
     return cleared
 
 
-def _cancel_live_unlinked_subscriptions(now: "datetime.datetime", counters: SubscriptionReconcileCounters) -> None:
+class UnlinkedCancelCounters(t.TypedDict):
+    """Telemetry counters returned by ``cancel_unlinked_stripe_subscriptions``."""
+
+    checked: int
+    missing: int
+    errors: int
+    cancelled: int
+
+
+@shared_task(name="events.cancel_unlinked_stripe_subscriptions")
+def cancel_unlinked_stripe_subscriptions() -> UnlinkedCancelCounters:
     """Send the cancel again for a subscription that was paid after its local row ended (#2169).
 
     ``checkout.session.completed`` refuses to link that subscription to the ended row and
@@ -564,20 +573,20 @@ def _cancel_live_unlinked_subscriptions(now: "datetime.datetime", counters: Subs
     row that the metadata names, and it never links an ended row, so a link cannot appear
     between the check and the cancel.
 
-    Args:
-        now: The start time of the run.
-        counters: The counters of the run; ``missing``, ``errors`` and ``unlinked_cancelled`` change.
+    ``events.reconcile_stripe_subscriptions`` starts this task each night. It is a separate
+    task so that a slow or failed run of one does not stop the other.
     """
     import stripe as stripe_sdk
 
     from events.service.stripe_webhook_subscriptions import cancel_unlinked_stripe_subscription
     from events.service.subscription.stripe.payloads import stripe_account_kwargs
 
+    counters: UnlinkedCancelCounters = {"checked": 0, "missing": 0, "errors": 0, "cancelled": 0}
     ended_ids = list(
         MembershipSubscription.objects.filter(
             plan__payment_method=MembershipSubscriptionPlan.PaymentMethod.ONLINE,
             status__in=MembershipSubscription.TERMINAL_STATUSES,
-            updated_at__gte=now - datetime.timedelta(days=30),
+            updated_at__gte=timezone.now() - datetime.timedelta(days=30),
         )
         .filter(models.Q(stripe_subscription_id="") | models.Q(stripe_subscription_id__isnull=True))
         .exclude(stripe_checkout_session_id="")
@@ -610,6 +619,7 @@ def _cancel_live_unlinked_subscriptions(now: "datetime.datetime", counters: Subs
             )
             continue
 
+        counters["checked"] += 1
         stripe_sub = session.get("subscription")
         if not stripe_sub or stripe_sub.get("status") in _STRIPE_CLOSED_STATUSES:
             continue  # never paid, or already closed: nothing can bill
@@ -627,9 +637,12 @@ def _cancel_live_unlinked_subscriptions(now: "datetime.datetime", counters: Subs
             )
             continue
         if cancel_unlinked_stripe_subscription(sub, stripe_sub_id, reason="reconcile_unlinked"):
-            counters["unlinked_cancelled"] += 1
+            counters["cancelled"] += 1
         else:
             counters["errors"] += 1
+
+    logger.info("cancel_unlinked_stripe_subscriptions_done", **counters)
+    return counters
 
 
 @shared_task(name="events.reconcile_stripe_subscriptions")
@@ -654,7 +667,7 @@ def reconcile_stripe_subscriptions() -> SubscriptionReconcileCounters:
     happens OUTSIDE the per-row transaction; only the sync holds the row lock
     (see #458 for why no ``.iterator()`` + per-row commits).
 
-    Three additional repairs ride along:
+    Two additional repairs ride along:
 
     - **Stale-PENDING sweep**: an abandoned ONLINE checkout leaves a PENDING
       row (no ``stripe_subscription_id``) that holds a ``max_subscriptions``
@@ -671,14 +684,16 @@ def reconcile_stripe_subscriptions() -> SubscriptionReconcileCounters:
       Stripe's retry window), record it — revenue and the platform-fee/VAT
       decomposition feed fee invoicing and referral payouts. Known invoice
       ids are skipped so a REFUNDED ledger row is never resurrected.
-    - **Unlinked cancel**: a checkout paid after its row ended leaves a Stripe
-      Subscription that no row links to. Its cancel is sent again here (see
-      :func:`_cancel_live_unlinked_subscriptions`).
+
+    The run first starts :func:`cancel_unlinked_stripe_subscriptions`, for the Stripe
+    Subscriptions that were paid after their row ended and that no row links to.
     """
     import stripe as stripe_sdk
 
     from events.service.subscription.stripe import sync as subscription_stripe_sync
     from events.service.subscription.stripe.payloads import stripe_account_kwargs
+
+    cancel_unlinked_stripe_subscriptions.delay()
 
     now = timezone.now()
     counters: SubscriptionReconcileCounters = {
@@ -687,7 +702,6 @@ def reconcile_stripe_subscriptions() -> SubscriptionReconcileCounters:
         "errors": 0,
         "stale_pending_cleared": _sweep_stale_pending_checkouts(now),
         "ledger_backfilled": 0,
-        "unlinked_cancelled": 0,
     }
 
     candidate_ids = list(
@@ -783,9 +797,6 @@ def reconcile_stripe_subscriptions() -> SubscriptionReconcileCounters:
                 subscription_id=str(sub_id),
                 stripe_invoice_id=latest_invoice["id"],
             )
-
-    # Last: when Stripe is slow, the time limit must not stop the repair of the linked rows above.
-    _cancel_live_unlinked_subscriptions(now, counters)
 
     logger.info("reconcile_stripe_subscriptions_done", **counters)
     return counters
