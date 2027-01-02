@@ -431,7 +431,7 @@ Policy-level intended behaviour that reviewers must not report as a finding. Eac
 - reference: `events/service/guest_questionnaires.py`, `events/service/guest_cart_store.py`, `StoredAnswers` in `events/service/event_manager/enums.py`; #2118.
 
 ## Guests at a full event or a sold out tier: the link of the request decides
-- behaviour: on a full event or a sold out tier, an anonymous RSVP "yes" or a cart is refused for every address. It passes only when the invitation link in the request may exceed capacity. A personal invitation that may exceed capacity counts at the click on the email link, or after a login (owner decision 2027-01-02).
+- behaviour: the event maximum and the tier quantity apply to an anonymous RSVP "yes" or cart for every address. Only an invitation link in the request that may exceed capacity lifts them. A personal invitation that may exceed capacity counts at the click on the email link, or after a login (owner decision 2027-01-02).
 - behaviour: an accepted request can use up the last use of a link. The same guest who sends the request again on the full event is then refused (owner decision 2027-01-02).
 - boundary: a capacity answer to an anonymous request that depends on the personal invitation of the typed address is a bug.
 - reference: `link_waives_capacity` in `events/service/capacity_waiver.py`, `personal_capacity_waiver` in `EligibilityService` and `BatchTicketService`.

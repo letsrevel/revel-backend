@@ -26,7 +26,7 @@ from api.tests.helpers.access import (
 from api.tests.helpers.http import send_mail_to_real_addresses
 from api.tests.helpers.organizer import Organizer
 from api.tests.helpers.viewers import person
-from events.models import Event, TicketTier
+from events.models import Event, EventToken, TicketTier
 
 pytestmark = pytest.mark.django_db
 
@@ -139,6 +139,18 @@ def test_only_the_link_of_the_request_lets_it_pass(
         for email in (PLAIN, INVITED):
             assert_accepted(confirm_from_email(email))
             assert sum(places(email, event)) == 1
+
+
+def test_a_link_that_grants_no_invitation_does_not_count(organizer: Organizer) -> None:
+    event, _ = _full(organizer, "rsvp", "event", "off")
+    link = organizer.link(event, uses=5, overrides_max_attendees=True)
+    EventToken.objects.filter(pk=link).update(grants_invitation=False)
+    organizer.invite(event, INVITED, overrides_max_attendees=True)
+
+    plain, invited = (_request(email, event, None, link=link) for email in (PLAIN, INVITED))
+
+    assert (invited.status_code, invited.json()) == (plain.status_code, plain.json())
+    assert plain.json()["reason_code"] == "event_is_full"
 
 
 def test_the_link_of_another_event_does_not_count(organizer: Organizer) -> None:

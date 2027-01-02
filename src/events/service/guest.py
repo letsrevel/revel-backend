@@ -567,7 +567,7 @@ def _check_out_as_guest(
             # Check eligibility (before validating PWYC/discount to prevent information leakage). The answer does not
             # depend on the stored questionnaire answers. A cart that defers checks them at the click on the email
             # link. A cart without that step counts as not answered.
-            # On a full event or a sold out tier, only the link of the request lets the cart pass, for every address.
+            # Only the link of the request lifts the event maximum and the tier quantity, for every address.
             link_waives = link_waives_capacity(event, event_token)
             manager = EventManager(
                 user,
