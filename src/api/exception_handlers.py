@@ -144,7 +144,7 @@ def handle_django_validation_error(request: HttpRequest, exc: Exception | t.Type
 # Request keys (body, query, form, header) whose value the unhandled-exception log hides: credentials,
 # personal data and private text that a person typed. Exact keys. ``scrub_pii`` also hides every key that
 # contains "password", "token" or "cookie", and masks email addresses. Published organizer text
-# (name, title, description) stays. The first group also covers the query params redacted from traces (#1042).
+# (name, title, description) stays. The set also covers the query params redacted from traces (#1042).
 SENSITIVE_KEYS = {
     "password",
     "token",

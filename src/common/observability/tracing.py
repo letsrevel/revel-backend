@@ -24,10 +24,11 @@ logger = structlog.get_logger(__name__)
 REDACTED_QUERY_PARAMS = frozenset({"token", "sig", "ot", "et", "code", "state", "access_token"})
 # Path segments that carry credentials: org/event invitation tokens (``/claim-invitation/{token}``;
 # the token *id* is that same secret, so ``/tokens/{token_id}`` too), register invitations
-# (``/member-register-invites/{token}``) and the integrations webhook secret
-# (``/{provider}/webhook/{secret}``, where the path *is* the authentication).
+# (``/member-register-invites/{token}``), a guest's reservation handle (only on the route without a login)
+# and the integrations webhook secret (``/{provider}/webhook/{secret}``, where the path *is* the authentication).
 _SECRET_PATH_SEGMENT = re.compile(
     r"(?:(?<=/claim-invitation/)|(?<=/webhook/)|(?<=/tokens/)|(?<=/member-register-invites/))[^/?#]+"
+    r"|(?<=/reservations/)[^/?#]+(?=/checkout-session/public)"
 )
 # Span attributes (old and new HTTP semconv) that can hold request URL data; ``url.path`` is set
 # under OTEL_SEMCONV_STABILITY_OPT_IN=http / http/dup and carries path secrets.

@@ -84,6 +84,12 @@ def test_non_credential_query_is_left_untouched(span_exporter: InMemorySpanExpor
         ("/api/organization-admin/org/tokens", "/api/organization-admin/org/tokens"),
         ("/api/member-register-invites/abc", "/api/member-register-invites/REDACTED"),
         ("/api/member-register-invites/abc/claim", "/api/member-register-invites/REDACTED/claim"),
+        # The guest route has no login: the reservation id is the credential there, and only there.
+        (
+            "/api/events/reservations/abc/checkout-session/public",
+            "/api/events/reservations/REDACTED/checkout-session/public",
+        ),
+        ("/api/events/reservations/abc/checkout-session", "/api/events/reservations/abc/checkout-session"),
     ],
 )
 def test_redact_url_value(value: str, expected: str) -> None:
