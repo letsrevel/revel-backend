@@ -7,11 +7,8 @@ Each of them goes on its own, in any status:
 - A pass goes when its last covered event ended more than ``HOLDINGS_RETENTION`` ago and its series has no upcoming
   event. A cancelled pass can cover nothing more, so it does not wait for the upcoming events of the series.
 
-The last covered event comes from the links of the pass and from its tickets. The tickets alone are not enough: they
-go first, and the pass would then look like a pass that covers nothing. Without its tickets, a past event can be
-deleted, and its link goes with it. So the erasure and each run store the end of the last covered event that is over
-in ``HeldSeriesPass.last_covered_end``, and that date counts when no covered event is left. A pass that never covered
-an event stays.
+The last covered event comes from ``events.service.held_pass_dates``: the links of the pass, its tickets, and the stored
+date of those that were removed before. A pass that never covered an event stays.
 
 The account row goes, through the normal account deletion, when no ticket and no pass is left.
 """
@@ -43,13 +40,8 @@ from events.models import (
     SeriesPass,
     Ticket,
 )
-from events.service.account_deletion_service import (
-    HOLDINGS_RETENTION,
-    KeptHoldings,
-    lock_holdings_of_account,
-    store_last_covered_ends,
-    with_last_end,
-)
+from events.service.account_deletion_service import HOLDINGS_RETENTION, KeptHoldings, lock_holdings_of_account
+from events.service.held_pass_dates import store_ends_of_removed_tickets, with_last_end
 from events.service.platform_fee_record_service import record_removed_sales
 
 logger = structlog.get_logger(__name__)
@@ -160,6 +152,7 @@ def _remove_due_holdings(user_id: UUID, now: datetime) -> tuple[int, int, bool]:
             SeriesPass.objects.filter(pk=series_pass_id).update(
                 quantity_sold=Greatest(F("quantity_sold") - count, Value(0))
             )
+        store_ends_of_removed_tickets(Ticket.objects.filter(pk__in=due_tickets))
         # Payments and refunds cascade with the ticket. Ticket.held_pass is RESTRICT: the tickets go first.
         Ticket.objects.filter(pk__in=due_tickets).delete()
         HeldSeriesPass.objects.filter(pk__in=due_passes).delete()
@@ -179,11 +172,8 @@ def remove_due_kept_holdings(now: datetime, *, limit: int | None = None, user_id
         user_id: Only this account; None for all.
     """
     accounts = _accounts_with_work(now).order_by("erased_at", "pk")
-    all_passes = HeldSeriesPass.objects.filter(user__erased_at__isnull=False)
     if user_id is not None:
         accounts = accounts.filter(pk=user_id)
-        all_passes = all_passes.filter(user=user_id)
-    store_last_covered_ends(all_passes, now)
     result = CleanupResult()
     for account_id in list(accounts.values_list("pk", flat=True)[:limit]):
         try:

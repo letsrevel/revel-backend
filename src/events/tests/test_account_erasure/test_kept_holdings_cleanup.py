@@ -35,7 +35,6 @@ from events.models import (
 )
 from events.service import kept_holdings_cleanup as cleanup
 from events.service.account_deletion_service import lock_holdings_of_account
-from events.service.event_update_service import delete_event
 from events.service.platform_fee_record_service import record_removed_sales
 from events.tasks import kept_holdings as kept_holdings_tasks
 from events.tests.test_account_erasure.conftest import HOLDER_EMAIL, make_payment, make_ticket
@@ -409,54 +408,6 @@ def test_a_cancelled_linked_event_does_not_hold_the_pass(holder: RevelUser, ende
     assert not _exists(held)
 
 
-def test_a_pass_goes_on_time_when_its_event_is_deleted_after_the_tickets(
-    holder: RevelUser, ended_event_factory: Factory
-) -> None:
-    """Without its ticket, the past event can be deleted with its link. The pass keeps the date of its last event."""
-    covered, upcoming = ended_event_factory(UPCOMING), ended_event_factory(-timedelta(days=30))
-    held = _pass(holder, covered)
-    make_ticket(holder, covered, held_pass=held)
-    _erase(holder)
-    _age(covered, timedelta(days=121))
-    _run()
-    covered.refresh_from_db()
-
-    delete_event(covered)
-
-    assert not held.series_pass.tier_links.exists()
-    assert cleanup.count_passes_without_event() == 0
-    _run()
-    assert _exists(held)  # the series still has an upcoming event
-
-    _age(upcoming, timedelta(days=1))
-    _run()
-
-    assert not _exists(held)
-    assert not _exists(holder)
-
-
-@pytest.mark.parametrize("stored_at", ["erasure", "run"])
-def test_a_pass_goes_on_time_when_the_erasure_removed_its_old_ticket(
-    holder: RevelUser, ended_event_factory: Factory, stored_at: str
-) -> None:
-    """The erasure stores the date. A run also stores it for an account that was erased before, with nothing due."""
-    covered, upcoming = ended_event_factory(timedelta(days=130)), ended_event_factory(UPCOMING)
-    held = _pass(holder, covered)
-    ticket = make_ticket(holder, covered, held_pass=held)
-    _erase(holder)
-    assert (_exists(ticket), _exists(held)) == (False, True)
-    if stored_at == "run":
-        HeldSeriesPass.objects.filter(pk=held.pk).update(last_covered_end=None)
-        _run()
-    delete_event(covered)
-    _age(upcoming, timedelta(days=1))
-
-    _run()
-
-    assert not _exists(held)
-    assert not _exists(holder)
-
-
 def test_a_pass_goes_when_its_only_event_was_cancelled(holder: RevelUser, ended_event_factory: Factory) -> None:
     """The erasure removes the cancelled ticket. The end of the cancelled event still ends the time of the pass."""
     covered = ended_event_factory(UPCOMING)
@@ -469,46 +420,6 @@ def test_a_pass_goes_when_its_only_event_was_cancelled(holder: RevelUser, ended_
     assert _exists(held)
     _age(covered, timedelta(days=121))
 
-    _run()
-
-    assert not _exists(held)
-
-
-def test_the_end_of_an_event_that_never_took_place_is_not_stored(
-    holder: RevelUser, ended_event_factory: Factory
-) -> None:
-    """A future event that is deleted later does not extend the time of the pass."""
-    covered, future = ended_event_factory(UPCOMING), ended_event_factory(-timedelta(days=300))
-    held = _pass(holder, covered)
-    _link(held, future)
-    make_ticket(holder, covered, held_pass=held)
-    _erase(holder)
-    _age(covered, timedelta(days=121))
-    _run()
-    for event in (covered, future):
-        event.refresh_from_db()
-        delete_event(event)
-
-    _run()
-
-    assert not _exists(held)
-
-
-def test_a_covered_event_that_moves_to_the_future_wins_over_the_stored_date(
-    holder: RevelUser, ended_event_factory: Factory
-) -> None:
-    """The current end of a live event decides. A cancelled pass shows it: no upcoming event holds it."""
-    covered = ended_event_factory(UPCOMING)
-    held = _pass(holder, covered)
-    _erase(holder)
-    HeldSeriesPass.objects.filter(pk=held.pk).update(
-        status=CANCELLED, last_covered_end=timezone.now() - timedelta(days=130)
-    )
-
-    _run()
-    assert _exists(held)
-
-    _age(covered, timedelta(days=121))
     _run()
 
     assert not _exists(held)

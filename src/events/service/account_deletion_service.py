@@ -7,21 +7,12 @@ from datetime import datetime, timedelta
 
 import structlog
 from django.db import transaction
-from django.db.models import F, Max, OuterRef, Q, QuerySet, Subquery, Value
-from django.db.models.functions import Coalesce, Greatest
-from django.utils import timezone
+from django.db.models import F, Q, Value
+from django.db.models.functions import Greatest
 
-from events.models import (
-    Event,
-    HeldSeriesPass,
-    Payment,
-    SeriesPass,
-    SeriesPassTierLink,
-    Ticket,
-    TicketTier,
-    WaitlistOffer,
-)
+from events.models import HeldSeriesPass, Payment, SeriesPass, Ticket, TicketTier, WaitlistOffer
 from events.service.discount_code_service import release_discount_uses
+from events.service.held_pass_dates import store_ends_of_removed_tickets
 from events.service.holder_visibility import is_known_holder_id
 from events.service.pending_checkout import expire_stripe_sessions_best_effort
 from events.service.ticket_service import lock_tier_then_ticket
@@ -74,50 +65,11 @@ def kept_holdings(user: "RevelUser", now: datetime) -> KeptHoldings:
     return KeptHoldings(ticket_ids=frozenset(pk for pk, _held in ticket_rows), pass_ids=frozenset(pass_ids))
 
 
-def _last_link_end(links: QuerySet[SeriesPassTierLink]) -> Subquery:
-    """The latest event end of the tier links in ``links`` of a held pass."""
-    own = links.filter(series_pass=OuterRef("series_pass_id")).order_by().values("series_pass")
-    return Subquery(own.annotate(last=Max("event__end")).values("last"))
-
-
-def _last_covered_end(**event_filter: t.Any) -> Greatest:
-    """The latest event end of a held pass, over its covered events and its tickets, or NULL.
-
-    A cancelled event is not covered (``SeriesPass.covered_tier_links``). Its ticket still counts: it holds the pass.
-    """
-    links = SeriesPassTierLink.objects.filter(**event_filter).exclude(event__status=Event.EventStatus.CANCELLED)
-    tickets = Ticket.objects.filter(held_pass=OuterRef("pk"), **event_filter).order_by().values("held_pass")
-    # GREATEST of Postgres ignores NULL.
-    return Greatest(_last_link_end(links), Subquery(tickets.annotate(last=Max("event__end")).values("last")))
-
-
-def with_last_end(passes: QuerySet[HeldSeriesPass]) -> QuerySet[HeldSeriesPass]:
-    """Annotate ``last_end``, the end of the last covered event, or None for a pass that never covered an event.
-
-    The live events come first, so an event that moves also moves the limit. The stored date counts when no covered
-    event is left, and the cancelled events count when nothing else is known.
-    """
-    return passes.annotate(
-        last_end=Coalesce(_last_covered_end(), "last_covered_end", _last_link_end(SeriesPassTierLink.objects.all()))
-    )
-
-
-def store_last_covered_ends(passes: QuerySet[HeldSeriesPass], now: datetime) -> None:
-    """Write ``last_covered_end`` on ``passes``, so that their events, and the links, can be deleted later.
-
-    Only events that are over count: a future event can still be cancelled, moved or deleted.
-    """
-    ended = passes.annotate(ended=_last_covered_end(event__end__lt=now)).filter(ended__isnull=False)
-    changed = ended.exclude(last_covered_end=F("ended"))
-    for pass_id, end in list(changed.values_list("pk", "ended")):
-        HeldSeriesPass.objects.filter(pk=pass_id).update(last_covered_end=end)
-
-
 def snapshot_holders(user: "RevelUser", kept: KeptHoldings) -> None:
     """Copy the holder name and email onto the kept tickets and passes, before the account is anonymised.
 
-    It also clears the buyer's note and typed pronouns on the kept tickets, and stores the last covered end of the
-    kept passes.
+    It also clears the buyer's note and typed pronouns on the kept tickets, and stores the event ends of the
+    tickets that go on the passes that stay.
 
     The kept name is the name that the organization already had. A ticket keeps a ``guest_name`` that is
     already set (it can name another person). A ticket without one gets the account name only when its
@@ -140,10 +92,9 @@ def snapshot_holders(user: "RevelUser", kept: KeptHoldings) -> None:
     organization_ids = set(unnamed.values_list("event__organization_id", flat=True))
     known_to = [organization_id for organization_id in organization_ids if is_known_holder_id(organization_id, user.pk)]
     unnamed.filter(event__organization_id__in=known_to).update(guest_name=name)
-    passes = HeldSeriesPass.objects.filter(pk__in=kept.pass_ids)
-    passes.update(holder_name=name, holder_email=user.email)
+    HeldSeriesPass.objects.filter(pk__in=kept.pass_ids).update(holder_name=name, holder_email=user.email)
     # The cascade also deletes older tickets of a pass that stays.
-    store_last_covered_ends(passes, timezone.now())
+    store_ends_of_removed_tickets(Ticket.objects.filter(user=user).exclude(pk__in=kept.ticket_ids))
 
 
 def lock_holdings_of_account(user: "RevelUser") -> tuple[list[Ticket], list[HeldSeriesPass]]:
