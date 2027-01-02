@@ -2,10 +2,12 @@
 
 import traceback
 import typing as t
+from collections import Counter
 from datetime import timedelta
 
 import structlog
 from celery import group, shared_task
+from celery.exceptions import SoftTimeLimitExceeded
 from django.conf import settings
 from django.contrib.auth.models import AnonymousUser
 from django.db import transaction
@@ -13,7 +15,7 @@ from django.utils import timezone, translation
 
 from common.exception_logging import error_summary, traceback_without_text
 from common.utils import render_plain_text
-from notifications.enums import DeliveryChannel, DeliveryStatus, NotificationType
+from notifications.enums import DeliveryStatus
 from notifications.models import Notification, NotificationDelivery, NotificationPreference
 from notifications.service.channels.registry import get_channel_instance
 
@@ -300,104 +302,82 @@ def deliver_to_channel(self: t.Any, delivery_id: str) -> dict[str, t.Any]:
 def send_notification_digests() -> dict[str, t.Any]:
     """Send notification digests to users based on their preferences.
 
-    Runs every hour via Celery beat.
-    Checks which users should receive digests now and sends them.
+    Runs every hour via Celery beat. A sweep that is late or was missed is caught up by the next one (#2105).
 
     Returns:
         Dict with digest stats
+
+    Raises:
+        RuntimeError: If the digest of one or more users failed (after processing all). They stay due, except when
+            none of their notifications can be rendered.
     """
-    from accounts.models import RevelUser
     from accounts.utils.email_normalization import normalize_email_for_matching
     from notifications.service.digest import (
-        NotificationDigest,
-        get_digest_lookback_period,
+        DigestResult,
+        get_digest_items,
+        get_digest_users,
         get_overdue_guest_results,
-        get_pending_notifications_for_digest,
+        send_due_digest,
         should_send_digest_now,
+        start_tracking_digest_users,
     )
-    from notifications.service.email_policy import may_email, suppressed_addresses
+    from notifications.service.email_policy import suppressed_addresses
 
-    # Users who want digests (not immediate) and haven't opted out of email globally.
-    # Per-type opt-outs are applied per user below (#1030).
-    users_with_digests = list(
-        NotificationPreference.objects.exclude(digest_frequency=NotificationPreference.DigestFrequency.IMMEDIATE)
-        .filter(silence_all_notifications=False, enabled_channels__contains=[DeliveryChannel.EMAIL])
-        .filter(user__erased_at__isnull=True)  # an erased account gets no digest (#1476)
-        .select_related("user")
-    )
+    started = timezone.now()
+    start_tracking_digest_users()
+    users_with_digests = list(get_digest_users().select_related("user"))
     suppressed = suppressed_addresses(prefs.user.email for prefs in users_with_digests)
 
-    digests_sent = 0
+    results: Counter[DigestResult] = Counter()
     digests_skipped = 0
+    nothing_to_send = []
+    failed = 0
 
-    for prefs in users_with_digests:
-        # Check if it's time to send digest for this user
-        if not should_send_digest_now(prefs.user):
-            digests_skipped += 1
-            continue
+    try:
+        for prefs in users_with_digests:
+            if not should_send_digest_now(prefs.user):
+                digests_skipped += 1
+                continue
 
-        if normalize_email_for_matching(prefs.user.email) in suppressed:
-            digests_skipped += 1
-            continue
+            if normalize_email_for_matching(prefs.user.email) in suppressed:
+                digests_skipped += 1
+                nothing_to_send.append(prefs.pk)
+                continue
 
-        # Get lookback period
-        lookback = get_digest_lookback_period(prefs.digest_frequency)
-        since = timezone.now() - lookback
-
-        # Pending notifications, restricted to the types the user may be emailed.
-        emailable_types = [nt for nt in NotificationType if may_email(prefs.user, nt)]
-        pending = get_pending_notifications_for_digest(prefs.user, since).filter(notification_type__in=emailable_types)
-
-        if not pending.exists():
-            continue  # No notifications to send
-
-        # The list above was loaded once: an account erased since then gets no digest at its old address (#1476).
-        if RevelUser.objects.filter(pk=prefs.user_id, erased_at__isnull=False).exists():
-            digests_skipped += 1
-            continue
-
-        # Build and send digest
-        digest = NotificationDigest(prefs.user, pending)
-        if not digest.send_digest_email():
-            continue
-
-        # Mark notifications as having email delivery using bulk operations
-        pending_list = list(pending)
-        notification_ids = [n.id for n in pending_list]
-
-        # Find which notifications already have email delivery records
-        existing_deliveries = set(
-            NotificationDelivery.objects.filter(
-                notification_id__in=notification_ids,
-                channel=DeliveryChannel.EMAIL,
-            ).values_list("notification_id", flat=True)
+            try:
+                if not get_digest_items(prefs).exists():
+                    nothing_to_send.append(prefs.pk)
+                else:
+                    results[send_due_digest(prefs.pk)] += 1
+            except SoftTimeLimitExceeded:
+                raise  # the next sweep serves the rest
+            except Exception as e:
+                failed += 1
+                logger.error(
+                    "digest_failed",
+                    user_id=str(prefs.user_id),
+                    error=error_summary(e),
+                    exception=traceback_without_text(e),
+                )
+    finally:
+        # Their slot is served too, also when the sweep stops early: a later notification waits for the next slot.
+        # Only forward, and never from empty: another sweep can have served the user since, or cleared the value.
+        NotificationPreference.objects.filter(pk__in=nothing_to_send, last_digest_at__lt=started).update(
+            last_digest_at=started
         )
-
-        # Bulk create delivery records for notifications that don't have them
-        now = timezone.now()
-        deliveries_to_create = [
-            NotificationDelivery(
-                notification=notification,
-                channel=DeliveryChannel.EMAIL,
-                status=DeliveryStatus.SENT,
-                delivered_at=now,
-                metadata={"digest": True},
-            )
-            for notification in pending_list
-            if notification.id not in existing_deliveries
-        ]
-
-        if deliveries_to_create:
-            NotificationDelivery.objects.bulk_create(deliveries_to_create)
-
-        digests_sent += 1
 
     # The dispatch of these is late or lost. A second one is safe: each channel gets one delivery.
     # Last, so that a failed publish stops no digest; the next hourly run tries again.
     for notification_id in get_overdue_guest_results().values_list("pk", flat=True):
         dispatch_notification.delay(str(notification_id))
 
-    logger.info("digests_sent", count=digests_sent, skipped=digests_skipped)
+    digests_sent = results[DigestResult.SENT]
+    digests_skipped += results[DigestResult.NOT_SENT]  # the settings changed, or another sweep was first
+    failed += results[DigestResult.NOTHING_RENDERED]  # each item is logged; the slot is served
+    logger.info("digests_sent", count=digests_sent, skipped=digests_skipped, failed=failed)
+
+    if failed:
+        raise RuntimeError(f"{failed} digests failed")
 
     return {"digests_sent": digests_sent, "digests_skipped": digests_skipped}
 

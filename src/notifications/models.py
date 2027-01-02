@@ -250,6 +250,13 @@ class NotificationPreference(TimeStampedModel):
         default=time(9, 0), help_text="Preferred time for daily/weekly digests (user's local time)"
     )
 
+    last_digest_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        editable=False,
+        help_text="When the digest sweep last served this user, also when there was nothing to send",
+    )
+
     # Per-notification-type preferences (JSON for flexibility)
     notification_type_settings = models.JSONField(
         default=get_default_notification_type_settings,

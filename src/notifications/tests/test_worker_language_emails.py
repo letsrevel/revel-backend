@@ -43,7 +43,7 @@ def test_digest_renders_in_recipient_language_outside_any_override(
     digest = NotificationDigest(regular_user, Notification.objects.filter(user=regular_user))
 
     with patch("common.tasks.send_email.delay") as mock_send, translation.override("en"):
-        assert digest.send_digest_email()
+        digest.publish(digest.build_digest_content())
 
     kwargs = mock_send.call_args.kwargs
     with translation.override("de"):

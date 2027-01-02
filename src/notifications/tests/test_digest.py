@@ -341,7 +341,7 @@ class TestNotificationDigest:
     """Test digest building and sending."""
 
     @patch("common.tasks.send_email.delay")
-    def test_send_digest_email_triggers_task(
+    def test_publish_triggers_the_email_task(
         self,
         mock_send_email: MagicMock,
         regular_user: RevelUser,
@@ -352,10 +352,9 @@ class TestNotificationDigest:
         digest = NotificationDigest(regular_user, Notification.objects.filter(user=regular_user))
 
         # Act
-        result = digest.send_digest_email()
+        digest.publish(digest.build_digest_content())
 
         # Assert
-        assert result is True
         mock_send_email.assert_called_once()
         call_kwargs = mock_send_email.call_args.kwargs
         assert call_kwargs["to"] == regular_user.email

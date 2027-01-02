@@ -307,6 +307,28 @@ Notifications are triggered from the service layer via Django signals and direct
     the transactional email templates. See `NotificationDigest._build_notification_groups`
     in `notifications/service/digest.py`.
 
+### Digest sweep
+
+`send_notification_digests` runs every hour. `NotificationPreference.last_digest_at` records the last sweep that served
+the user, also when there was nothing to send (#2105).
+
+- **Slot:** the current clock hour (hourly), or the latest send time (daily; weekly on Mondays). A daily or weekly slot
+  starts 30 minutes before the send time. It stays due until a sweep serves it, so a late sweep still sends the digest.
+- **First sweep that sees a digest user:** it sets an empty `last_digest_at` to one hour ago. A slot that is at most 30 minutes
+  past is due, and there is no older one to catch up with.
+- **No digest wanted** (immediate mode, all notifications silenced, or email off): the sweep clears `last_digest_at`. If the
+  user turns the digest on again, they wait for the next send time.
+- **Lookback:** one period, or the time since `last_digest_at` if that is longer, plus one hour for rows that were committed
+  late. A notification that has an email delivery in any status is never in a digest, so the overlap repeats nothing.
+- **One transaction per user** (`send_due_digest`): lock the preferences, read the settings again, lock the
+  notifications, write the deliveries, publish the email, commit. The publish comes before the commit, on purpose: a stop
+  in the middle can repeat a digest once, but it cannot lose one that is recorded as sent.
+- **A notification that cannot be rendered** is left out and logged as `digest_item_failed`, with its id and type. It gets no
+  delivery and stays unread in the app. If no notification can be rendered, no email goes out, the slot is served, and the task
+  fails at the end.
+- **Any other error for one user** rolls back, so the next sweep tries again. It is logged as `digest_failed`.
+  The sweep goes on, and the task fails at the end.
+
 !!! info "Event times render in the event's timezone (1.64.0)"
     Event times in notifications and emails are always rendered in the **event's own
     timezone** (via `format_event_datetime`), not the recipient's or the server's.

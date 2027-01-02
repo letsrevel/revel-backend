@@ -1,15 +1,15 @@
 """User-supplied names render as literal text in every channel (#1719)."""
 
-import typing as t
 import uuid
 
 import pytest
+from django.utils import timezone
 
 from accounts.models import RevelUser
 from common.sanitizers import render_markdown
 from notifications.enums import NotificationType
 from notifications.models import Notification
-from notifications.service.digest import _unescape_groups
+from notifications.service.digest import DigestNotification, _build_digest_item
 from notifications.service.templates.registry import get_template
 from notifications.tests.test_template_registry_rendering import _sample_context
 
@@ -83,10 +83,13 @@ def test_plain_name_is_unchanged(nonmember_user: RevelUser) -> None:
     assert "\\" not in body
 
 
-def test_digest_plain_text_drops_the_name_escapes() -> None:
-    groups: t.Any = [{"notifications": [{"body": r"\*\*bold\*\* and \[x\]"}]}]
+def _digest_item(body: str) -> DigestNotification:
+    notification = Notification(notification_type=NotificationType.EVENT_OPEN, body=body, created_at=timezone.now())
+    return _build_digest_item(notification, "https://example.com")
 
-    assert _unescape_groups(groups)[0]["notifications"][0]["body"] == "**bold** and [x]"
+
+def test_digest_plain_text_drops_the_name_escapes() -> None:
+    assert _digest_item(r"\*\*bold\*\* and \[x\]")["text_body"] == "**bold** and [x]"
 
 
 def test_names_inside_list_items_are_escaped() -> None:
@@ -120,27 +123,16 @@ def test_in_app_strikethrough_is_literal(nonmember_user: RevelUser) -> None:
 
 
 def test_digest_html_does_not_show_the_gfm_tilde_escape() -> None:
-    from notifications.service.digest import _drop_tilde_escape
-
-    groups: t.Any = [{"notifications": [{"body": r"Rock \~ Roll \*x\*"}]}]
-
-    body = _drop_tilde_escape(groups)[0]["notifications"][0]["body"]
-
-    assert body == r"Rock ~ Roll \*x\*"
+    assert _digest_item(r"Rock \~ Roll \*x\*")["html_body"] == render_markdown(r"Rock ~ Roll \*x\*")
 
 
 def test_digest_keeps_literal_backslashes_inside_code_spans() -> None:
     """Instruction text is not name-escaped: `acct\\_01` and `C:\\~archive` keep their backslash (review)."""
-    from notifications.service.digest import _drop_tilde_escape, _unescape_groups
-
     body = r"Pay to `acct\_01` or `C:\~archive`, name: a\_b \~c"
-    groups: t.Any = [{"notifications": [{"body": body}]}]
+    item = _digest_item(body)
 
-    plain = _unescape_groups(groups)[0]["notifications"][0]["body"]
-    html_body = _drop_tilde_escape(groups)[0]["notifications"][0]["body"]
-
-    assert plain == r"Pay to `acct\_01` or `C:\~archive`, name: a_b ~c"
-    assert html_body == r"Pay to `acct\_01` or `C:\~archive`, name: a\_b ~c"
+    assert item["text_body"] == r"Pay to `acct\_01` or `C:\~archive`, name: a_b ~c"
+    assert item["html_body"] == render_markdown(r"Pay to `acct\_01` or `C:\~archive`, name: a\_b ~c")
 
 
 def test_code_span_detection_ignores_a_lone_backtick_run_and_stops_at_blank_lines() -> None:

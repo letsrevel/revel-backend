@@ -330,7 +330,8 @@ def test_digest_email_has_typeless_list_unsubscribe(regular_user: RevelUser) -> 
     from notifications.service.digest import NotificationDigest
 
     _make_notification(regular_user, NotificationType.TICKET_CREATED, {})
-    NotificationDigest(regular_user, Notification.objects.filter(user=regular_user)).send_digest_email()
+    digest = NotificationDigest(regular_user, Notification.objects.filter(user=regular_user))
+    digest.publish(digest.build_digest_content())
 
     headers = mail.outbox[-1].extra_headers
     assert headers["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
