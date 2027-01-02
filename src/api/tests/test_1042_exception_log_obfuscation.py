@@ -17,7 +17,7 @@ def test_credential_query_params_are_masked() -> None:
         ("token", "sig", "code", "ot", "et"), "********"
     )
     assert masked["page"] == "2"
-    assert masked["state"] == "st"  # not a credential on its own
+    assert masked["state"] == "********"  # the OAuth state is a credential, as in the traces
     assert data["sig"] == "s"  # input untouched
 
 
@@ -39,7 +39,7 @@ def test_the_other_person_of_a_ticket_is_masked_in_a_nested_body() -> None:
     masked = obfuscate(data)
 
     assert masked == {
-        "groups": [{"tier_id": "x", "tickets": [{"guest_name": None}, {"day_member": "********"}]}],
+        "groups": [{"tier_id": "x", "tickets": [{"guest_name": "********"}, {"day_member": "********"}]}],
         "page": 2,
     }
     assert person["name"] == "Ada Person"  # input untouched

@@ -137,3 +137,11 @@ def test_failed_reminder_email_logs_no_error_text_on_any_line() -> None:
         send_email(to="a@example.com", subject="s", body="b", callback_data=data)
     assert {"email_send_failed", "reminder_email_failed"} <= {log["event"] for log in logs}
     assert SECRET not in str(logs)
+
+
+def test_an_attribute_named_like_a_database_field_is_not_read() -> None:
+    """Only ``diag`` gives a table, column or constraint: a plain attribute can hold anything."""
+    exc = RuntimeError("boom")
+    exc.table, exc.column, exc.constraint = "a", "b", "c"  # type: ignore[attr-defined]
+
+    assert error_summary(exc) == "RuntimeError"

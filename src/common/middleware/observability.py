@@ -1,7 +1,6 @@
 """Observability middleware for context enrichment."""
 
 import time
-import traceback
 import typing as t
 import uuid
 
@@ -11,6 +10,8 @@ from django.http import HttpRequest, HttpResponse
 from opentelemetry import trace
 
 from common.client_ip import get_client_ip
+from common.exception_logging import error_summary, traceback_without_text
+from common.observability.tracing import redact_url_value
 
 logger = structlog.get_logger("common.middleware.observability")
 
@@ -61,7 +62,7 @@ class StructlogContextMiddleware:
         context: dict[str, t.Any] = {
             "request_id": request_id,
             "method": request.method,
-            "path": request.path,
+            "path": redact_url_value(request.path),
             "ip_address": get_client_ip(request) or "unknown",
         }
 
@@ -93,12 +94,11 @@ class StructlogContextMiddleware:
         except Exception as exc:
             logger.error(
                 "unhandled_exception",
-                exc_info=exc,
-                traceback="".join(traceback.format_exception(exc)),
+                error=error_summary(exc),
+                exception=traceback_without_text(exc),
                 exception_type=type(exc).__name__,
-                exception_message=str(exc),
                 method=request.method,
-                path=request.path,
+                path=redact_url_value(request.path),
             )
             structlog.contextvars.clear_contextvars()
             raise

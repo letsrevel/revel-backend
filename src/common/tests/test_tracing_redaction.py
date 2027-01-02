@@ -77,7 +77,19 @@ def test_non_credential_query_is_left_untouched(span_exporter: InMemorySpanExpor
             "/api/integrations/eventbrite/webhook/REDACTED?token=REDACTED",
         ),
         ("/api/events/claim-invitation/", "/api/events/claim-invitation/"),  # nothing after the prefix
-        ("/api/events/tokens/abc", "/api/events/tokens/abc"),  # token *ids* are not secrets
+        # A token id is the secret of its invitation link: preview and admin routes carry it.
+        ("/api/events/tokens/abc", "/api/events/tokens/REDACTED"),
+        ("/api/organizations/tokens/abc", "/api/organizations/tokens/REDACTED"),
+        ("/api/organization-admin/org/tokens/abc", "/api/organization-admin/org/tokens/REDACTED"),
+        ("/api/organization-admin/org/tokens", "/api/organization-admin/org/tokens"),
+        ("/api/member-register-invites/abc", "/api/member-register-invites/REDACTED"),
+        ("/api/member-register-invites/abc/claim", "/api/member-register-invites/REDACTED/claim"),
+        # The guest route has no login: the reservation id is the credential there, and only there.
+        (
+            "/api/events/reservations/abc/checkout-session/public",
+            "/api/events/reservations/REDACTED/checkout-session/public",
+        ),
+        ("/api/events/reservations/abc/checkout-session", "/api/events/reservations/abc/checkout-session"),
     ],
 )
 def test_redact_url_value(value: str, expected: str) -> None:
