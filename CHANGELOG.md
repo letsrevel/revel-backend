@@ -9,6 +9,12 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Fixed
+
+- A membership that a person paid after it ended no longer stays active in Stripe when the first cancel fails (#2169).
+  - The nightly check sends the cancel again until Stripe confirms it, for 30 days.
+  - Revel does not return the first payment, so staff still refund it by hand.
+
 ## [3.43.0] - 2027-01-02
 
 ### Added

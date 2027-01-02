@@ -32,20 +32,23 @@ from notifications.signals.payment import send_refund_failed
 logger = structlog.get_logger(__name__)
 
 
-def _cancel_unlinked_stripe_subscription(subscription: MembershipSubscription, stripe_sub_id: str) -> None:
+def cancel_unlinked_stripe_subscription(
+    subscription: MembershipSubscription, stripe_sub_id: str, *, reason: str
+) -> bool:
     """Close a Stripe Subscription we refused to link onto a terminal row.
 
-    Runs post-commit (see the caller) so the Stripe call never happens under the
-    row lock. ``stripe_sub_id`` is stamped on the in-memory instance only — the
-    terminal row must not carry a link the rest of the pipeline would act on —
-    which is all ``cancel_stripe_subscription_best_effort`` needs to address the
-    Stripe object. Best-effort by construction: a failure is logged there and the
-    incident line already recorded the id an operator needs.
+    Call it outside any row lock: the webhook runs it post-commit, and the nightly
+    ``events.cancel_unlinked_stripe_subscriptions`` runs it again while Stripe still reports
+    the subscription as live. ``stripe_sub_id`` is stamped on the in-memory instance
+    only — the terminal row must not carry a link the rest of the pipeline would act
+    on — which is all ``cancel_stripe_subscription_best_effort`` needs to address the
+    Stripe object. Never save ``subscription`` after this call.
+
+    Returns:
+        True when the Stripe side is known to be closed. A failure is logged, not raised.
     """
     subscription.stripe_subscription_id = stripe_sub_id
-    subscription_stripe_checkout.cancel_stripe_subscription_best_effort(
-        subscription, reason="checkout_completed_while_terminal"
-    )
+    return subscription_stripe_checkout.cancel_stripe_subscription_best_effort(subscription, reason=reason)
 
 
 class SubscriptionWebhookHandlersMixin:
@@ -156,16 +159,23 @@ class SubscriptionWebhookHandlersMixin:
             # auto-cancel) while this session was still payable, and the member
             # paid it anyway. Linking would revive a deliberately frozen row and
             # grant a membership nobody is entitled to; leaving the new Stripe
-            # Subscription unreferenced would let it bill forever, since
-            # reconcile walks local rows. So: alert, and close the Stripe side
-            # after commit — never a network call under this row lock.
+            # Subscription open would let it bill forever. So: alert, and close
+            # the Stripe side after commit — never a network call under this row
+            # lock. If that cancel fails, the nightly reconcile sends it again.
             stripe_incidents.record_subscription_checkout_while_terminal(
                 subscription_id=str(subscription.pk),
                 status=subscription.status,
                 session_id=str(session.get("id") or ""),
                 stripe_subscription_id=stripe_sub_id,
             )
-            transaction.on_commit(functools.partial(_cancel_unlinked_stripe_subscription, subscription, stripe_sub_id))
+            transaction.on_commit(
+                functools.partial(
+                    cancel_unlinked_stripe_subscription,
+                    subscription,
+                    stripe_sub_id,
+                    reason="checkout_completed_while_terminal",
+                )
+            )
             return
 
         if subscription.stripe_subscription_id == stripe_sub_id:

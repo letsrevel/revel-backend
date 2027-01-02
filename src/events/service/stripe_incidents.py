@@ -217,9 +217,9 @@ def record_subscription_paid_while_terminal(
 
     The member was billed for a period they will never receive: the local row is
     CANCELLED/EXPIRED, so no membership is granted and the row is deliberately
-    frozen against further mutation. Nothing downstream heals this — the nightly
-    reconcile ignores terminal rows by design — so the refund has to be issued by
-    hand, and the identifiers to do it are emitted here.
+    frozen against further mutation. Nothing downstream refunds this — the nightly
+    reconcile can only cancel the Stripe Subscription — so the refund has to be
+    issued by hand, and the identifiers to do it are emitted here.
 
     Args:
         subscription_id: The local :class:`MembershipSubscription` pk.
@@ -379,9 +379,10 @@ def record_subscription_checkout_while_terminal(
     went terminal (immediate cancel, ban, refund auto-cancel). The handler
     refuses to link the resulting Stripe Subscription — a terminal row stays
     frozen, and linking would grant a membership nobody is entitled to — and
-    instead cancels it on Stripe after commit. The Stripe side therefore stops
-    billing, but the first invoice has already been charged and no local ledger
-    row exists for it, so the refund has to be issued by hand.
+    instead cancels it on Stripe after commit. If that cancel fails, the nightly
+    reconcile sends it again for 30 days. The first invoice has already been
+    charged and no local ledger row exists for it, so the refund has to be issued
+    by hand.
 
     Args:
         subscription_id: The local :class:`MembershipSubscription` pk.

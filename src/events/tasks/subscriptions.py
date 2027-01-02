@@ -9,6 +9,7 @@ from celery import shared_task
 from django.db import models, transaction
 from django.db.models.functions import TruncDate
 from django.utils import timezone
+from kombu.exceptions import OperationalError
 
 from events.models import MembershipPayment, MembershipSubscription, MembershipSubscriptionPlan
 from events.utils.subscription_payment import (
@@ -551,6 +552,100 @@ def _sweep_stale_pending_checkouts(now: "datetime.datetime") -> int:
     return cleared
 
 
+class UnlinkedCancelCounters(t.TypedDict):
+    """Telemetry counters returned by ``cancel_unlinked_stripe_subscriptions``."""
+
+    checked: int
+    missing: int
+    errors: int
+    cancelled: int
+
+
+@shared_task(name="events.cancel_unlinked_stripe_subscriptions")
+def cancel_unlinked_stripe_subscriptions() -> UnlinkedCancelCounters:
+    """Send the cancel again for a subscription that was paid after its local row ended (#2169).
+
+    ``checkout.session.completed`` refuses to link that subscription to the ended row and
+    tries one cancel. The row keeps its Checkout Session id, so Stripe can name the
+    subscription here, and the row needs no link. No Stripe call holds a row lock.
+
+    A subscription is cancelled only if the metadata of the session and of the subscription
+    both name this row, and no local row is linked to it. The webhook can link it only to the
+    row that the metadata names, and it never links an ended row, so a link cannot appear
+    between the check and the cancel.
+
+    ``events.reconcile_stripe_subscriptions`` starts this task each night. It is a separate
+    task so that a slow or failed run of one does not stop the other.
+    """
+    import stripe as stripe_sdk
+
+    from events.service.stripe_webhook_subscriptions import cancel_unlinked_stripe_subscription
+    from events.service.subscription.stripe.payloads import stripe_account_kwargs
+
+    counters: UnlinkedCancelCounters = {"checked": 0, "missing": 0, "errors": 0, "cancelled": 0}
+    ended_ids = list(
+        MembershipSubscription.objects.filter(
+            plan__payment_method=MembershipSubscriptionPlan.PaymentMethod.ONLINE,
+            status__in=MembershipSubscription.TERMINAL_STATUSES,
+            updated_at__gte=timezone.now() - datetime.timedelta(days=30),
+        )
+        .filter(models.Q(stripe_subscription_id="") | models.Q(stripe_subscription_id__isnull=True))
+        .exclude(stripe_checkout_session_id="")
+        .values_list("id", flat=True)
+    )
+    for sub_id in ended_ids:
+        sub = MembershipSubscription.objects.select_related("organization").filter(pk=sub_id).first()
+        if sub is None or not sub.is_terminal or sub.stripe_subscription_id or not sub.stripe_checkout_session_id:
+            continue
+        try:
+            session = stripe_sdk.checkout.Session.retrieve(
+                sub.stripe_checkout_session_id,
+                expand=["subscription"],
+                **stripe_account_kwargs(sub.organization),
+            )
+        except stripe_sdk.error.InvalidRequestError:
+            counters["missing"] += 1
+            logger.warning(
+                "subscription_reconcile_session_missing",
+                subscription_id=str(sub_id),
+                stripe_checkout_session_id=sub.stripe_checkout_session_id,
+            )
+            continue
+        except stripe_sdk.error.StripeError:
+            counters["errors"] += 1
+            logger.exception(
+                "subscription_reconcile_session_retrieve_failed",
+                subscription_id=str(sub_id),
+                stripe_checkout_session_id=sub.stripe_checkout_session_id,
+            )
+            continue
+
+        counters["checked"] += 1
+        stripe_sub = session.get("subscription")
+        if not stripe_sub or stripe_sub.get("status") in _STRIPE_CLOSED_STATUSES:
+            continue  # never paid, or already closed: nothing can bill
+        stripe_sub_id = stripe_sub["id"]
+        owners = {(obj.get("metadata") or {}).get("membership_subscription_id") for obj in (session, stripe_sub)}
+        if (
+            owners != {str(sub.pk)}
+            or MembershipSubscription.objects.filter(stripe_subscription_id=stripe_sub_id).exists()
+        ):
+            logger.warning(
+                "subscription_reconcile_unlinked_not_owned",
+                subscription_id=str(sub_id),
+                stripe_checkout_session_id=sub.stripe_checkout_session_id,
+                stripe_subscription_id=stripe_sub_id,
+            )
+            continue
+        if cancel_unlinked_stripe_subscription(sub, stripe_sub_id, reason="reconcile_unlinked"):
+            counters["cancelled"] += 1
+        else:
+            counters["errors"] += 1
+
+    logger.info("cancel_unlinked_stripe_subscriptions_done", **counters)
+    return counters
+
+
 @shared_task(name="events.reconcile_stripe_subscriptions")
 def reconcile_stripe_subscriptions() -> SubscriptionReconcileCounters:
     """Nightly drift repair: re-observe Stripe state for ONLINE subscriptions.
@@ -590,11 +685,20 @@ def reconcile_stripe_subscriptions() -> SubscriptionReconcileCounters:
       Stripe's retry window), record it — revenue and the platform-fee/VAT
       decomposition feed fee invoicing and referral payouts. Known invoice
       ids are skipped so a REFUNDED ledger row is never resurrected.
+
+    The run first starts :func:`cancel_unlinked_stripe_subscriptions`, for the Stripe
+    Subscriptions that were paid after their row ended and that no row links to.
     """
     import stripe as stripe_sdk
 
     from events.service.subscription.stripe import sync as subscription_stripe_sync
     from events.service.subscription.stripe.payloads import stripe_account_kwargs
+
+    try:
+        cancel_unlinked_stripe_subscriptions.delay()
+    except OperationalError:
+        # The broker refused the task. Repair the linked rows anyway; the next night starts it again.
+        logger.exception("cancel_unlinked_stripe_subscriptions_dispatch_failed")
 
     now = timezone.now()
     counters: SubscriptionReconcileCounters = {
