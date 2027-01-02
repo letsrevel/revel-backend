@@ -76,8 +76,8 @@ def _ended(tickets: QuerySet[Ticket]) -> list[tuple[UUID, datetime]]:
 def store_end_of_removed_link(link: SeriesPassTierLink) -> None:
     """After commit, store the event end of ``link`` on the held passes of its series pass. Call it before the delete.
 
-    A cancelled pass that has a date of its own is left out, unless it has a ticket for the event: the link can be
-    newer than the cancellation (see :func:`with_last_end`).
+    A cancelled pass that has a date of its own is left out: the link can be newer than the cancellation (see
+    :func:`with_last_end`). The caller of the delete stores the dates of its tickets.
 
     The event, the tier or the link itself is deleted. An event that is not over gives no date: it never took place.
     The write waits for the commit, because the delete holds tier and event locks, and a held pass comes before them
@@ -85,20 +85,18 @@ def store_end_of_removed_link(link: SeriesPassTierLink) -> None:
     """
     # ponytail: no date is stored when this write fails after the commit (it is logged), or when staff point a link
     # to another event in the admin. A pass that loses its only date that way stays, and each clean-up run counts it
-    # (``passes_without_event``). A pass with an older date can go early after such a failed write. A
-    # cancelled pass without a ticket and a date takes the date of the first link that goes, and that of every link
-    # that goes in the same transaction. A write in the
-    # deleting transaction needs the pass locks before the tier locks on every delete path. Upgrade path: that, or a
-    # retried task, and a receiver for the edit.
+    # (``passes_without_event``). A pass with an older date can then go early. A cancelled pass without a ticket and a
+    # date takes the date of the first link that goes, and that of every link that goes in the same transaction.
+    # A write in the deleting transaction needs the pass locks before the tier locks on every delete path. Upgrade
+    # path: that, or a retried task, and a receiver for the edit.
     end = Event.objects.filter(pk=link.event_id, end__lt=timezone.now()).values_list("end", flat=True).first()
     if end is None:
         return
     passes = HeldSeriesPass.objects.filter(series_pass_id=link.series_pass_id)
-    # Read now: the tickets of the event go with it.
+    # Read now: the tickets of the event, which are a date of their own, go with it.
     not_covered = list(
         with_last_end(passes.filter(status=CANCELLED))
         .filter(own_end__isnull=False)  # type: ignore[misc]  # annotated
-        .exclude(pk__in=Ticket.objects.filter(event=link.event_id, held_pass__isnull=False).values("held_pass"))
         .values_list("pk", flat=True)
     )
     on_commit_independent(

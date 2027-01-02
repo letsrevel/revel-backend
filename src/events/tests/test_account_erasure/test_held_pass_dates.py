@@ -329,13 +329,16 @@ def test_a_cancelled_pass_waits_for_its_own_last_ticket(holder: RevelUser, ended
     assert not _exists(held)
 
 
-def test_a_cancelled_pass_keeps_the_end_of_a_deleted_event_that_it_had_a_ticket_for(
-    holder: RevelUser, ended_event_factory: Factory, committed: Commit
+@pytest.mark.parametrize("linked", [True, False])
+@pytest.mark.parametrize("remove", ["event", "tier"])
+def test_a_cancelled_pass_keeps_the_end_of_an_unpaid_ticket_that_goes_with_its_event_or_tier(
+    holder: RevelUser, ended_event_factory: Factory, committed: Commit, linked: bool, remove: str
 ) -> None:
-    """An unpaid ticket does not stop the delete of its event. Its date still counts."""
+    """An unpaid ticket does not stop the delete of its event or tier. Its date still counts, without a link too."""
     older, later = ended_event_factory(UPCOMING), ended_event_factory(UPCOMING)
     held = _pass(holder, older)
-    _link(held, later)
+    if linked:
+        _link(held, later)
     unpaid = make_ticket(holder, later, held_pass=held)
     _erase(holder)
     _cancel(held)
@@ -343,8 +346,14 @@ def test_a_cancelled_pass_keeps_the_end_of_a_deleted_event_that_it_had_a_ticket_
     HeldSeriesPass.objects.filter(pk=held.pk).update(last_covered_end=timezone.now() - timedelta(days=200))
     _age(later, timedelta(days=20))
 
-    _delete(later, committed)
+    if remove == "event":
+        _delete(later, committed)
+    else:
+        later.refresh_from_db()
+        with committed():
+            delete_ticket_tier(unpaid.tier)
 
+    assert not _exists(unpaid)
     assert _stored(held) == later.end
 
 

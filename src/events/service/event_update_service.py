@@ -47,6 +47,7 @@ from events.service import (
     venue_service,
 )
 from events.service.discount_code_service import codes_scoped_to, deactivate_codes_orphaned_by_delete
+from events.service.held_pass_dates import store_ends_of_removed_tickets_after_commit
 from events.service.pending_checkout import lock_for_cascade_delete
 from events.service.reservation_release import queue_release_of_unpaid_reservations
 from events.service.sold_ticket_guard import (
@@ -612,4 +613,5 @@ def delete_event(event: models.Event) -> None:
     refuse_delete_with_sold_tickets(tickets, EVENT_HAS_TICKETS_MESSAGE)
     refuse_delete_with_rsvps(events, EVENT_HAS_RSVPS_MESSAGE)
     deactivate_codes_orphaned_by_delete(code_ids, events=events, tiers=tiers)
+    store_ends_of_removed_tickets_after_commit(tickets)  # an unpaid pass ticket can have no tier link (#2100)
     event.delete()
