@@ -256,7 +256,10 @@ def test_apply_removes_what_was_counted(accounts: Accounts) -> None:
     assert before["RevelUser"] - after["RevelUser"] == 1
     assert not RevelUser.objects.filter(pk=accounts.bob.pk).exists()
     assert RevelUser.objects.filter(pk=accounts.ada.pk).exists()
-    assert "Removed: {'accounts': 2, 'tickets': 3, 'passes': 1, 'rows_queued': 1, 'failed': 0}" in output
+    assert (
+        "Removed: {'accounts': 2, 'tickets': 3, 'passes': 1, 'rows_queued': 1, 'rows_queued_again': 0, 'failed': 0}"
+        in output
+    )
     for text in _NAMES:
         assert text not in output
 

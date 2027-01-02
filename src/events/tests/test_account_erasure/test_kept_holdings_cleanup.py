@@ -144,6 +144,7 @@ def test_a_ticket_goes_with_its_payment_refund_and_row_only_after_the_limit(
 
     assert [_exists(row) for row in (ticket, payment, refund, holder)] == [not due] * 4
     assert (result.tickets, result.rows_queued, result.failed) == (int(due), int(due), 0)
+    assert result.rows_queued_again == 0
     assert PlatformFeeRecord.objects.exists() is due  # the sale stays on a record
 
 
@@ -679,10 +680,13 @@ def test_a_lost_row_delete_is_found_by_the_next_run(holder: RevelUser, ended_eve
     assert (_exists(ticket), _exists(holder)) == (False, True)
     assert (first.failed, first.rows_queued) == (1, 0)
 
-    second = _run()
+    with structlog.testing.capture_logs() as logs:
+        second = _run()
 
     assert not _exists(holder)
-    assert (second.failed, second.rows_queued) == (0, 1)
+    assert (second.failed, second.rows_queued, second.rows_queued_again) == (0, 1, 1)
+    [again] = [entry for entry in logs if entry["event"] == "kept_holdings_cleanup_row_queued_again"]
+    assert again["user_id"] == str(holder.pk)
 
 
 # ---- files

@@ -9,12 +9,14 @@ import typing as t
 from datetime import datetime
 
 from django.db import transaction
-from django.db.models import Max, OuterRef, Q, QuerySet, Subquery, Value
+from django.db.models import Case, F, Max, OuterRef, Q, QuerySet, Subquery, Value, When
 from django.db.models.functions import Coalesce, Greatest
 from django.utils import timezone
 
 from common.utils import on_commit_independent
 from events.models import Event, HeldSeriesPass, SeriesPassTierLink, Ticket
+
+CANCELLED = HeldSeriesPass.HeldSeriesPassStatus.CANCELLED
 
 
 def with_last_end(passes: QuerySet[HeldSeriesPass]) -> QuerySet[HeldSeriesPass]:
@@ -23,6 +25,9 @@ def with_last_end(passes: QuerySet[HeldSeriesPass]) -> QuerySet[HeldSeriesPass]:
     The latest of three dates counts: the linked events, the tickets and the stored date. An event that is over counts,
     cancelled or not. A future event that was cancelled will not take place, so its link counts only when no other date
     is known. Its ticket always counts: it holds the pass.
+
+    A cancelled pass covers nothing more, but its series pass can get new links for the other holders. So only its
+    tickets and its stored date count, and the links only when it has neither.
     """
     links = SeriesPassTierLink.objects.filter(series_pass=OuterRef("series_pass_id")).order_by().values("series_pass")
     tickets = Ticket.objects.filter(held_pass=OuterRef("pk")).order_by().values("held_pass")
@@ -32,8 +37,12 @@ def with_last_end(passes: QuerySet[HeldSeriesPass]) -> QuerySet[HeldSeriesPass]:
 
     covered = links.filter(~Q(event__status=Event.EventStatus.CANCELLED) | Q(event__end__lt=timezone.now()))
     # GREATEST of Postgres ignores NULL.
-    return passes.annotate(
-        last_end=Coalesce(Greatest(latest(covered), latest(tickets), "last_covered_end"), latest(links))
+    return passes.annotate(own_end=Greatest(latest(tickets), "last_covered_end"), linked_end=latest(covered)).annotate(
+        last_end=Coalesce(
+            Case(When(status=CANCELLED, then=F("own_end")), default=Greatest("linked_end", "own_end")),
+            "linked_end",
+            latest(links),
+        )
     )
 
 
@@ -45,7 +54,10 @@ def store_ends_of_removed_tickets(tickets: QuerySet[Ticket]) -> None:
 
 
 def store_end_of_removed_link(link: SeriesPassTierLink) -> None:
-    """After commit, store the event end of ``link`` on every held pass of its series pass. Call it before the delete.
+    """After commit, store the event end of ``link`` on the held passes of its series pass. Call it before the delete.
+
+    A cancelled pass that has a date of its own is left out, unless it has a ticket for the event: the link can be
+    newer than the cancellation (see :func:`with_last_end`).
 
     The event, the tier or the link itself is deleted. An event that is not over gives no date: it never took place.
     The write waits for the commit, because the delete holds tier and event locks, and a held pass comes before them
@@ -53,13 +65,22 @@ def store_end_of_removed_link(link: SeriesPassTierLink) -> None:
     """
     # ponytail: no date is stored when this write fails after the commit (it is logged), when staff point a link to
     # another event in the admin, or when they delete a ticket by hand that has no link. A pass that loses its only date
-    # that way stays, and each clean-up run counts it (``passes_without_event``). Upgrade path: a retried task, and
-    # receivers for these two edits.
+    # that way stays, and each clean-up run counts it (``passes_without_event``). A cancelled pass without a ticket
+    # and a date takes the date of the first link that goes. Upgrade path: a retried task, and receivers for these
+    # two edits.
     end = Event.objects.filter(pk=link.event_id, end__lt=timezone.now()).values_list("end", flat=True).first()
     if end is None:
         return
+    passes = HeldSeriesPass.objects.filter(series_pass_id=link.series_pass_id)
+    # Read now: the tickets of the event go with it.
+    not_covered = list(
+        with_last_end(passes.filter(status=CANCELLED))
+        .filter(own_end__isnull=False)  # type: ignore[misc]  # annotated
+        .exclude(pk__in=Ticket.objects.filter(event=link.event_id, held_pass__isnull=False).values("held_pass"))
+        .values_list("pk", flat=True)
+    )
     on_commit_independent(
-        functools.partial(_store, HeldSeriesPass.objects.filter(series_pass_id=link.series_pass_id), end),
+        functools.partial(_store, passes.exclude(pk__in=not_covered), end),
         "held_pass_date_store_failed",
         series_pass_id=str(link.series_pass_id),
     )

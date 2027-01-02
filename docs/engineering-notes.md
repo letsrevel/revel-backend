@@ -1493,6 +1493,8 @@ the task on in the admin.
   `HeldSeriesPass.last_covered_end` when a ticket or a link of a pass is removed (erasure, clean-up, delete of an event or a
   tier). The latest of the live and the stored dates counts. An event that is over counts, cancelled or not.
   An event that is deleted before its end gives no date.
+- For a cancelled pass, only its own tickets and its stored date count. The series pass can get new links for the other
+  holders after the cancellation. The links count only when the cancelled pass has no ticket and no stored date.
 - A pass that never covered an event stays. The log `kept_holdings_cleanup_done` counts them (`passes_without_event`).
 - An open refund or dispute does not extend the time. A refund that settles later changes the sale record. Until #2143 is
   built, it makes no credit note.
@@ -1504,6 +1506,8 @@ the task on in the admin.
   new events. A cancelled pass gave its place back before.
 - One transaction for each account, with the locks of the account deletion. When no ticket and no pass is left, the task
   queues `delete_user_account` for the row. An erased row without holdings is found again on the next run.
+  The run then logs `kept_holdings_cleanup_row_queued_again` with the account id. The same id on each day means that the
+  deletion of that row always fails.
 
 Rules for new code:
 

@@ -14,7 +14,7 @@ Release authors: a release that the previous release's code cannot run against n
 - Tickets and passes that stay after an account deletion are now removed when their time is over, with the holder's name, email address and billing details (#2100).
   - A ticket goes 120 days after its event, also when it was cancelled or has an open refund or dispute.
   - A series pass goes 120 days after its last covered event, when its series has no upcoming event.
-  - A cancelled pass does not wait for upcoming events.
+  - A cancelled pass does not wait for upcoming events, or for events that the series pass covers later.
   - A pass that never covered an event stays.
   - A removed active pass gives its place on a limited pass back.
   - The attendee count of the past event goes down with each removed active or checked-in ticket.

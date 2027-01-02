@@ -250,18 +250,117 @@ def test_a_deleted_cancelled_event_keeps_its_date_while_a_future_event_is_linked
 def test_a_live_event_that_moves_later_wins_over_the_stored_date(
     holder: RevelUser, ended_event_factory: Factory
 ) -> None:
-    """The latest date counts. A cancelled pass shows it: no upcoming event of the series holds it."""
+    """The latest date counts for an active pass."""
     covered = ended_event_factory(UPCOMING)
     held = _pass(holder, covered)
     _erase(holder)
-    HeldSeriesPass.objects.filter(pk=held.pk).update(
-        status=CANCELLED, last_covered_end=timezone.now() - timedelta(days=130)
-    )
+    HeldSeriesPass.objects.filter(pk=held.pk).update(last_covered_end=timezone.now() - timedelta(days=130))
+    _age(covered, timedelta(days=50))
 
     _run()
     assert _exists(held)
 
     _age(covered, timedelta(days=121))
+    _run()
+
+    assert not _exists(held)
+
+
+def _cancel(held: HeldSeriesPass) -> None:
+    HeldSeriesPass.objects.filter(pk=held.pk).update(status=CANCELLED)
+
+
+@pytest.mark.parametrize("new_event", ["upcoming", "over", "over and deleted"])
+@pytest.mark.parametrize("ticket_goes_first", [True, False])
+@pytest.mark.parametrize(("days", "due"), [(119, False), (121, True)])
+def test_an_event_linked_after_the_cancellation_does_not_hold_the_pass(
+    holder: RevelUser,
+    ended_event_factory: Factory,
+    committed: Commit,
+    new_event: str,
+    ticket_goes_first: bool,
+    days: int,
+    due: bool,
+) -> None:
+    """The series pass gets a new event for its other holders. The cancelled pass keeps its own last date."""
+    covered, new = ended_event_factory(UPCOMING), ended_event_factory(-timedelta(days=30))
+    held = _pass(holder, covered)
+    ticket = make_ticket(holder, covered, held_pass=held)
+    _erase(holder)
+    _cancel(held)
+    _link(held, new)
+    _age(covered, timedelta(days=days))
+    if ticket_goes_first:
+        covered.refresh_from_db()
+        HeldSeriesPass.objects.filter(pk=held.pk).update(last_covered_end=covered.end)
+        ticket.delete()
+    if new_event != "upcoming":
+        _age(new, timedelta(days=10))
+    if new_event == "over and deleted":
+        _delete(new, committed)
+
+    _run()
+
+    assert _exists(held) is not due
+
+
+def test_a_cancelled_pass_waits_for_its_own_last_ticket(holder: RevelUser, ended_event_factory: Factory) -> None:
+    """A later ticket of the pass wins over its stored date, also when that ticket was cancelled."""
+    older, later = ended_event_factory(UPCOMING), ended_event_factory(UPCOMING)
+    held = _pass(holder, older)
+    _link(held, later)
+    make_ticket(holder, older, held_pass=held)
+    last = make_ticket(holder, later, held_pass=held)
+    _erase(holder)
+    _cancel(held)
+    Ticket.objects.filter(pk=last.pk).update(status=Ticket.TicketStatus.CANCELLED)
+    _age(older, timedelta(days=200))
+    _age(later, timedelta(days=119))
+
+    _run()
+    older.refresh_from_db()
+    assert _stored(held) == older.end
+    assert _exists(held)
+
+    _age(later, timedelta(days=121))
+    _run()
+    assert not _exists(held)
+
+
+def test_a_cancelled_pass_keeps_the_end_of_a_deleted_event_that_it_had_a_ticket_for(
+    holder: RevelUser, ended_event_factory: Factory, committed: Commit
+) -> None:
+    """An unpaid ticket does not stop the delete of its event. Its date still counts."""
+    older, later = ended_event_factory(UPCOMING), ended_event_factory(UPCOMING)
+    held = _pass(holder, older)
+    _link(held, later)
+    unpaid = make_ticket(holder, later, held_pass=held)
+    _erase(holder)
+    _cancel(held)
+    Ticket.objects.filter(pk=unpaid.pk).update(status=Ticket.TicketStatus.PENDING)
+    HeldSeriesPass.objects.filter(pk=held.pk).update(last_covered_end=timezone.now() - timedelta(days=200))
+    _age(later, timedelta(days=20))
+
+    _delete(later, committed)
+
+    assert _stored(held) == later.end
+
+
+def test_a_cancelled_pass_without_a_ticket_and_a_date_uses_the_links(
+    holder: RevelUser, ended_event_factory: Factory, committed: Commit
+) -> None:
+    """Without a date of its own the pass would stay for ever, so the links date it, live and deleted."""
+    covered = ended_event_factory(UPCOMING)
+    held = _pass(holder, covered)
+    _erase(holder)
+    _cancel(held)
+    _age(covered, timedelta(days=119))
+    _run()
+    assert _exists(held)
+
+    _age(covered, timedelta(days=121))
+    _delete(covered, committed)
+    assert _stored(held) == covered.end
     _run()
 
     assert not _exists(held)

@@ -9,6 +9,7 @@ from events.service import kept_holdings_cleanup
 
 # ponytail: one run takes at most this many accounts, the oldest erasure first; the next run (one day later) takes
 # the rest. An account that fails on each run keeps its place, so this many failing accounts would block the others.
+# The same is true for an account row whose own deletion always fails (log ``kept_holdings_cleanup_row_queued_again``).
 KEPT_HOLDINGS_BATCH = 200
 
 
