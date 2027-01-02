@@ -486,13 +486,14 @@ def _mark_changed_since_read(pk: t.Any, mark: datetime | None, is_retry: bool) -
 
 
 def _keeps_erased_row(user: RevelUser, force_full_delete: bool) -> bool:
-    """Whether ``user`` is already erased and still keeps holdings: a second run then does nothing.
+    """Whether ``user`` is already erased and still has a ticket or pass: a second run then does nothing.
 
-    A second erasure would copy the placeholder email and the empty name over the kept holder snapshot.
+    A second erasure would copy the placeholder email and the empty name over the kept holder snapshot. Every status
+    counts: a kept ticket that was cancelled later stays until its time is over (``kept_holdings_cleanup``).
     """
-    from events.service.account_deletion_service import kept_holdings
+    from events.service.kept_holdings_cleanup import has_holdings
 
-    if user.erased_at and not force_full_delete and kept_holdings(user, timezone.now()):
+    if user.erased_at and not force_full_delete and has_holdings(user):
         logger.info("account_deletion_skipped_erased_with_holdings", user_id=str(user.pk))
         return True
     return False

@@ -40,10 +40,11 @@ def kept_holdings(user: "RevelUser", now: datetime) -> KeptHoldings:
 
     - An ACTIVE or CHECKED_IN ticket whose event ends at or after ``now - HOLDINGS_RETENTION``.
     - Every ACTIVE held series pass, also one whose series has no event yet: it can still cover future
-      events. (The retention job deletes it 120 days after its last covered event, and only when the
-      series has no upcoming event.)
+      events.
     - The held pass of every kept ticket. ``Ticket.held_pass`` is ``RESTRICT``, so the pass of a kept
       ticket cannot be deleted while the ticket stays.
+
+    ``events.service.kept_holdings_cleanup`` removes each kept ticket and pass when its own time is over.
 
     Call it after ``release_capacity_of_account`` in the same transaction: the statuses are then read
     under the row locks that it holds. The comparison uses full datetimes, never dates.
