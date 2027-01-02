@@ -28,6 +28,7 @@ Release authors: a release that the previous release's code cannot run against n
   - It has `error` (the type and the codes) and `exception` (the frames) in place of the `traceback` and `exception_message` fields.
   - A database error adds its SQLSTATE and, when available, the constraint, table and column, in this log and in other failure logs.
   - More request keys are hidden, and the `path` field of the request and error logs shows `REDACTED` in place of a token segment.
+- On a full event or a sold-out ticket type, a guest needs an invitation link that may exceed capacity. A person with a personal invitation logs in or creates an account first.
 
 ### Fixed
 
