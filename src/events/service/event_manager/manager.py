@@ -61,12 +61,19 @@ class EventManager:
     """
 
     def __init__(
-        self, user: RevelUser, event: models.Event, *, stored_answers: StoredAnswers = StoredAnswers.READ
+        self,
+        user: RevelUser,
+        event: models.Event,
+        *,
+        stored_answers: StoredAnswers = StoredAnswers.READ,
+        personal_capacity_waiver: bool = True,
     ) -> None:
-        """Initialize the EventManager. ``stored_answers``: see :class:`EligibilityService`."""
+        """Initialize the EventManager. For the two options, see :class:`EligibilityService`."""
         self.user = user
         self.event = event
-        self.eligibility_service = EligibilityService(user, event, stored_answers=stored_answers)
+        self.eligibility_service = EligibilityService(
+            user, event, stored_answers=stored_answers, personal_capacity_waiver=personal_capacity_waiver
+        )
 
     @transaction.atomic
     def rsvp(

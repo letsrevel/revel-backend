@@ -41,7 +41,12 @@ class EligibilityService:
     """
 
     def __init__(
-        self, user: RevelUser, event: models.Event, *, stored_answers: StoredAnswers = StoredAnswers.READ
+        self,
+        user: RevelUser,
+        event: models.Event,
+        *,
+        stored_answers: StoredAnswers = StoredAnswers.READ,
+        personal_capacity_waiver: bool = True,
     ) -> None:
         """Initialize the service, pre-fetching all required data in a highly optimized way.
 
@@ -51,11 +56,14 @@ class EligibilityService:
             user: The person.
             event: The event.
             stored_answers: What the questionnaire rules do with the stored answers of the person.
+            personal_capacity_waiver: Whether "may exceed capacity" of the stored invitation counts. An anonymous
+                guest request passes ``capacity_waiver.link_waives_capacity``.
 
         Raises:
             Http404: The event was deleted after the caller loaded it (#1864).
         """
         self.stored_answers = stored_answers
+        self.personal_capacity_waiver = personal_capacity_waiver
         submissions = QuestionnaireSubmission.objects.ready().select_related("evaluation")
         if stored_answers is StoredAnswers.IGNORE:
             submissions = submissions.none()
@@ -335,8 +343,8 @@ class EligibilityService:
         return MembershipSubscriptionPlan.objects.filter(tier=tier, is_active=True).first()
 
     def overrides_max_attendees(self) -> bool:
-        """Check if invitation overrides max attendees."""
-        return getattr(self.invitation, "overrides_max_attendees", False)
+        """Check if invitation overrides max attendees, and if that counts here."""
+        return self.personal_capacity_waiver and getattr(self.invitation, "overrides_max_attendees", False)
 
     def waives_membership_required(self) -> bool:
         """Check if invitation waives membership requirement."""

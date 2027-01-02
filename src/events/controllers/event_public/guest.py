@@ -64,7 +64,8 @@ class EventPublicGuestController(EventPublicBaseController):
 
         Send an invitation link's token as ``X-Event-Token`` (or ``?et=``) and it is claimed for
         the guest first, exactly as the join page does for a logged-in user — this is how a guest
-        passes a private event's invitation gate.
+        passes a private event's invitation gate. On a full event, a "yes" needs a link that may exceed capacity; a
+        personal invitation does not count here.
 
         An unknown or hidden event, also one behind an invitation link that has ended, gives 404 or 410 for
         "yes". For "no" and "maybe" it gives the same 200 as an accepted request, for every address and with or
@@ -145,7 +146,8 @@ class EventPublicGuestController(EventPublicBaseController):
         Every cart is checked before the email: 429 if a tier is sold out, 400 if the event is
         full (with details), over a per-person limit or if a seat is sold, 409 if another buyer holds
         the seat. The confirmation checks again, and also counts the tickets the guest already holds
-        and the earlier uses of the discount code.
+        and the earlier uses of the discount code. Only an invitation link in the request that may exceed capacity
+        gives the one ticket over the limit here; a personal invitation does not count.
 
         **Invitation links:** send the link's token as ``X-Event-Token`` (or ``?et=``) and
         it is claimed for the guest first, exactly as the join page does for a logged-in

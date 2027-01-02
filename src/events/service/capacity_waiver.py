@@ -8,6 +8,9 @@ An invitation with ``overrides_max_attendees`` lets its holder buy one ticket al
 - the tier has no seat assignment and sells single tickets (``people_per_ticket == 1``);
 - neither the event nor the tier has a limit of 0 tickets for each person.
 
+An anonymous guest request proves no address. There the invitation counts only when the link of the request grants the
+waiver (:func:`link_waives_capacity`). The click on the emailed link proves the address, so there it always counts.
+
 The capacity of a sector always counts. Box office sales and series passes never get the extra ticket.
 
 A pending waitlist offer also keeps one place: its holder can buy one ticket although the event maximum is reached.
@@ -39,6 +42,16 @@ def tier_takes_waiver(tier: TicketTier) -> bool:
 def has_capacity_waiver(event: Event, user: RevelUser) -> bool:
     """Whether the user's invitation to the event allows the extra ticket, read now and without a row lock."""
     return EventInvitation.objects.filter(event=event, user=user, overrides_max_attendees=True).exists()
+
+
+def link_waives_capacity(event: Event, event_token: EventToken | None) -> bool:
+    """Whether the invitation link of the request is for this event and allows the extra ticket."""
+    return (
+        event_token is not None
+        and event_token.grants_invitation
+        and event_token.event_id == event.pk
+        and (event_token.invitation_payload or {}).get("overrides_max_attendees") is True
+    )
 
 
 def holds_ticket(event: Event, user: RevelUser) -> bool:
@@ -199,13 +212,6 @@ def listing_waived_tier_ids(
         if event_is_full and holds_waitlist_offer(event, user):
             waived |= offer_tier_ids(event, user, [tier for tier in at_limit if tier.id not in waived])
         return waived
-    link_waives = (
-        event.can_attend_without_login
-        and event_token is not None
-        and event_token.grants_invitation
-        and event_token.event_id == event.id
-        and (event_token.invitation_payload or {}).get("overrides_max_attendees") is True
-    )
-    if not link_waives:
+    if not (event.can_attend_without_login and link_waives_capacity(event, event_token)):
         return set()
     return _ids_with_room(event, [tier for tier in at_limit if tier.can_purchase()])

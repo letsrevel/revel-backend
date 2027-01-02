@@ -21,6 +21,7 @@ from events.exceptions import GuestAccountExistsError, GuestCartTooLargeError, G
 from events.models.checkbox import CheckboxAnswer
 from events.schema.checkbox import CheckboxAnswerInput
 from events.service import checkbox_service, guest_checkbox_service, guest_pronouns
+from events.service.capacity_waiver import link_waives_capacity
 from events.service.event_manager import (
     EventManager,
     StoredAnswers,
@@ -252,6 +253,9 @@ def handle_guest_rsvp(
     accept the answer, for every address: the email to a person who said yes does not need it. With guest
     questionnaires on, the claim is only tried here, and the click on the email link makes it (#2118).
 
+    On a full event a "yes" passes only when the invitation link of the request may exceed capacity. The click
+    also takes a personal invitation.
+
     Returns:
         Response with confirmation message
 
@@ -288,7 +292,12 @@ def handle_guest_rsvp(
                     stored = StoredAnswers.IGNORE
                 else:
                     stored = StoredAnswers.DEFER if says_yes else StoredAnswers.READ
-                manager = EventManager(user, event, stored_answers=stored)
+                manager = EventManager(
+                    user,
+                    event,
+                    stored_answers=stored,
+                    personal_capacity_waiver=link_waives_capacity(event, event_token),
+                )
                 manager.check_eligibility(raise_on_false=True, skip_availability=not says_yes)
                 if event.accept_guest_questionnaires:
                     # The click claims the link. Its use must not show what is stored for the address.
@@ -431,7 +440,8 @@ def handle_guest_ticket_checkout(
     A refused checkout saves nothing: no guest account, no invitation, no link use. Every cart runs the checks of
     ``create_batch`` here. For a cart that is not online or that confirms first, the tickets the address already
     holds and its earlier uses of the code do not count here, because the caller is anonymous;
-    :func:`confirm_guest_action` counts them.
+    :func:`confirm_guest_action` counts them. On a full event or a sold out tier, only an invitation link in the
+    request can give the extra ticket. The confirmation also takes a personal invitation.
 
     Raises:
         HttpError: If event doesn't allow guest access, the event is RSVP-only (400), it does not
@@ -557,7 +567,14 @@ def _check_out_as_guest(
             # Check eligibility (before validating PWYC/discount to prevent information leakage). The answer does not
             # depend on the stored questionnaire answers. A cart that defers checks them at the click on the email
             # link. A cart without that step counts as not answered.
-            manager = EventManager(user, event, stored_answers=StoredAnswers.DEFER if defers else StoredAnswers.IGNORE)
+            # On a full event or a sold out tier, only the link of the request lets the cart pass, for every address.
+            link_waives = link_waives_capacity(event, event_token)
+            manager = EventManager(
+                user,
+                event,
+                stored_answers=StoredAnswers.DEFER if defers else StoredAnswers.IGNORE,
+                personal_capacity_waiver=link_waives,
+            )
             manager.check_eligibility(raise_on_false=True)
 
             # Enforce each tier's purchasable_by rule HERE, so it answers before the discount
@@ -605,6 +622,7 @@ def _check_out_as_guest(
                 attribution=attribution,
                 unconfirmed_guest=True,
                 confirms_first=defers,
+                personal_capacity_waiver=link_waives,
                 checkbox_answers=checkbox_answers,
                 note=note,
                 guest_pronouns=own_pronouns,

@@ -279,7 +279,14 @@ These limits stay:
 
 The ticket counts as sold. Thus `quantity_sold` can be higher than `total_quantity`, and the attendee count can be higher than the event maximum.
 
-**Guests** get the same rule. For an unconfirmed guest cart on a tier that is not online, or an online cart that is confirmed by email first (#2118), the first step does not count the tickets that the address holds. The confirmation counts them. Any other online guest checkout counts them at once.
+**Guests** get the same rule, in two steps:
+
+- The request is anonymous. On a full event or a sold-out tier it gets the same answer for every address. It passes only when the request carries an invitation link that grants the waiver (`link_waives_capacity`).
+- The click on the emailed link proves the address. There, a personal invitation counts too.
+
+The same two steps apply to a "yes" to a full RSVP event. In the code, the request passes the result for the link as `personal_capacity_waiver` to `EventManager` and `BatchTicketService`.
+
+For an unconfirmed guest cart on a tier that is not online, or an online cart that is confirmed by email first (#2118), the first step does not count the tickets that the address holds. The confirmation counts them. Any other online guest checkout counts them at once.
 
 **What the viewer sees:**
 
