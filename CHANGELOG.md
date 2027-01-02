@@ -28,7 +28,8 @@ Release authors: a release that the previous release's code cannot run against n
 ### Deployment
 
 - Migration `events/0192_remove_due_kept_holdings_periodic_task` adds a daily task that is switched off.
-  - Run `python manage.py remove_due_kept_holdings` to see the counts. It deletes nothing without `--apply`.
+  - Run `python manage.py remove_due_kept_holdings` to see the counts.
+  - The command deletes nothing without `--apply`.
   - Then switch on "Remove due kept tickets of deleted accounts" in the admin.
   - The first runs also remove everything that is already overdue.
 
