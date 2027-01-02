@@ -70,12 +70,14 @@ def _redact(name: str, template: str, args: t.Any, event_dict: dict[str, t.Any])
         raise ValueError("The formatter does not pass the message arguments.")
 
     text = "[exception]" if cause is None else _summary(cause)
-    if name.startswith(_SECURITY):
-        if exc is not None:  # a line without an exception has a message of its own, such as a CSRF refusal
-            event_dict["event"] = text
-        elif args:
-            event_dict["event"] = template % tuple(args)
-        return
+    if name.startswith(_SECURITY) and exc is not None:
+        event_dict["event"] = text  # a line without an exception has a message of its own, such as a CSRF refusal
+    else:
+        _rebuild_message(name, template, args, text, event_dict)
+
+
+def _rebuild_message(name: str, template: str, args: t.Any, text: str, event_dict: dict[str, t.Any]) -> None:
+    """Format the message again, with ``text`` in place of each exception value."""
 
     def clean(value: t.Any) -> t.Any:
         if isinstance(value, BaseException):
