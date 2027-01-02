@@ -418,7 +418,8 @@ def handle_guest_ticket_checkout(
         billing_info: Optional buyer billing info for attendee invoicing.
         guest_session: Resolved guest-hold session id (seat holds are owned by it).
         event_token: Invitation link carried by the request, claimed for the guest
-            before eligibility and tier access are checked (see :func:`claim_invitation_link`).
+            before eligibility and tier access are checked (see :func:`claim_invitation_link`). A cart that gets the
+            email only tries the claim, and the click makes it.
         attribution: Sanitised campaign tags (#922). Stamped on the tickets now
             (ONLINE) or carried in the confirmation token until they are created.
         checkbox_answers: Answers to the boxes of the event (#2071); those of a tier are on its ``CartGroup``.

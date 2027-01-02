@@ -163,6 +163,7 @@ class TestGuestInvitationLinkClaim:
         invitation_link.refresh_from_db()
         assert invitation_link.uses == 0
 
+        assert mock_send_email.call_count == 2
         for call in mock_send_email.call_args_list:
             confirmed = Client().post(
                 reverse("api:confirm_guest_action"), data={"token": call.args[1]}, content_type="application/json"

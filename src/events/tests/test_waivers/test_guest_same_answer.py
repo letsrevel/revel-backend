@@ -11,6 +11,7 @@ from unittest.mock import patch
 import jwt
 import pytest
 from django.core import mail
+from django.utils import timezone
 
 from accounts.models import RevelUser
 from api.tests.helpers.access import (
@@ -235,6 +236,18 @@ def test_the_first_click_gets_the_place_of_a_one_use_link(organizer: Organizer, 
 
     assert EventToken.objects.get(pk=link).uses == 1
     assert sum(places(INVITED, event)) == 1
+    assert_no_place(PLAIN, event)
+
+
+@pytest.mark.parametrize("path", ["rsvp", "free"])
+def test_a_link_that_expires_before_the_click_does_not_count(organizer: Organizer, path: str) -> None:
+    event, tier = _full(organizer, path, "event", "off")
+    link = organizer.link(event, overrides_max_attendees=True)
+    assert_accepted(_request(PLAIN, event, tier, link=link))
+    EventToken.objects.filter(pk=link).update(expires_at=timezone.now())
+
+    assert_refused(confirm_from_email(PLAIN), "event_is_full")
+
     assert_no_place(PLAIN, event)
 
 

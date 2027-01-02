@@ -62,10 +62,11 @@ class EventPublicGuestController(EventPublicBaseController):
         the RSVP is confirmed via the email link.
         Optional ``pronouns`` go to a new guest account; an existing one never changes.
 
-        Send an invitation link's token as ``X-Event-Token`` (or ``?et=``) and it is claimed for
-        the guest first, exactly as the join page does for a logged-in user — this is how a guest
-        passes a private event's invitation gate. On a full event, a "yes" needs a link that may exceed capacity; a
-        personal invitation does not count here.
+        Send an invitation link's token as ``X-Event-Token`` (or ``?et=``) and the rules are checked
+        as if the guest had accepted it on the join page. This is how a guest passes a private
+        event's invitation gate. On a full event, a "yes" needs a link that may exceed capacity; a
+        personal invitation does not count here. The click on the email link uses the invitation
+        link, and a link that ended before the click no longer counts.
 
         An unknown or hidden event, also one behind an invitation link that has ended, gives 404 or 410 for
         "yes". For "no" and "maybe" it gives the same 200 as an accepted request, for every address and with or
@@ -149,10 +150,11 @@ class EventPublicGuestController(EventPublicBaseController):
         and the earlier uses of the discount code. Only an invitation link in the request that may exceed capacity
         gives the one ticket over the limit here; a personal invitation does not count.
 
-        **Invitation links:** send the link's token as ``X-Event-Token`` (or ``?et=``) and
-        it is claimed for the guest first, exactly as the join page does for a logged-in
-        user — this is how a guest buys from an invited-only tier. Returns 403 if a tier's
-        `purchasable_by` rule or sale window rejects the buyer.
+        **Invitation links:** send the link's token as ``X-Event-Token`` (or ``?et=``) and the
+        rules are checked as if the guest had accepted it on the join page. This is how a guest buys
+        from an invited-only tier. A cart that gets the email uses the link at the click, and a link
+        that ended before the click no longer counts. A cart that reserves here uses it here.
+        Returns 403 if a tier's `purchasable_by` rule or sale window rejects the buyer.
 
         When bot protection is configured, a valid `turnstile_token` is required (400 otherwise).
         """
