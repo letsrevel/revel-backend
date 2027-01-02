@@ -85,9 +85,11 @@ def store_end_of_removed_link(link: SeriesPassTierLink) -> None:
     """
     # ponytail: no date is stored when this write fails after the commit (it is logged), or when staff point a link
     # to another event in the admin. A pass that loses its only date that way stays, and each clean-up run counts it
-    # (``passes_without_event``). A cancelled pass with another date can go earlier after such a failed write. A
+    # (``passes_without_event``). A pass with an older date can go early after such a failed write. A
     # cancelled pass without a ticket and a date takes the date of the first link that goes, and that of every link
-    # that goes in the same transaction. Upgrade path: a retried task, and a receiver for the edit.
+    # that goes in the same transaction. A write in the
+    # deleting transaction needs the pass locks before the tier locks on every delete path. Upgrade path: that, or a
+    # retried task, and a receiver for the edit.
     end = Event.objects.filter(pk=link.event_id, end__lt=timezone.now()).values_list("end", flat=True).first()
     if end is None:
         return
