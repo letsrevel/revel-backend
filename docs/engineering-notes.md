@@ -691,8 +691,8 @@ A guest can answer the admission questionnaires of an event without an account w
   has the token of the request (`event_token`), in a success and in some refusals.
 - **A guest RSVP or checkout that gets the email only tries the claim of the link**, on every event, in an `atomic()` block that it rolls back
   (a manual savepoint would keep the queued notice). The
-  emailed token carries the link and the click claims it. So a refused click costs no use, and the use count does not
-  depend on what is stored for an address. The click checks again that the guest can see the event and the tiers. So the first click gets the last use of a link. A paid online cart that reserves in the request claims the link there. A token without a link (from before this rule) finds the invitation that its request stored.
+  emailed token carries the link and the click claims it. So a refused click costs no use, and a request
+  that nobody confirms costs none either. The click checks again that the guest can see the event and the tiers. A click takes a use only when the link gives the person something new (`_merge_into_existing`), and the first such click gets the last use. A paid online cart that reserves in the request claims the link there. A token without a link (from before this rule) finds the invitation that its request stored.
 - **An online cart that needs a questionnaire confirms first.** The request checks the cart and reserves nothing. The
   click reserves, and the page then calls the checkout-session route, only when `requires_payment` is true. For a zero
   total, the click issues the tickets and there is no reservation.
