@@ -85,7 +85,7 @@ def _expire_open_checkout_before_terminalizing(subscription: MembershipSubscript
     Stripe mints a Subscription that keeps billing while the local row is
     frozen: the completed-session handler refuses to link it (see
     :meth:`SubscriptionWebhookHandlersMixin.handle_subscription_checkout_completed`)
-    and the reconcile sweep walks local rows, so nothing ever closes it.
+    and can only cancel it after the member has paid.
 
     Same discipline as ``stripe_checkout._maybe_resume_pending_checkout``:
     expire first, and abort the cancel when the expire fails un-confirmably. A
@@ -153,11 +153,12 @@ def _expire_open_checkout_best_effort(subscription: MembershipSubscription) -> N
     Losing the race stays survivable because the webhook backstops it — a session
     completed against a terminal row is refused its link and the Stripe
     Subscription it minted is cancelled by
-    :meth:`SubscriptionWebhookHandlersMixin.handle_subscription_checkout_completed`
-    — so we deliberately do not cancel anything from here. What that backstop
-    cannot do is notice a session the banned member paid *before* it fires, so a
-    rejected expire is re-read and a completed one raises the money alarm: the
-    charge landed on a row nobody will ever link, and the refund is manual.
+    :meth:`SubscriptionWebhookHandlersMixin.handle_subscription_checkout_completed`,
+    and again by the nightly reconcile if that cancel fails — so we deliberately
+    do not cancel anything from here. What that backstop cannot do is notice a
+    session the banned member paid *before* it fires, so a rejected expire is
+    re-read and a completed one raises the money alarm: the charge landed on a row
+    nobody will ever link, and the refund is manual.
 
     The caller guarantees eligibility: ONLINE plan, a
     ``stripe_checkout_session_id``, and no ``stripe_subscription_id``.

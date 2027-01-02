@@ -379,9 +379,10 @@ def record_subscription_checkout_while_terminal(
     went terminal (immediate cancel, ban, refund auto-cancel). The handler
     refuses to link the resulting Stripe Subscription — a terminal row stays
     frozen, and linking would grant a membership nobody is entitled to — and
-    instead cancels it on Stripe after commit. The Stripe side therefore stops
-    billing, but the first invoice has already been charged and no local ledger
-    row exists for it, so the refund has to be issued by hand.
+    instead cancels it on Stripe after commit. If that cancel fails, the nightly
+    reconcile sends it again for 30 days. The first invoice has already been
+    charged and no local ledger row exists for it, so the refund has to be issued
+    by hand.
 
     Args:
         subscription_id: The local :class:`MembershipSubscription` pk.

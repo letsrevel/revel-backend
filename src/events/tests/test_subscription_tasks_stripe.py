@@ -230,6 +230,7 @@ class TestReconcileStripeSubscriptions:
             "errors": 0,
             "stale_pending_cleared": 0,
             "ledger_backfilled": 0,
+            "unlinked_cancelled": 0,
         }
         sub.refresh_from_db()
         assert sub.status == MembershipSubscription.SubscriptionStatus.ACTIVE
@@ -260,6 +261,7 @@ class TestReconcileStripeSubscriptions:
             "errors": 0,
             "stale_pending_cleared": 0,
             "ledger_backfilled": 0,
+            "unlinked_cancelled": 0,
         }
 
     def _terminal_row_payload(self, stripe_status: str) -> dict[str, t.Any]:
@@ -396,6 +398,7 @@ class TestReconcileStripeSubscriptions:
             "errors": 0,
             "stale_pending_cleared": 0,
             "ledger_backfilled": 0,
+            "unlinked_cancelled": 0,
         }
 
     def test_stale_pending_checkout_is_cleared(

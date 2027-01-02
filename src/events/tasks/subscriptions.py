@@ -476,6 +476,7 @@ class SubscriptionReconcileCounters(t.TypedDict):
     errors: int
     stale_pending_cleared: int
     ledger_backfilled: int
+    unlinked_cancelled: int
 
 
 def _sweep_stale_pending_checkouts(now: "datetime.datetime") -> int:
@@ -551,6 +552,86 @@ def _sweep_stale_pending_checkouts(now: "datetime.datetime") -> int:
     return cleared
 
 
+def _cancel_live_unlinked_subscriptions(now: "datetime.datetime", counters: SubscriptionReconcileCounters) -> None:
+    """Send the cancel again for a subscription that was paid after its local row ended (#2169).
+
+    ``checkout.session.completed`` refuses to link that subscription to the ended row and
+    tries one cancel. The row keeps its Checkout Session id, so Stripe can name the
+    subscription here, and the row needs no link. No Stripe call holds a row lock.
+
+    A subscription is cancelled only if the metadata of the session and of the subscription
+    both name this row, and no local row is linked to it. The webhook can link it only to the
+    row that the metadata names, and it never links an ended row, so a link cannot appear
+    between the check and the cancel.
+
+    Args:
+        now: The start time of the run.
+        counters: The counters of the run; ``missing``, ``errors`` and ``unlinked_cancelled`` change.
+    """
+    import stripe as stripe_sdk
+
+    from events.service.stripe_webhook_subscriptions import cancel_unlinked_stripe_subscription
+    from events.service.subscription.stripe.payloads import stripe_account_kwargs
+
+    ended_ids = list(
+        MembershipSubscription.objects.filter(
+            plan__payment_method=MembershipSubscriptionPlan.PaymentMethod.ONLINE,
+            status__in=MembershipSubscription.TERMINAL_STATUSES,
+            updated_at__gte=now - datetime.timedelta(days=30),
+        )
+        .filter(models.Q(stripe_subscription_id="") | models.Q(stripe_subscription_id__isnull=True))
+        .exclude(stripe_checkout_session_id="")
+        .values_list("id", flat=True)
+    )
+    for sub_id in ended_ids:
+        sub = MembershipSubscription.objects.select_related("organization").filter(pk=sub_id).first()
+        if sub is None or not sub.is_terminal or sub.stripe_subscription_id or not sub.stripe_checkout_session_id:
+            continue
+        try:
+            session = stripe_sdk.checkout.Session.retrieve(
+                sub.stripe_checkout_session_id,
+                expand=["subscription"],
+                **stripe_account_kwargs(sub.organization),
+            )
+        except stripe_sdk.error.InvalidRequestError:
+            counters["missing"] += 1
+            logger.warning(
+                "subscription_reconcile_session_missing",
+                subscription_id=str(sub_id),
+                stripe_checkout_session_id=sub.stripe_checkout_session_id,
+            )
+            continue
+        except stripe_sdk.error.StripeError:
+            counters["errors"] += 1
+            logger.exception(
+                "subscription_reconcile_session_retrieve_failed",
+                subscription_id=str(sub_id),
+                stripe_checkout_session_id=sub.stripe_checkout_session_id,
+            )
+            continue
+
+        stripe_sub = session.get("subscription")
+        if not stripe_sub or stripe_sub.get("status") in _STRIPE_CLOSED_STATUSES:
+            continue  # never paid, or already closed: nothing can bill
+        stripe_sub_id = stripe_sub["id"]
+        owners = {(obj.get("metadata") or {}).get("membership_subscription_id") for obj in (session, stripe_sub)}
+        if (
+            owners != {str(sub.pk)}
+            or MembershipSubscription.objects.filter(stripe_subscription_id=stripe_sub_id).exists()
+        ):
+            logger.warning(
+                "subscription_reconcile_unlinked_not_owned",
+                subscription_id=str(sub_id),
+                stripe_checkout_session_id=sub.stripe_checkout_session_id,
+                stripe_subscription_id=stripe_sub_id,
+            )
+            continue
+        if cancel_unlinked_stripe_subscription(sub, stripe_sub_id, reason="reconcile_unlinked"):
+            counters["unlinked_cancelled"] += 1
+        else:
+            counters["errors"] += 1
+
+
 @shared_task(name="events.reconcile_stripe_subscriptions")
 def reconcile_stripe_subscriptions() -> SubscriptionReconcileCounters:
     """Nightly drift repair: re-observe Stripe state for ONLINE subscriptions.
@@ -573,7 +654,7 @@ def reconcile_stripe_subscriptions() -> SubscriptionReconcileCounters:
     happens OUTSIDE the per-row transaction; only the sync holds the row lock
     (see #458 for why no ``.iterator()`` + per-row commits).
 
-    Two additional repairs ride along:
+    Three additional repairs ride along:
 
     - **Stale-PENDING sweep**: an abandoned ONLINE checkout leaves a PENDING
       row (no ``stripe_subscription_id``) that holds a ``max_subscriptions``
@@ -590,6 +671,9 @@ def reconcile_stripe_subscriptions() -> SubscriptionReconcileCounters:
       Stripe's retry window), record it — revenue and the platform-fee/VAT
       decomposition feed fee invoicing and referral payouts. Known invoice
       ids are skipped so a REFUNDED ledger row is never resurrected.
+    - **Unlinked cancel**: a checkout paid after its row ended leaves a Stripe
+      Subscription that no row links to. Its cancel is sent again here (see
+      :func:`_cancel_live_unlinked_subscriptions`).
     """
     import stripe as stripe_sdk
 
@@ -603,7 +687,9 @@ def reconcile_stripe_subscriptions() -> SubscriptionReconcileCounters:
         "errors": 0,
         "stale_pending_cleared": _sweep_stale_pending_checkouts(now),
         "ledger_backfilled": 0,
+        "unlinked_cancelled": 0,
     }
+    _cancel_live_unlinked_subscriptions(now, counters)
 
     candidate_ids = list(
         MembershipSubscription.objects.filter(
