@@ -13,7 +13,8 @@ class CommonConfig(AppConfig):
         Called once Django is fully loaded.
         """
         # Import and initialize observability
-        from common.observability import init_profiling, init_tracing
+        from common.observability.profiling import init_profiling
+        from common.observability.tracing import init_tracing
 
         init_tracing()
         init_profiling()

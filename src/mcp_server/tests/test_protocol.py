@@ -1,5 +1,6 @@
 """JSON-RPC protocol behaviour of ``POST /mcp``."""
 
+import io
 import json
 import typing as t
 
@@ -215,3 +216,24 @@ def test_other_origin_is_403_and_the_tool_does_not_run(
     assert calls == []
     refused = [e for e in logs if e["event"] == "mcp_origin_refused"]
     assert refused == [{"event": "mcp_origin_refused", "origin": "https://evil.example", "log_level": "warning"}]
+
+
+def test_internal_error_log_line_holds_no_exception_text(
+    mcp: McpClient, monkeypatch: pytest.MonkeyPatch, rendered_log: io.StringIO
+) -> None:
+    typed = "TYPEDSENTINEL"
+
+    def failing_ping(*args: t.Any, **kwargs: t.Any) -> t.Any:
+        raise ValueError(typed)
+
+    monkeypatch.setitem(views.METHODS, "ping", failing_ping)
+
+    mcp.raw({"jsonrpc": "2.0", "id": 1, "method": "ping"})
+
+    [line] = [
+        line for line in map(json.loads, rendered_log.getvalue().splitlines()) if line["event"] == "mcp_internal_error"
+    ]
+    assert typed not in rendered_log.getvalue()
+    assert line["method"] == "ping"
+    assert line["error"] == "ValueError"
+    assert "failing_ping" in line["exception"]

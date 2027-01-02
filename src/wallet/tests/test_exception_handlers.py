@@ -4,6 +4,7 @@ Covers both the handler table itself (status, body, log) and the wiring from
 :meth:`wallet.apps.WalletConfig.ready` — a handler nobody registers is dead code.
 """
 
+import io
 import json
 import typing as t
 from unittest.mock import patch
@@ -52,10 +53,16 @@ def test_handler_does_not_leak_the_exception_message(exc_type: type[Exception]) 
 @pytest.mark.parametrize("exc_type", WALLET_ERRORS)
 def test_handler_logs_the_failure_with_traceback(exc_type: type[Exception]) -> None:
     """The 503 must stay diagnosable in Loki (the cert-permissions incident)."""
-    exc = exc_type("Certificate not found: /app/certs/pass.pem")
 
+    def _load_certificate() -> None:
+        raise error
+
+    error = exc_type("Certificate not found: /app/certs/pass.pem")
     with capture_logs() as logs:
-        HANDLERS[exc_type](RequestFactory().get("/wallet/apple"), exc)
+        try:
+            _load_certificate()
+        except exc_type as exc:
+            HANDLERS[exc_type](RequestFactory().get("/wallet/apple"), exc)
 
     assert len(logs) == 1
     entry = logs[0]
@@ -63,7 +70,10 @@ def test_handler_logs_the_failure_with_traceback(exc_type: type[Exception]) -> N
     assert entry["log_level"] == "error"
     assert entry["exception_type"] == exc_type.__name__
     assert entry["path"] == "/wallet/apple"
-    assert entry["exc_info"] is exc
+    assert entry["error"] == exc_type.__name__
+    assert "in _load_certificate" in entry["exception"]
+    assert entry["exception"].endswith(exc_type.__name__)
+    assert "/app/certs" not in str(entry)
 
 
 def test_every_wallet_error_is_registered_on_the_api() -> None:
@@ -149,3 +159,14 @@ def test_not_configured_503_carries_no_code(
 
     assert response.status_code == 503
     assert "code" not in response.json()
+
+
+def test_handler_log_line_holds_no_typed_value(rendered_log: io.StringIO) -> None:
+    request = RequestFactory().get("/claim-invitation/TYPEDSENTINEL")
+
+    HANDLERS[ApplePassSignerError](request, ApplePassSignerError("TYPEDSENTINEL"))
+
+    line = json.loads(rendered_log.getvalue())
+    assert "TYPEDSENTINEL" not in rendered_log.getvalue()
+    assert line["path"] == "/claim-invitation/REDACTED"
+    assert line["error"] == "ApplePassSignerError"

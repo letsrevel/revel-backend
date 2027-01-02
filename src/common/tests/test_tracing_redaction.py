@@ -11,6 +11,7 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
 from common.observability import tracing
+from common.tests.instrumentation import instrumented
 
 
 @pytest.fixture
@@ -19,11 +20,8 @@ def span_exporter() -> t.Iterator[InMemorySpanExporter]:
     exporter = InMemorySpanExporter()
     provider = TracerProvider()
     provider.add_span_processor(SimpleSpanProcessor(exporter))
-    DjangoInstrumentor().instrument(tracer_provider=provider, request_hook=tracing.redact_request_span)
-    try:
+    with instrumented(DjangoInstrumentor(), provider, request_hook=tracing.redact_request_span):
         yield exporter
-    finally:
-        DjangoInstrumentor().uninstrument()
 
 
 def _exported_values(exporter: InMemorySpanExporter) -> list[str]:
@@ -65,6 +63,21 @@ def test_non_credential_query_is_left_untouched(span_exporter: InMemorySpanExpor
         ("/p?code=a&state=b", "/p?code=REDACTED&state=REDACTED"),
         ("/p?access_token=a&x=1", "/p?access_token=REDACTED&x=1"),
         ("/p?x=1", "/p?x=1"),
+        ("/api/events/?search=Jane+Doe&page=2", "/api/events/?search=REDACTED&page=2"),
+        (
+            "/api/organization-admin/o/user-lookup?email=a%40b.com",
+            "/api/organization-admin/o/user-lookup?email=REDACTED",
+        ),
+        ("/admin/events/event/?q=Jane&o=1", "/admin/events/event/?q=REDACTED&o=1"),
+        (
+            "/admin/events/event/1/change/?_changelist_filters=q%3DJane%2BDoe",
+            "/admin/events/event/1/change/?_changelist_filters=REDACTED",
+        ),
+        ("/admin/autocomplete/?term=Jane&app_label=events", "/admin/autocomplete/?term=REDACTED&app_label=events"),
+        (
+            "/api/auth/oidc/google/start?return_url=%2Fx%3Ftoken%3Dabc&return_host=h",
+            "/api/auth/oidc/google/start?return_url=REDACTED&return_host=h",
+        ),
         ("/p", "/p"),
         ("/p?to%6Ben=abc", "/p?to%6Ben=REDACTED"),  # percent-encoded name
         ("/p?token", "/p?token"),  # no value, nothing to leak
@@ -84,6 +97,8 @@ def test_non_credential_query_is_left_untouched(span_exporter: InMemorySpanExpor
         ("/api/organization-admin/org/tokens", "/api/organization-admin/org/tokens"),
         ("/api/member-register-invites/abc", "/api/member-register-invites/REDACTED"),
         ("/api/member-register-invites/abc/claim", "/api/member-register-invites/REDACTED/claim"),
+        ("/api/referral/invitations/abc", "/api/referral/invitations/REDACTED"),
+        ("/register?referral_invite=abc&x=1", "/register?referral_invite=REDACTED&x=1"),
         # The guest route has no login: the reservation id is the credential there, and only there.
         (
             "/api/events/reservations/abc/checkout-session/public",
@@ -113,6 +128,7 @@ def test_path_secret_is_redacted_from_exported_spans(span_exporter: InMemorySpan
 @override_settings(FEATURE_OBSERVABILITY=True)
 def test_init_tracing_wires_the_redaction_hook() -> None:
     with (
+        mock.patch.object(tracing, "redact_span_exception_text"),
         mock.patch.object(tracing, "DjangoInstrumentor") as django_instrumentor,
         mock.patch.object(tracing, "CeleryInstrumentor"),
         mock.patch.object(tracing, "PsycopgInstrumentor"),

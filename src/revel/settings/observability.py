@@ -14,6 +14,8 @@ import typing as t
 import structlog
 from decouple import config
 
+from common.observability.log_redaction import redact_failure_text
+
 from .base import DEBUG, DEPLOYMENT_ENVIRONMENT, VERSION
 
 # Observability toggle (FEATURE_OBSERVABILITY) lives in features.py, which is imported
@@ -189,6 +191,7 @@ FOREIGN_PRE_CHAIN = [
     structlog.contextvars.merge_contextvars,
     structlog.stdlib.add_log_level,
     structlog.processors.TimeStamper(fmt="iso"),
+    redact_failure_text,  # before format_exc_info: Django and Celery lines hold no exception text
     structlog.processors.format_exc_info,
     add_app_context,
     scrub_pii,
@@ -234,6 +237,7 @@ LOGGING = {
             "()": structlog.stdlib.ProcessorFormatter,
             "processor": structlog.processors.JSONRenderer(),
             "foreign_pre_chain": FOREIGN_PRE_CHAIN,
+            "pass_foreign_args": True,  # redact_failure_text formats some messages again, then drops them
         },
     },
     "handlers": LOGGING_HANDLERS,

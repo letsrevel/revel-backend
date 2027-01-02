@@ -25,6 +25,8 @@ from django.utils.translation import gettext_lazy as _
 from ninja.responses import Response
 
 from common.exception_handlers import ExceptionHandler, register_handlers
+from common.exception_logging import error_summary, traceback_without_text
+from common.observability.tracing import redact_url_value
 from wallet.apple.generator import ApplePassGeneratorError
 from wallet.apple.signer import ApplePassSignerError
 from wallet.google.signer import GooglePassSignerError
@@ -44,17 +46,18 @@ def handle_pass_unavailable(request: HttpRequest, exc: Exception | t.Type[Except
 
     Args:
         request: The current HTTP request.
-        exc: The raised wallet error (its message stays in the logs only).
+        exc: The raised wallet error (neither the response nor the log holds its message).
 
     Returns:
         Response: A 503 response shaped like ``WalletPassErrorSchema``.
     """
+    error = t.cast(Exception, exc)
     logger.error(
         "wallet_pass_unavailable",
-        exc_info=exc,
-        path=request.path,
-        exception_type=type(exc).__name__,
-        exception_message=str(exc),
+        error=error_summary(error),
+        exception=traceback_without_text(error),
+        path=redact_url_value(request.path),
+        exception_type=type(error).__name__,
     )
     return Response(
         status=503,

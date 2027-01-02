@@ -107,8 +107,9 @@ Revel uses **structlog** with JSON output, optimized for Loki ingestion.
 - **PII scrubbing**: Automatic redaction of passwords, card numbers, and SSNs. Email-shaped text is replaced with `[EMAIL]` in every string value (any field name, nested dicts and lists, event text and exception text). The mask also covers a URL-encoded or full-width at sign, encoded dots, double encoding, a domain without a dot and an IP address in brackets. This is a safety net with known limits: `=`, `/` and `?` end a local part, because they are URL syntax, and a quoted local part (`"a b"@x.com`) is not masked. A `name@host` text such as a Celery worker name is masked too. Do not put addresses into log calls: log lines name an account by id (`user_id`).
 - **Failure logs**: Write `error=error_summary(exc)` and, when a traceback helps, `exception=traceback_without_text(exc)` (`common/exception_logging.py`). The first gives the type name and the error codes (Stripe code, parameter, HTTP or SMTP status, request id). The second gives the frames and types without the exception text. Keep these two field names: Alloy ships only the fields that it lists, and `error_type` is not one of them. `exc_info` and `logger.exception` print the exception text. A database error also gives its SQLSTATE and, when available, the constraint, table and column.
 - **Unhandled errors**: The `unhandled_exception` log of the API handler and of the request middleware follows this rule. The API handler also logs the request headers, query, form and JSON body, and hides the values of the keys in `SENSITIVE_KEYS` (`api/exception_handlers.py`): credentials, personal data and private typed text. Add a key there when a new request field holds one of these. The keys are exact. Published organizer text such as a name or a description stays. Alloy does not ship these request fields, so they are only in the container output.
+- **Library failure lines**: Django (`django.request`, `django.security.*`, and `django.db.backends.base` for a failed `on_commit(robust=True)` callback) and Celery (`celery.app.trace`, and the Celery warning for a failure outside the task body) write their own failure lines. The processor `redact_failure_text` (`common/observability/log_redaction.py`) replaces the exception text in the message with the type and the codes, and passes the path of a `django.request` line through `redact_url_value`. A line with a traceback also gets the same two fields. Celery retry and expected-failure lines have no traceback. The level and the task name and id stay. If the processor cannot redact a line, the event is `log_redaction_failed`, with the same level and logger. Another library logger that writes exception text needs its name in this processor.
 - **Paths**: The request context, the handlers in `api/exception_handlers.py` and the request middleware log the path through `redact_url_value` (`common/observability/tracing.py`), which hides token segments. Add a new token route to `_SECRET_PATH_SEGMENT`.
-- **Async logging**: `QueueHandler` for non-blocking log emission (~50-100x faster than synchronous)
+- **Log output**: The handlers write JSON directly to the console (and to `revel.log` when `DEBUG` is on). Alloy reads the container output.
 - **Automatic context enrichment**: Every log event includes contextual fields from middleware
 
 ### Enriched Fields
@@ -178,6 +179,16 @@ OpenTelemetry provides end-to-end tracing across Django requests, Celery tasks, 
 | Production | 10% | Balance between visibility and overhead |
 
 Traces are exported via OTLP protocol to Tempo.
+
+### Text in Spans
+
+A span follows the failure log rule. `init_tracing` calls `redact_span_exception_text` (`common/observability/tracing.py`). It changes the SDK `Span` so that:
+
+- an exception event holds the type, the error codes (for a database error: SQLSTATE, constraint, table, column) and the stack frames, but not the exception text;
+- a status description is the same summary, or empty;
+- the Celery attribute `celery.retry.reason` is the type name only.
+
+The URL attributes of the server span go through `redact_url_value`. It masks the values of the query parameters in `REDACTED_QUERY_PARAMS`: credentials and typed text. Add a new parameter there when it holds one of these. Do not put typed text into a span attribute or event yourself.
 
 ---
 

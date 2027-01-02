@@ -5,8 +5,8 @@ one-line settings edit:
 
 1. **#480 — every 500 keeps its traceback.** Django logs unhandled exceptions in
    admin / non-API views to the stdlib ``django.request`` logger with ``exc_info``.
-   Our ``json`` formatter (a structlog ``ProcessorFormatter`` with ``format_exc_info``
-   in its ``foreign_pre_chain``) must serialize that traceback into the JSON line so it
+   Our ``json`` formatter (a structlog ``ProcessorFormatter`` with a redaction step
+   in its ``foreign_pre_chain``) must serialize that traceback, without the exception text, into the JSON line so it
    reaches Loki. Without an error tracker (Sentry/GlitchTip — deliberately not added;
    Loki + Grafana alerting is the chosen sink), this rendering is the *only* thing that
    makes production 500s debuggable.
@@ -34,14 +34,14 @@ from revel.settings.observability import FOREIGN_PRE_CHAIN, STRUCTLOG_PROCESSORS
 def _build_json_formatter() -> logging.Formatter:
     """Instantiate the real ``json`` formatter from the configured LOGGING dict.
 
-    Uses the exact ``processor`` + ``foreign_pre_chain`` from settings rather than a
+    Uses the exact arguments from settings rather than a
     hand-rolled copy, so the test fails if either is changed in a way that drops
     traceback rendering.
     """
     logging_config = t.cast(dict[str, t.Any], settings.LOGGING)
     spec = logging_config["formatters"]["json"]
     factory = t.cast(t.Callable[..., logging.Formatter], spec["()"])
-    return factory(processor=spec["processor"], foreign_pre_chain=spec["foreign_pre_chain"])
+    return factory(**{key: value for key, value in spec.items() if key != "()"})
 
 
 def test_django_request_error_with_exc_info_renders_traceback() -> None:
@@ -50,9 +50,10 @@ def test_django_request_error_with_exc_info_renders_traceback() -> None:
     Mirrors what Django's ``log_response`` emits for an unhandled admin/non-API 500.
     """
     formatter = _build_json_formatter()
+    typed = "boom in admin delete"
 
     try:
-        raise ValueError("boom in admin delete")
+        raise ValueError(typed)
     except ValueError:
         record = logging.LogRecord(
             name="django.request",
@@ -71,7 +72,7 @@ def test_django_request_error_with_exc_info_renders_traceback() -> None:
     # just the human message — this is the exact guarantee #420/#484 introduced.
     assert "exception" in payload, f"no traceback field in rendered log line: {payload}"
     assert "ValueError" in payload["exception"]
-    assert "boom in admin delete" in payload["exception"]
+    assert "boom in admin delete" not in rendered
     assert payload["event"] == "Internal Server Error: /admin/accounts/reveluser/"
 
 
@@ -312,7 +313,7 @@ def test_scrub_pii_still_redacts_sensitive_keys() -> None:
 
 
 def test_scrub_pii_runs_after_format_exc_info_in_both_chains() -> None:
-    """The exception text is rendered first, so scrub_pii sees (and masks) it."""
+    """Any exception text is rendered first, so scrub_pii sees (and masks) it."""
     for chain in (STRUCTLOG_PROCESSORS, FOREIGN_PRE_CHAIN):
         names = [getattr(p, "__name__", type(p).__name__) for p in chain]
         assert names.index("ExceptionRenderer") < names.index("scrub_pii")

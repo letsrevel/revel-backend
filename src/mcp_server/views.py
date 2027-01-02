@@ -14,6 +14,7 @@ from django.http import HttpRequest, HttpResponse, HttpResponseNotFound, JsonRes
 from django.views.decorators.csrf import csrf_exempt
 
 from common.authentication import OAuthPrincipal
+from common.exception_logging import error_summary, traceback_without_text
 from common.throttling import McpIPThrottle, McpUserThrottle
 from mcp_server import auth, tools
 from oauth.utils import oauth_provider_enabled
@@ -159,8 +160,10 @@ def _handle(request: HttpRequest, message: t.Any, principal: OAuthPrincipal) -> 
         return JsonResponse(payload, json_dumps_params={"separators": (",", ":")})
     except RpcError as exc:
         return JsonResponse(_error(msg_id, exc.code, exc.message))
-    except Exception:
-        logger.exception("mcp_internal_error", method=method)
+    except Exception as exc:
+        logger.error(
+            "mcp_internal_error", method=method, error=error_summary(exc), exception=traceback_without_text(exc)
+        )
         return JsonResponse(_error(msg_id, INTERNAL_ERROR, "Internal error"))
 
 
