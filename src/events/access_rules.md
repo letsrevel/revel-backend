@@ -60,6 +60,7 @@ An invitation, or an invitation link, lets the person take part in a private eve
     - The person must have no ticket for the event.
     - It does not work for a ticket with a seat, for a group ticket, at the box office or for a series pass.
     - The capacity of a standing area still counts.
+    - A guest needs an invitation link with this permission. With a personal invitation only, the person must log in or create an account first.
 
 An invitation never changes a ban or the name check.
 

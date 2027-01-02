@@ -1,6 +1,5 @@
 """Guest user service layer for events."""
 
-import contextlib
 import typing as t
 from uuid import UUID
 
@@ -21,6 +20,7 @@ from events.exceptions import GuestAccountExistsError, GuestCartTooLargeError, G
 from events.models.checkbox import CheckboxAnswer
 from events.schema.checkbox import CheckboxAnswerInput
 from events.service import checkbox_service, guest_checkbox_service, guest_pronouns
+from events.service.capacity_waiver import link_waives_capacity
 from events.service.event_manager import (
     EventManager,
     StoredAnswers,
@@ -249,8 +249,11 @@ def handle_guest_rsvp(
     A person who said yes can always change to no or maybe, also when the rules refuse everyone else. The caller
     is anonymous, so the answer must not show who said yes: a refused "no" or "maybe" gets the same response as an
     accepted one, but nothing is saved and no email goes out. The invitation link is claimed only when the rules
-    accept the answer, for every address: the email to a person who said yes does not need it. With guest
-    questionnaires on, the claim is only tried here, and the click on the email link makes it (#2118).
+    accept the answer, for every address: the email to a person who said yes does not need it. The claim is only
+    tried here, and the click on the email link makes it.
+
+    On a full event a "yes" passes only when the invitation link of the request may exceed capacity. The click
+    also takes a personal invitation.
 
     Returns:
         Response with confirmation message
@@ -288,12 +291,16 @@ def handle_guest_rsvp(
                     stored = StoredAnswers.IGNORE
                 else:
                     stored = StoredAnswers.DEFER if says_yes else StoredAnswers.READ
-                manager = EventManager(user, event, stored_answers=stored)
+                manager = EventManager(
+                    user,
+                    event,
+                    stored_answers=stored,
+                    personal_capacity_waiver=link_waives_capacity(event, event_token),
+                )
                 manager.check_eligibility(raise_on_false=True, skip_availability=not says_yes)
-                if event.accept_guest_questionnaires:
-                    # The click claims the link. Its use must not show what is stored for the address.
-                    transaction.set_rollback(True)
-                    carried_link = event_token.pk if event_token is not None else None
+                # The click claims the link. So the use of the link depends only on confirmed addresses.
+                transaction.set_rollback(True)
+                carried_link = event_token.pk if event_token is not None else None
             if says_yes:  # also for a repeated "yes": the answer must not show who said yes
                 scope = checkbox_service.CheckboxScope.for_event(event)
                 entries = checkbox_service.check_answers([checkbox_service.AnsweredList(checkbox_answers, [scope])])
@@ -411,7 +418,8 @@ def handle_guest_ticket_checkout(
         billing_info: Optional buyer billing info for attendee invoicing.
         guest_session: Resolved guest-hold session id (seat holds are owned by it).
         event_token: Invitation link carried by the request, claimed for the guest
-            before eligibility and tier access are checked (see :func:`claim_invitation_link`).
+            before eligibility and tier access are checked (see :func:`claim_invitation_link`). A cart that gets the
+            email only tries the claim, and the click makes it.
         attribution: Sanitised campaign tags (#922). Stamped on the tickets now
             (ONLINE) or carried in the confirmation token until they are created.
         checkbox_answers: Answers to the boxes of the event (#2071); those of a tier are on its ``CartGroup``.
@@ -431,7 +439,8 @@ def handle_guest_ticket_checkout(
     A refused checkout saves nothing: no guest account, no invitation, no link use. Every cart runs the checks of
     ``create_batch`` here. For a cart that is not online or that confirms first, the tickets the address already
     holds and its earlier uses of the code do not count here, because the caller is anonymous;
-    :func:`confirm_guest_action` counts them.
+    :func:`confirm_guest_action` counts them. On a full event or a sold out tier, only an invitation link in the
+    request can give the extra ticket. The confirmation also takes a personal invitation.
 
     Raises:
         HttpError: If event doesn't allow guest access, the event is RSVP-only (400), it does not
@@ -531,7 +540,7 @@ def _check_out_as_guest(
     Its own atomic block: an ``HttpError`` becomes a response inside the view, so the request transaction
     commits. The block rolls back, and a refused checkout keeps no guest, no invitation and no link use.
 
-    ``defers``: the click checks the questionnaire rules and claims the link, so nothing is reserved here (#2118).
+    ``defers``: the click checks the questionnaire rules, so nothing is reserved here (#2118).
     ``stores_cart``: the cart and the billing data wait in ``guest_cart_store``, not in the emailed link.
 
     Other args, returns and raises: see :func:`handle_guest_ticket_checkout`.
@@ -548,16 +557,23 @@ def _check_out_as_guest(
     # into an account-creation side channel / existence oracle.
     user = get_or_create_guest_user(email, first_name, last_name, pronouns)
     own_pronouns = guest_pronouns.for_own_ticket(groups, pronouns, f"{first_name} {last_name}")
-    # A cart that defers only tries the claim: the click makes it, after the questionnaire check. The block then rolls
-    # back with the signal, so the notice of the invitation is dropped too.
+    # A cart that gets the email only tries the claim: the click makes it. The block then rolls back with the signal,
+    # so the notice of the invitation is dropped too. A cart that reserves now keeps its claim.
     try:
-        with transaction.atomic() if defers else contextlib.nullcontext():
+        with transaction.atomic():
             claim_invitation_link(user, event, event_token)
 
             # Check eligibility (before validating PWYC/discount to prevent information leakage). The answer does not
             # depend on the stored questionnaire answers. A cart that defers checks them at the click on the email
             # link. A cart without that step counts as not answered.
-            manager = EventManager(user, event, stored_answers=StoredAnswers.DEFER if defers else StoredAnswers.IGNORE)
+            # Only the link of the request lifts the event maximum and the tier quantity, for every address.
+            link_waives = link_waives_capacity(event, event_token)
+            manager = EventManager(
+                user,
+                event,
+                stored_answers=StoredAnswers.DEFER if defers else StoredAnswers.IGNORE,
+                personal_capacity_waiver=link_waives,
+            )
             manager.check_eligibility(raise_on_false=True)
 
             # Enforce each tier's purchasable_by rule HERE, so it answers before the discount
@@ -605,6 +621,7 @@ def _check_out_as_guest(
                 attribution=attribution,
                 unconfirmed_guest=True,
                 confirms_first=defers,
+                personal_capacity_waiver=link_waives,
                 checkbox_answers=checkbox_answers,
                 note=note,
                 guest_pronouns=own_pronouns,
@@ -622,7 +639,7 @@ def _check_out_as_guest(
             checkbox_answers=signal.checkbox_answers,
             note=note,
             pronouns=own_pronouns,
-            event_token_id=event_token.pk if defers and event_token is not None else None,
+            event_token_id=event_token.pk if event_token is not None else None,
             stores_cart=stores_cart,
             billing_info=billing_info,
         )

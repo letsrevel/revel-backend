@@ -219,6 +219,7 @@ class BatchTicketContext:
         attribution: TicketAttribution | None = None,
         unconfirmed_guest: bool = False,
         confirms_first: bool = False,
+        personal_capacity_waiver: bool = True,
         reservation_id: UUID | None = None,
         checkbox_answers: list[CheckboxAnswerInput] | None = None,
         confirmed_answers: "ConfirmedAnswers | None" = None,
@@ -256,6 +257,8 @@ class BatchTicketContext:
                 method (#2118). ``create_batch`` then only checks the cart and always raises
                 ``GuestEmailConfirmationRequired``. Set it when the eligibility check ran with
                 ``StoredAnswers.DEFER``: such a cart must never reserve in the request.
+            personal_capacity_waiver: Whether "may exceed capacity" of the buyer's stored invitation counts. An
+                anonymous guest request passes ``capacity_waiver.link_waives_capacity``.
             reservation_id: The id for the reservation of an online cart. None: a random one.
             checkbox_answers: The buyer's answers to the boxes of the event (#2071). The answers to the boxes
                 of a tier are on its ``CartGroup``.
@@ -297,6 +300,7 @@ class BatchTicketContext:
             raise TypeError("confirms_first needs unconfirmed_guest")
         self.unconfirmed_guest = unconfirmed_guest
         self.confirms_first = confirms_first
+        self.personal_capacity_waiver = personal_capacity_waiver
         self.reservation_id = reservation_id
         self.checkbox_answers = checkbox_answers or []
         self.confirmed_answers = confirmed_answers

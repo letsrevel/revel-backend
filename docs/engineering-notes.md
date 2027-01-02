@@ -689,10 +689,10 @@ A guest can answer the admission questionnaires of an event without an account w
   link of the request. The email adds it as `?et=` while it is valid, when the email is made (plain text, no foreign key: staff can delete the link at any moment). It is a secret: the stored link is in no
   API response, export, log or notification context, and the delete link removes it too. Only the answer of the confirmation
   has the token of the request (`event_token`), in a success and in some refusals.
-- **A guest RSVP or checkout on such an event only tries the claim of the link** in an `atomic()` block that it rolls back
+- **A guest RSVP or checkout that gets the email only tries the claim of the link**, on every event, in an `atomic()` block that it rolls back
   (a manual savepoint would keep the queued notice). The
-  emailed token carries the link and the click claims it. So a refused click costs no use, and the use count does not
-  depend on what is stored for an address. The click checks again that the guest can see the event and the tiers. With the setting off, the request claims the link, as before.
+  emailed token carries the link and the click claims it. So a refused click costs no use, and a request
+  that nobody confirms costs none either. The click checks again that the guest can see the event and the tiers. A click takes a use only when the link gives the person something new (`_merge_into_existing`), and the first such click gets the last use. A paid online cart that reserves in the request claims the link there. A token without a link (from before this rule) finds the invitation that its request stored.
 - **An online cart that needs a questionnaire confirms first.** The request checks the cart and reserves nothing. The
   click reserves, and the page then calls the checkout-session route, only when `requires_payment` is true. For a zero
   total, the click issues the tickets and there is no reservation.

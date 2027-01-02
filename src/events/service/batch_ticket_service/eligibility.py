@@ -506,7 +506,7 @@ class PurchaseEligibilityMixin(BatchTicketContext):
             return False
         if groups[0].items[0].day_member is not None:
             return False
-        if not has_capacity_waiver(self.event, self.user):
+        if not self.personal_capacity_waiver or not has_capacity_waiver(self.event, self.user):
             return False
         return not (count_held and self.get_user_ticket_count() > 0)
 

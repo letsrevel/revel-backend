@@ -28,6 +28,13 @@ Release authors: a release that the previous release's code cannot run against n
   - It has `error` (the type and the codes) and `exception` (the frames) in place of the `traceback` and `exception_message` fields.
   - A database error adds its SQLSTATE and, when available, the constraint, table and column, in this log and in other failure logs.
   - More request keys are hidden, and the `path` field of the request and error logs shows `REDACTED` in place of a token segment.
+- On a full event or a sold-out ticket type, a guest needs an invitation link that may exceed capacity to say "yes" or to get a ticket.
+  - A person with a personal invitation logs in or creates an account first.
+- A guest RSVP or order that is confirmed by email uses the invitation link at the click in the email, not at the request.
+  - A click takes a use of the link only when the link gives the person something new.
+  - The first such click gets the last use.
+  - A link that ends before the click no longer counts.
+  - A paid online order that reserves at once still uses the link at the request.
 
 ### Fixed
 

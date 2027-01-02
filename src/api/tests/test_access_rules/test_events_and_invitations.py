@@ -105,8 +105,8 @@ def test_a03_a_guest_with_the_link_buys_from_the_private_tier(organizer: Organiz
     assert_guest_left_no_trace("gabe@example.com", event)
 
     assert_accepted(guest_buy("gwen@example.com", tier, link=code))
-    assert EventInvitation.objects.filter(event=event, user__email="gwen@example.com").exists()
     assert_accepted(confirm_from_email("gwen@example.com"))
+    assert EventInvitation.objects.filter(event=event, user__email="gwen@example.com").exists()
     assert_active_tickets("gwen@example.com", event)
 
 
