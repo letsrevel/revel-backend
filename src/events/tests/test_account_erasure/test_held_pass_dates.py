@@ -11,6 +11,7 @@ from django.utils import timezone
 from accounts.models import RevelUser
 from events.models import Event, HeldSeriesPass, SeriesPassTierLink, Ticket
 from events.service import kept_holdings_cleanup as cleanup
+from events.service import ticket_service
 from events.service.event_update_service import delete_event
 from events.service.ticket_tier_deletion_service import delete_ticket_tier
 from events.tests.test_account_erasure.conftest import make_ticket
@@ -320,6 +321,7 @@ def test_a_cancelled_pass_waits_for_its_own_last_ticket(holder: RevelUser, ended
     _run()
     older.refresh_from_db()
     assert _stored(held) == older.end
+    assert _run().failed == 0  # now with the older stored date
     assert _exists(held)
 
     _age(later, timedelta(days=121))
@@ -344,6 +346,32 @@ def test_a_cancelled_pass_keeps_the_end_of_a_deleted_event_that_it_had_a_ticket_
     _delete(later, committed)
 
     assert _stored(held) == later.end
+
+
+@pytest.mark.parametrize("linked", [True, False])
+def test_a_ticket_that_staff_delete_still_counts(
+    holder: RevelUser, ended_event_factory: Factory, committed: Commit, linked: bool
+) -> None:
+    """The admin delete of the last ticket does not make a cancelled pass go early."""
+    older, later = ended_event_factory(UPCOMING), ended_event_factory(UPCOMING)
+    held = _pass(holder, older)
+    if linked:
+        _link(held, later)
+    make_ticket(holder, older, held_pass=held)
+    last = make_ticket(holder, later, held_pass=held)
+    _erase(holder)
+    _cancel(held)
+    _age(older, timedelta(days=200))
+    _age(later, timedelta(days=30))
+    _run()
+
+    with committed():
+        ticket_service.delete_tickets(Ticket.objects.filter(pk=last.pk))
+
+    later.refresh_from_db()
+    assert _stored(held) == later.end
+    _run()
+    assert _exists(held)
 
 
 def test_a_cancelled_pass_without_a_ticket_and_a_date_uses_the_links(

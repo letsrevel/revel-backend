@@ -1490,11 +1490,12 @@ the task on in the admin.
   means: not ended, not cancelled, not the series template; a draft counts. A future event that was cancelled does not hold a pass, but a ticket for it does. A cancelled pass does not wait for upcoming events.
 - The last covered event is read from `SeriesPassTierLink` and from the tickets of the pass. The tickets alone are not
   enough, because they go before the pass. `events.service.held_pass_dates` stores the event end in
-  `HeldSeriesPass.last_covered_end` when a ticket or a link of a pass is removed (erasure, clean-up, delete of an event or a
-  tier). The latest of the live and the stored dates counts. An event that is over counts, cancelled or not.
+  `HeldSeriesPass.last_covered_end` when a ticket or a link of a pass is removed (erasure, clean-up, delete of an event, a
+  tier or, in the admin, a ticket). The latest of the live and the stored dates counts. An event that is over counts, cancelled or not.
   An event that is deleted before its end gives no date.
 - For a cancelled pass, only its own tickets and its stored date count. The series pass can get new links for the other
   holders after the cancellation. The links count only when the cancelled pass has no ticket and no stored date.
+  A cancelled ticket that the erasure removed before its event ended leaves no date.
 - A pass that never covered an event stays. The log `kept_holdings_cleanup_done` counts them (`passes_without_event`).
 - An open refund or dispute does not extend the time. A refund that settles later changes the sale record. Until #2143 is
   built, it makes no credit note.

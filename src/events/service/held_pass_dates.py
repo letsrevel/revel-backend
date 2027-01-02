@@ -7,6 +7,7 @@ When a link or a ticket is removed, its date is stored in ``HeldSeriesPass.last_
 import functools
 import typing as t
 from datetime import datetime
+from uuid import UUID
 
 from django.db import transaction
 from django.db.models import Case, F, Max, OuterRef, Q, QuerySet, Subquery, Value, When
@@ -27,7 +28,8 @@ def with_last_end(passes: QuerySet[HeldSeriesPass]) -> QuerySet[HeldSeriesPass]:
     is known. Its ticket always counts: it holds the pass.
 
     A cancelled pass covers nothing more, but its series pass can get new links for the other holders. So only its
-    tickets and its stored date count, and the links only when it has neither.
+    tickets and its stored date count, and the links only when it has neither. A cancelled ticket that
+    the erasure removed before its event ended leaves no date: the holder had no place at that event.
     """
     links = SeriesPassTierLink.objects.filter(series_pass=OuterRef("series_pass_id")).order_by().values("series_pass")
     tickets = Ticket.objects.filter(held_pass=OuterRef("pk")).order_by().values("held_pass")
@@ -48,9 +50,27 @@ def with_last_end(passes: QuerySet[HeldSeriesPass]) -> QuerySet[HeldSeriesPass]:
 
 def store_ends_of_removed_tickets(tickets: QuerySet[Ticket]) -> None:
     """Store the event ends of ``tickets`` on their passes. Call it before the delete, under the locks of the passes."""
-    ended = tickets.filter(held_pass__isnull=False, event__end__lt=timezone.now())
-    for pass_id, end in list(ended.order_by().values_list("held_pass").annotate(Max("event__end"))):
+    for pass_id, end in _ended(tickets):
         _store(HeldSeriesPass.objects.filter(pk=pass_id), end)
+
+
+def store_ends_of_removed_tickets_after_commit(tickets: QuerySet[Ticket]) -> None:
+    """Like :func:`store_ends_of_removed_tickets`, for a caller that holds no pass locks but tier or ticket locks.
+
+    Call it before the delete. The write waits for the commit, as in :func:`store_end_of_removed_link`.
+    """
+    for pass_id, end in _ended(tickets):
+        on_commit_independent(
+            functools.partial(_store, HeldSeriesPass.objects.filter(pk=pass_id), end),
+            "held_pass_date_store_failed",
+            held_pass_id=str(pass_id),
+        )
+
+
+def _ended(tickets: QuerySet[Ticket]) -> list[tuple[UUID, datetime]]:
+    """The passes of ``tickets`` in pk order, each with the latest event end that is over."""
+    ended = tickets.filter(held_pass__isnull=False, event__end__lt=timezone.now())
+    return list(ended.order_by("held_pass").values_list("held_pass").annotate(Max("event__end")))
 
 
 def store_end_of_removed_link(link: SeriesPassTierLink) -> None:
@@ -63,11 +83,11 @@ def store_end_of_removed_link(link: SeriesPassTierLink) -> None:
     The write waits for the commit, because the delete holds tier and event locks, and a held pass comes before them
     in the lock order.
     """
-    # ponytail: no date is stored when this write fails after the commit (it is logged), when staff point a link to
-    # another event in the admin, or when they delete a ticket by hand that has no link. A pass that loses its only date
-    # that way stays, and each clean-up run counts it (``passes_without_event``). A cancelled pass without a ticket
-    # and a date takes the date of the first link that goes. Upgrade path: a retried task, and receivers for these
-    # two edits.
+    # ponytail: no date is stored when this write fails after the commit (it is logged), or when staff point a link
+    # to another event in the admin. A pass that loses its only date that way stays, and each clean-up run counts it
+    # (``passes_without_event``). A cancelled pass with another date can go earlier after such a failed write. A
+    # cancelled pass without a ticket and a date takes the date of the first link that goes, and that of every link
+    # that goes in the same transaction. Upgrade path: a retried task, and a receiver for the edit.
     end = Event.objects.filter(pk=link.event_id, end__lt=timezone.now()).values_list("end", flat=True).first()
     if end is None:
         return

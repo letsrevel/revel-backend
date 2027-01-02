@@ -6,7 +6,7 @@ Each of them goes on its own, in any status:
 - A ticket goes when its event ended more than ``HOLDINGS_RETENTION`` ago.
 - A pass goes when its last covered event ended more than ``HOLDINGS_RETENTION`` ago and its series has no upcoming
   event. A cancelled pass can cover nothing more, so it does not wait for the upcoming events of the series, and an
-  event that the series pass covers later does not count for it.
+  event that the series pass covers later does not count for it (only a pass without any date of its own uses it).
 
 The last covered event comes from ``events.service.held_pass_dates``: the links of the pass, its tickets, and the stored
 date of those that were removed before. A pass that never covered an event stays.
@@ -188,7 +188,8 @@ def remove_due_kept_holdings(now: datetime, *, limit: int | None = None, user_id
                 delete_user_account.delay(str(account_id))
                 result.rows_queued += 1
                 if not tickets and not passes:
-                    # Normal once, after a lost run. The same id on each day means that its deletion always fails.
+                    # Normal once: after a lost run, or when staff deleted the last ticket. The same id on each day
+                    # means that its deletion always fails.
                     result.rows_queued_again += 1
                     logger.warning("kept_holdings_cleanup_row_queued_again", user_id=str(account_id))
         except SoftTimeLimitExceeded:
