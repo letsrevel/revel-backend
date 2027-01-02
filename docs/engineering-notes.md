@@ -1481,7 +1481,7 @@ On both paths, before the rows go:
   the notifications in pk order.
 
 **End of the 120 days (#2100).** The daily task `events.remove_due_kept_holdings` (`events.service.kept_holdings_cleanup`)
-removes what an erased account kept. Migration `events.0192` adds the beat row **switched off**. First check the counts of
+removes what an erased account kept. Migration `events.0193` adds the beat row **switched off**. First check the counts of
 `python manage.py remove_due_kept_holdings` (it deletes only with `--apply`; `--user <id>` takes one account). Then switch
 the task on in the admin.
 
@@ -1489,14 +1489,17 @@ the task on in the admin.
 - A pass goes when its last covered event ended more than 120 days ago and its series has no upcoming event. Upcoming
   means: not ended, not cancelled, not the series template; a draft counts. A cancelled event is not covered, but a ticket for it still counts. A cancelled pass does not wait for upcoming events.
 - The last covered event is read from `SeriesPassTierLink` and from the tickets of the pass. The tickets alone are not
-  enough, because they go before the pass.
-- A pass without any covered event stays. The log `kept_holdings_cleanup_done` counts them (`passes_without_event`).
+  enough, because they go before the pass. When the clean-up removes tickets of a pass, it writes the last covered end to
+  `HeldSeriesPass.last_covered_end`. That date counts when the events and their links are deleted later.
+- A pass that never covered an event stays. The log `kept_holdings_cleanup_done` counts them (`passes_without_event`).
 - An open refund or dispute does not extend the time. A refund that settles later changes the sale record. Until #2143 is
   built, it makes no credit note.
 - Payments, refunds and files go with the ticket, and the checkbox answers go with their last ticket or pass.
   `record_removed_sales` writes the sale records first, so the revenue stays the same.
 - `attendee_count` of the past event goes down with each removed active or checked-in ticket, as on a full account deletion.
   `TicketTier.quantity_sold` stays: it says how many places were sold (#1639).
+  `SeriesPass.quantity_sold` goes down for each removed active pass, because a pass can sell again when its series gets
+  new events. A cancelled pass gave its place back before.
 - One transaction for each account, with the locks of the account deletion. When no ticket and no pass is left, the task
   queues `delete_user_account` for the row. An erased row without holdings is found again on the next run.
 

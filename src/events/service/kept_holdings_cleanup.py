@@ -8,21 +8,24 @@ Each of them goes on its own, in any status:
   event. A cancelled pass can cover nothing more, so it does not wait for the upcoming events of the series.
 
 The last covered event comes from the links of the pass and from its tickets. The tickets alone are not enough: they
-go first, and the pass would then look like a pass that covers nothing. A pass without any covered event stays.
+go first, and the pass would then look like a pass that covers nothing. Without its tickets, a past event can be
+deleted, and its link goes with it. So the clean-up writes ``HeldSeriesPass.last_covered_end`` when it removes tickets,
+and that date counts when no covered event is left. A pass that never covered an event stays.
 
 The account row goes, through the normal account deletion, when no ticket and no pass is left.
 """
 
 import dataclasses
 import typing as t
+from collections import Counter
 from datetime import datetime
 from uuid import UUID
 
 import structlog
 from celery.exceptions import SoftTimeLimitExceeded
 from django.db import transaction
-from django.db.models import Count, Exists, Max, OuterRef, Q, QuerySet, Subquery
-from django.db.models.functions import Greatest
+from django.db.models import Count, Exists, F, Max, OuterRef, Q, QuerySet, Subquery, Value
+from django.db.models.functions import Coalesce, Greatest
 
 from accounts.models import RevelUser
 from accounts.service.account_erasure import delete_related_files_after_commit
@@ -36,6 +39,7 @@ from events.models import (
     HeldSeriesPass,
     Payment,
     Refund,
+    SeriesPass,
     SeriesPassTierLink,
     Ticket,
 )
@@ -87,9 +91,12 @@ def _kept_passes() -> QuerySet[HeldSeriesPass]:
     tickets = Ticket.objects.filter(held_pass=OuterRef("pk")).order_by().values("held_pass")
     return HeldSeriesPass.objects.filter(user__erased_at__isnull=False).annotate(
         # GREATEST of Postgres ignores NULL.
-        last_end=Greatest(
-            Subquery(links.annotate(last=Max("event__end")).values("last")),
-            Subquery(tickets.annotate(last=Max("event__end")).values("last")),
+        last_end=Coalesce(
+            Greatest(
+                Subquery(links.annotate(last=Max("event__end")).values("last")),
+                Subquery(tickets.annotate(last=Max("event__end")).values("last")),
+            ),
+            "last_covered_end",
         )
     )
 
@@ -152,6 +159,20 @@ def _remove_due_holdings(user_id: UUID, now: datetime) -> tuple[int, int, bool]:
     if due_tickets or due_passes:
         record_removed_sales(user, kept)
         delete_related_files_after_commit(user, kept)
+        kept_passes = _kept_passes().filter(pk__in=kept.pass_ids, last_end__isnull=False)  # type: ignore[misc]
+        for pass_id, last_end in list(kept_passes.values_list("pk", "last_end")):  # type: ignore[misc]
+            HeldSeriesPass.objects.filter(pk=pass_id).update(last_covered_end=last_end)
+        # A pass can sell again when its series gets new events, so each ACTIVE pass gives its place back. A cancelled
+        # pass did that when it was cancelled.
+        removed_active = Counter(
+            held.series_pass_id
+            for held in locked_passes
+            if held.pk in due_passes and held.status == HeldSeriesPass.HeldSeriesPassStatus.ACTIVE
+        )
+        for series_pass_id, count in sorted(removed_active.items()):
+            SeriesPass.objects.filter(pk=series_pass_id).update(
+                quantity_sold=Greatest(F("quantity_sold") - count, Value(0))
+            )
         # Payments and refunds cascade with the ticket. Ticket.held_pass is RESTRICT: the tickets go first.
         Ticket.objects.filter(pk__in=due_tickets).delete()
         HeldSeriesPass.objects.filter(pk__in=due_passes).delete()

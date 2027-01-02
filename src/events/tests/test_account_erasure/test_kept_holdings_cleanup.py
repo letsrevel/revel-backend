@@ -34,6 +34,7 @@ from events.models import (
     TicketTier,
 )
 from events.service import kept_holdings_cleanup as cleanup
+from events.service.event_update_service import delete_event
 from events.service.platform_fee_record_service import record_removed_sales
 from events.tasks import kept_holdings as kept_holdings_tasks
 from events.tests.test_account_erasure.conftest import HOLDER_EMAIL, make_payment, make_ticket
@@ -400,6 +401,55 @@ def test_a_cancelled_linked_event_does_not_hold_the_pass(holder: RevelUser, ende
     _run()
 
     assert not _exists(held)
+
+
+def test_a_pass_goes_on_time_when_its_event_is_deleted_after_the_tickets(
+    holder: RevelUser, ended_event_factory: Factory
+) -> None:
+    """Without its ticket, the past event can be deleted with its link. The pass keeps the date of its last event."""
+    covered, upcoming = ended_event_factory(UPCOMING), ended_event_factory(-timedelta(days=30))
+    held = _pass(holder, covered)
+    make_ticket(holder, covered, held_pass=held)
+    _erase(holder)
+    _age(covered, timedelta(days=121))
+    _run()
+    covered.refresh_from_db()
+
+    delete_event(covered)
+
+    assert not held.series_pass.tier_links.exists()
+    assert cleanup.count_passes_without_event() == 0
+    _run()
+    assert _exists(held)  # the series still has an upcoming event
+
+    _age(upcoming, timedelta(days=1))
+    _run()
+
+    assert not _exists(held)
+    assert not _exists(holder)
+
+
+@pytest.mark.parametrize(("status", "sold_after"), [(ACTIVE, 1), (CANCELLED, 2)])
+def test_a_removed_active_pass_gives_its_place_back_once(
+    holder: RevelUser, other: RevelUser, ended_event_factory: Factory, status: str, sold_after: int
+) -> None:
+    """A cancelled pass gave its place back before. The pass of another holder keeps its place."""
+    covered = ended_event_factory(UPCOMING)
+    held = _pass(holder, covered)
+    remaining = HeldSeriesPass.objects.create(series_pass=held.series_pass, user=other, status=ACTIVE, price_paid=0)
+    SeriesPass.objects.filter(pk=held.series_pass_id).update(total_quantity=2, quantity_sold=2)
+    _erase(holder)
+    HeldSeriesPass.objects.filter(pk=held.pk).update(status=status)
+    _age(covered, timedelta(days=119))
+    _run()
+    assert SeriesPass.objects.get(pk=held.series_pass_id).quantity_sold == 2
+    _age(covered, timedelta(days=121))
+
+    _run()
+    _run()
+
+    assert (_exists(held), _exists(remaining)) == (False, True)
+    assert SeriesPass.objects.get(pk=held.series_pass_id).quantity_sold == sold_after
 
 
 # ---- scope

@@ -15,7 +15,8 @@ Release authors: a release that the previous release's code cannot run against n
   - A ticket goes 120 days after its event, also when it was cancelled or has an open refund or dispute.
   - A series pass goes 120 days after its last covered event, when its series has no upcoming event.
   - A cancelled pass does not wait for upcoming events.
-  - A pass that covers no event stays.
+  - A pass that never covered an event stays.
+  - A removed active pass gives its place on a limited pass back.
   - The attendee count of the past event goes down with each removed active or checked-in ticket.
   - A removed ticket is no longer in the lists and exports.
   - The revenue, the sold count of the ticket tier, and the issued invoices and credit notes do not change.
@@ -30,7 +31,8 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Deployment
 
-- Migration `events/0192_remove_due_kept_holdings_periodic_task` adds a daily task that is switched off.
+- Migration `events/0192_held_pass_last_covered_end` adds one nullable column and changes no data.
+- Migration `events/0193_remove_due_kept_holdings_periodic_task` adds a daily task that is switched off.
   - Run `python manage.py remove_due_kept_holdings` to see the counts.
   - The command deletes nothing without `--apply`.
   - Then switch on "Remove due kept tickets of deleted accounts" in the admin.
