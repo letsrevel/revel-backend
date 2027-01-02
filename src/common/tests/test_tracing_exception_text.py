@@ -201,23 +201,16 @@ def test_celery_failure_records_no_text(celery_instrumented: None, exporter: InM
     _assert_described(span, "ValueError", "_raise_typed_value")
 
 
-@pytest.mark.parametrize("task", [_expected_failure_task, _retrying_task], ids=["expected", "retry"])
-def test_redaction_keeps_the_celery_status_codes(restore_sdk: None, task: Task) -> None:  # type: ignore[type-arg]
-    """The redaction changes no status code: compare with the same task before the redaction."""
+@pytest.mark.parametrize("as_status", [True, False], ids=["Status", "StatusCode"])
+@pytest.mark.parametrize("code", [StatusCode.OK, StatusCode.UNSET, StatusCode.ERROR], ids=lambda code: code.name)
+def test_set_status_keeps_the_status_code(
+    provider: TracerProvider, exporter: InMemorySpanExporter, code: StatusCode, as_status: bool
+) -> None:
+    with provider.get_tracer(__name__).start_as_current_span("work") as span:
+        span.set_status(Status(code) if as_status else code)
 
-    def run() -> list[StatusCode]:
-        exporter = InMemorySpanExporter()
-        provider = TracerProvider()
-        provider.add_span_processor(SimpleSpanProcessor(exporter))
-        with _instrumented(CeleryInstrumentor(), provider):  # type: ignore[no-untyped-call]
-            task.apply(throw=False)
-        return [span.status.status_code for span in exporter.get_finished_spans()]
-
-    before = run()
-    tracing.redact_span_exception_text()
-
-    assert before
-    assert run() == before
+    (finished,) = exporter.get_finished_spans()
+    assert finished.status.status_code is code
 
 
 def test_celery_retry_keeps_only_the_reason_type(celery_instrumented: None, exporter: InMemorySpanExporter) -> None:
@@ -259,13 +252,19 @@ def test_init_tracing_redacts_only_when_tracing_is_on(restore_sdk: None, enabled
     with (
         override_settings(FEATURE_OBSERVABILITY=enabled),
         mock.patch.object(tracing, "DjangoInstrumentor"),
-        mock.patch.object(tracing, "CeleryInstrumentor"),
+        mock.patch.object(tracing, "CeleryInstrumentor") as celery,
         mock.patch.object(tracing, "PsycopgInstrumentor"),
         mock.patch.object(tracing, "RedisInstrumentor"),
         mock.patch.object(tracing, "OTLPSpanExporter"),
         mock.patch.object(trace, "set_tracer_provider"),
         mock.patch.object(tracing, "redact_span_exception_text") as redact,
     ):
+        calls = mock.Mock()
+        calls.attach_mock(redact, "redact")
+        calls.attach_mock(celery, "celery")
         tracing.init_tracing()
 
     assert redact.called is enabled
+    if enabled:
+        names = [name for name, _, _ in calls.mock_calls]
+        assert names.index("redact") < names.index("celery().instrument")

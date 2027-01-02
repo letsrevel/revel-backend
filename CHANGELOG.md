@@ -12,9 +12,9 @@ Release authors: a release that the previous release's code cannot run against n
 ### Changed
 
 - More failure logs and trace spans follow the failure log rule.
-  - They hold the exception type, the error codes and the stack frames, in the log fields `error` and `exception`.
+  - They hold the exception type, the error codes and, where there is a traceback, the stack frames.
+  - The log fields are `error` and `exception`.
   - This applies to the failure lines of Django and of Celery, to some wallet, MCP and webhook errors, and to trace spans.
-  - The trace redaction lists also cover the referral invitation link.
 
 ### Fixed
 

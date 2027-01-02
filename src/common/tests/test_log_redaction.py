@@ -1,15 +1,20 @@
 """The rendered log lines of Django and Celery failures: type and stack frames, no exception text."""
 
+import contextlib
 import io
 import json
 import logging
 import typing as t
+import warnings
 
 import pytest
 from celery.app.trace import report_internal_error
-from celery.exceptions import Retry
+from celery.exceptions import Reject, Retry
 from django.contrib import admin
+from django.core.exceptions import SuspiciousOperation
+from django.db import transaction
 from django.http import HttpRequest, HttpResponse
+from django.test import override_settings
 from django.test.client import Client
 from django.urls import path, reverse
 
@@ -24,7 +29,19 @@ def _boom_view(request: HttpRequest, token: str) -> HttpResponse:
     raise ValueError(f"cannot use {TYPED}")
 
 
-urlpatterns = [path("claim-invitation/<str:token>", _boom_view)]
+def _suspicious_view(request: HttpRequest) -> HttpResponse:
+    raise SuspiciousOperation(f"cannot use {TYPED}")
+
+
+def _host_view(request: HttpRequest) -> HttpResponse:
+    return HttpResponse(request.get_host())
+
+
+urlpatterns = [
+    path("claim-invitation/<str:token>", _boom_view),
+    path("suspicious", _suspicious_view),
+    path("host", _host_view),
+]
 
 
 def _lines(stream: io.StringIO, logger_event: str) -> list[dict[str, t.Any]]:
@@ -143,24 +160,118 @@ def test_another_logger_keeps_its_message(rendered_log: io.StringIO) -> None:
     assert "positional_args" not in line
 
 
-@pytest.mark.filterwarnings("default::RuntimeWarning")
-def test_a_celery_internal_error_warning_line(rendered_log: io.StringIO) -> None:
-    """``report_internal_error`` warns with the exception in the message, and a worker logs warnings."""
+@contextlib.contextmanager
+def _logged_warnings() -> t.Iterator[None]:
+    """Send warnings to the console handler, as a worker does."""
     handlers = logging.getLogger("django.request").handlers
     logger = logging.getLogger("py.warnings")
     logger.handlers, logger.propagate = handlers, False
     logging.captureWarnings(True)
     try:
+        yield
+    finally:
+        logging.captureWarnings(False)
+        logger.handlers, logger.propagate = [], True
+
+
+@pytest.mark.filterwarnings("default::RuntimeWarning")
+def test_a_celery_internal_error_warning_line(rendered_log: io.StringIO) -> None:
+    """``report_internal_error`` warns with the exception in the message, and a worker logs warnings."""
+    with _logged_warnings():
         try:
             raise ValueError(f"cannot use {TYPED}")
         except ValueError as exc:
             report_internal_error(_failing_task, exc)
-    finally:
-        logging.captureWarnings(False)
-        logger.handlers, logger.propagate = [], True
 
     [line] = _lines(rendered_log, "outside body")
     assert line["event"] == "Exception raised outside body"
     assert line["error"] == "ValueError"
     assert "test_a_celery_internal_error_warning_line" in line["exception"]
     assert TYPED not in rendered_log.getvalue()
+
+
+@pytest.mark.filterwarnings("default::UserWarning")
+def test_an_ordinary_warning_keeps_its_message(rendered_log: io.StringIO) -> None:
+    with _logged_warnings():
+        warnings.warn("the cache is almost full", UserWarning, stacklevel=1)
+
+    [line] = _lines(rendered_log, "the cache is almost full")
+    assert "UserWarning" in line["event"]
+
+
+@app.task(name="common.tests.log_redaction_rejecting")
+def _rejecting_task() -> None:
+    raise Reject(reason=TYPED)
+
+
+def test_a_celery_reject_line(rendered_log: io.StringIO) -> None:
+    result = _rejecting_task.apply(throw=False)
+
+    [line] = _lines(rendered_log, result.id)
+    assert line["event"] == f"Task common.tests.log_redaction_rejecting[{result.id}] Reject"
+    assert TYPED not in rendered_log.getvalue()
+
+
+class _UnpicklableError(Exception):
+    """``pickle`` cannot build it again: ``args`` does not hold both parameters."""
+
+    def __init__(self, first: str, second: str) -> None:
+        super().__init__(first)
+
+
+@app.task(name="common.tests.log_redaction_unpicklable")
+def _unpicklable_task() -> None:
+    raise _UnpicklableError(TYPED, TYPED)
+
+
+def test_a_celery_line_names_the_original_exception_type(rendered_log: io.StringIO) -> None:
+    result = _unpicklable_task.apply(throw=False)
+
+    [line] = _lines(rendered_log, result.id)
+    assert line["error"] == "_UnpicklableError"
+    assert line["event"].endswith("raised unexpected: _UnpicklableError")
+    assert TYPED not in rendered_log.getvalue()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_failed_robust_on_commit_line(rendered_log: io.StringIO) -> None:
+    """``transaction=True``: Django itself must run the callback and write the line."""
+
+    def send_the_receipt() -> None:
+        raise ValueError(f"cannot use {TYPED}")
+
+    with transaction.atomic():
+        transaction.on_commit(send_the_receipt, robust=True)
+
+    [line] = _lines(rendered_log, "in on_commit()")
+    assert line["event"].endswith("send_the_receipt in on_commit() during transaction (ValueError).")
+    _assert_traceback(line, "send_the_receipt")
+    assert TYPED not in rendered_log.getvalue()
+
+
+@pytest.mark.django_db
+@pytest.mark.urls(__name__)
+@override_settings(ALLOWED_HOSTS=["testserver"])
+@pytest.mark.parametrize(
+    ("url", "host", "error"),
+    [
+        ("/suspicious", "testserver", "SuspiciousOperation"),
+        ("/host", f"{TYPED}.example", "DisallowedHost"),
+    ],
+)
+def test_a_suspicious_operation_line(
+    client: Client, url: str, host: str, error: str, rendered_log: io.StringIO
+) -> None:
+    response = client.get(url, headers={"host": host})
+
+    assert response.status_code == 400
+    [line] = [line for line in _lines(rendered_log, error) if line.get("error") == error]
+    assert line["event"] == error
+    assert TYPED.lower() not in rendered_log.getvalue().lower()
+
+
+def test_a_security_line_without_an_exception_keeps_its_message(rendered_log: io.StringIO) -> None:
+    logging.getLogger("django.security.csrf").warning("Forbidden (%s): %s", "CSRF cookie not set.", "/path")
+
+    [line] = _lines(rendered_log, "Forbidden")
+    assert line["event"] == "Forbidden (CSRF cookie not set.): /path"

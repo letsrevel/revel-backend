@@ -13,6 +13,10 @@ from common.exception_logging import error_summary, traceback_without_text
 
 _DJANGO = "django.request"
 _CELERY = "celery.app.trace"
+#: Django reports a failed ``on_commit(robust=True)`` callback here.
+_ON_COMMIT = "django.db.backends.base"
+#: One logger for each ``SuspiciousOperation`` class. The message of the line is the exception text.
+_SECURITY = "django.security."
 #: Celery reports a failure outside the task body as a warning. Its message holds the exception and the traceback.
 _WARNINGS = "py.warnings"
 _OUTSIDE_BODY = "Exception raised outside body"
@@ -37,7 +41,9 @@ def redact_failure_text(logger: t.Any, method_name: str, event_dict: dict[str, t
     args = event_dict.pop("positional_args", None)  # raw values: no line keeps them
     record = event_dict.get("_record")
     name = getattr(record, "name", None)
-    if name not in (_DJANGO, _CELERY, _WARNINGS):
+    if not isinstance(name, str) or not (
+        name in (_DJANGO, _CELERY, _ON_COMMIT, _WARNINGS) or name.startswith(_SECURITY)
+    ):
         return event_dict
     try:
         if name == _WARNINGS:
@@ -64,6 +70,12 @@ def _redact(name: str, template: str, args: t.Any, event_dict: dict[str, t.Any])
         raise ValueError("The formatter does not pass the message arguments.")
 
     text = "[exception]" if cause is None else _summary(cause)
+    if name.startswith(_SECURITY):
+        if exc is not None:  # a line without an exception has a message of its own, such as a CSRF refusal
+            event_dict["event"] = text
+        elif args:
+            event_dict["event"] = template % tuple(args)
+        return
 
     def clean(value: t.Any) -> t.Any:
         if isinstance(value, BaseException):

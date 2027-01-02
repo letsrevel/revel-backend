@@ -53,10 +53,16 @@ def test_handler_does_not_leak_the_exception_message(exc_type: type[Exception]) 
 @pytest.mark.parametrize("exc_type", WALLET_ERRORS)
 def test_handler_logs_the_failure_with_traceback(exc_type: type[Exception]) -> None:
     """The 503 must stay diagnosable in Loki (the cert-permissions incident)."""
-    exc = exc_type("Certificate not found: /app/certs/pass.pem")
 
+    def _load_certificate() -> None:
+        raise error
+
+    error = exc_type("Certificate not found: /app/certs/pass.pem")
     with capture_logs() as logs:
-        HANDLERS[exc_type](RequestFactory().get("/wallet/apple"), exc)
+        try:
+            _load_certificate()
+        except exc_type as exc:
+            HANDLERS[exc_type](RequestFactory().get("/wallet/apple"), exc)
 
     assert len(logs) == 1
     entry = logs[0]
@@ -65,6 +71,7 @@ def test_handler_logs_the_failure_with_traceback(exc_type: type[Exception]) -> N
     assert entry["exception_type"] == exc_type.__name__
     assert entry["path"] == "/wallet/apple"
     assert entry["error"] == exc_type.__name__
+    assert "in _load_certificate" in entry["exception"]
     assert entry["exception"].endswith(exc_type.__name__)
     assert "/app/certs" not in str(entry)
 
