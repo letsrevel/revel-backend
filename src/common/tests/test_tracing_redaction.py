@@ -84,6 +84,8 @@ def test_non_credential_query_is_left_untouched(span_exporter: InMemorySpanExpor
         ("/api/organization-admin/org/tokens", "/api/organization-admin/org/tokens"),
         ("/api/member-register-invites/abc", "/api/member-register-invites/REDACTED"),
         ("/api/member-register-invites/abc/claim", "/api/member-register-invites/REDACTED/claim"),
+        ("/api/referral/invitations/abc", "/api/referral/invitations/REDACTED"),
+        ("/register?referral_invite=abc&x=1", "/register?referral_invite=REDACTED&x=1"),
         # The guest route has no login: the reservation id is the credential there, and only there.
         (
             "/api/events/reservations/abc/checkout-session/public",
@@ -113,6 +115,7 @@ def test_path_secret_is_redacted_from_exported_spans(span_exporter: InMemorySpan
 @override_settings(FEATURE_OBSERVABILITY=True)
 def test_init_tracing_wires_the_redaction_hook() -> None:
     with (
+        mock.patch.object(tracing, "redact_span_exception_text"),
         mock.patch.object(tracing, "DjangoInstrumentor") as django_instrumentor,
         mock.patch.object(tracing, "CeleryInstrumentor"),
         mock.patch.object(tracing, "PsycopgInstrumentor"),

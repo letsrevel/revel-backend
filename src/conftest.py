@@ -2,6 +2,8 @@
 This conftest.py provides fixtures for the geo app tests.
 """
 
+import io
+import logging
 import os
 import secrets
 import string
@@ -332,3 +334,13 @@ def organization(user: RevelUser) -> t.Any:
         slug="test-org",
         owner=user,
     )
+
+
+@pytest.fixture
+def rendered_log() -> t.Iterator[io.StringIO]:
+    """Capture the lines that the configured console handler writes, after the real formatter."""
+    handler = next(h for h in logging.getLogger("django.request").handlers if type(h) is logging.StreamHandler)
+    stream = io.StringIO()
+    previous = handler.setStream(stream)
+    yield stream
+    handler.setStream(previous)

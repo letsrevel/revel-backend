@@ -1,6 +1,8 @@
 """OpenTelemetry distributed tracing setup."""
 
 import re
+import sys
+import typing as t
 from urllib.parse import unquote_plus
 
 import structlog
@@ -13,21 +15,27 @@ from opentelemetry.instrumentation.django import DjangoInstrumentor
 from opentelemetry.instrumentation.psycopg import PsycopgInstrumentor
 from opentelemetry.instrumentation.redis import RedisInstrumentor
 from opentelemetry.sdk.resources import DEPLOYMENT_ENVIRONMENT, SERVICE_NAME, SERVICE_VERSION, Resource
-from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace import Span, TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.sdk.trace.sampling import ParentBasedTraceIdRatio
+from opentelemetry.trace import Status, StatusCode
+from opentelemetry.util import types
+
+from common.exception_logging import error_summary, traceback_without_text
 
 logger = structlog.get_logger(__name__)
 
 # Query params that carry credentials (email-link tokens, signed-URL signatures, org/event
 # access tokens, OAuth/OIDC callback code+state). Their values must never reach Tempo (#1042).
-REDACTED_QUERY_PARAMS = frozenset({"token", "sig", "ot", "et", "code", "state", "access_token"})
+REDACTED_QUERY_PARAMS = frozenset({"token", "sig", "ot", "et", "code", "state", "access_token", "referral_invite"})
 # Path segments that carry credentials: org/event invitation tokens (``/claim-invitation/{token}``;
 # the token *id* is that same secret, so ``/tokens/{token_id}`` too), register invitations
-# (``/member-register-invites/{token}``), a guest's reservation handle (only on the route without a login)
-# and the integrations webhook secret (``/{provider}/webhook/{secret}``, where the path *is* the authentication).
+# (``/member-register-invites/{token}``), referral invitations (``/referral/invitations/{id}``),
+# a guest's reservation handle (only on the route without a login) and the integrations webhook secret
+# (``/{provider}/webhook/{secret}``, where the path *is* the authentication).
 _SECRET_PATH_SEGMENT = re.compile(
-    r"(?:(?<=/claim-invitation/)|(?<=/webhook/)|(?<=/tokens/)|(?<=/member-register-invites/))[^/?#]+"
+    r"(?:(?<=/claim-invitation/)|(?<=/webhook/)|(?<=/tokens/)|(?<=/member-register-invites/)"
+    r"|(?<=/referral/invitations/))[^/?#]+"
     r"|(?<=/reservations/)[^/?#]+(?=/checkout-session/public)"
 )
 # Span attributes (old and new HTTP semconv) that can hold request URL data; ``url.path`` is set
@@ -75,6 +83,99 @@ def redact_request_span(span: trace.Span, request: HttpRequest) -> None:
             span.set_attribute(key, redacted)
 
 
+#: Marks a wrapper, so that a second call of ``redact_span_exception_text`` does not wrap it again.
+_WRAPPED = "_revel_without_exception_text"
+
+
+def _safe_summary(exc: BaseException) -> str:
+    """Return ``error_summary(exc)``, or only the type name if that fails."""
+    try:
+        return error_summary(exc)
+    except Exception:  # a span step must never raise
+        return type(exc).__name__
+
+
+def _record_exception(
+    span: Span,
+    exception: BaseException,
+    attributes: types.Attributes = None,
+    timestamp: int | None = None,
+    escaped: bool = False,
+) -> None:
+    """Replacement for ``Span.record_exception``: type, error codes and frames, without the text.
+
+    Of the caller's ``attributes``, only numbers and booleans are kept, because a string can quote a value.
+    """
+    summary = _safe_summary(exception)
+    try:
+        stacktrace = traceback_without_text(exception)
+    except Exception:  # a span step must never raise
+        summary = stacktrace = type(exception).__name__
+    kind = type(exception)
+    name = kind.__qualname__ if kind.__module__ == "builtins" else f"{kind.__module__}.{kind.__qualname__}"
+    extra = {key: value for key, value in (attributes or {}).items() if isinstance(value, (bool, int, float))}
+    # ``set_status`` uses this summary when no exception is being handled at that time.
+    span._revel_error_summary = summary  # type: ignore[attr-defined]
+    span.add_event(
+        name="exception",
+        attributes={
+            **extra,
+            "exception.type": name,
+            "exception.message": summary,
+            "exception.stacktrace": stacktrace,
+            "exception.escaped": str(escaped),
+        },
+        timestamp=timestamp,
+    )
+
+
+def _without_text(set_status: t.Callable[..., None]) -> t.Callable[..., None]:
+    """Wrap ``Span.set_status`` so that a description holds an exception summary or nothing."""
+
+    def wrapper(span: Span, status: Status | StatusCode, description: str | None = None) -> None:
+        code = status.status_code if isinstance(status, Status) else status
+        summary: str | None = None
+        if code is StatusCode.ERROR:
+            exc = sys.exception()
+            summary = _safe_summary(exc) if exc else getattr(span, "_revel_error_summary", None)
+        set_status(span, Status(code, summary))
+
+    return wrapper
+
+
+def _with_reason_type(trace_retry: t.Callable[..., None]) -> t.Callable[..., None]:
+    """Wrap the Celery retry handler so that it gets the type name of the retry reason only."""
+
+    def wrapper(*args: t.Any, **kwargs: t.Any) -> None:
+        reason = kwargs.get("reason")
+        if reason is not None:
+            # A ``Retry`` holds the exception that caused it in ``exc``.
+            kwargs["reason"] = type(getattr(reason, "exc", None) or reason).__name__
+        trace_retry(*args, **kwargs)
+
+    return wrapper
+
+
+def redact_span_exception_text() -> None:
+    """Keep exception text out of spans. Call it before the instrumentors connect. Safe to call again.
+
+    A span keeps the exception type, the error codes and the stack frames.
+    See ``common.exception_logging`` for the rule.
+    """
+    if not getattr(Span.record_exception, _WRAPPED, False):
+        setattr(_record_exception, _WRAPPED, True)
+        Span.record_exception = _record_exception  # type: ignore[method-assign, assignment]
+    if not getattr(Span.set_status, _WRAPPED, False):
+        set_status = _without_text(Span.set_status)
+        setattr(set_status, _WRAPPED, True)
+        Span.set_status = set_status  # type: ignore[method-assign]
+    # ``celery.retry.reason`` is a plain attribute, so the span methods above do not see it.
+    if getattr(CeleryInstrumentor._trace_retry, _WRAPPED, False) is not True:
+        trace_retry = _with_reason_type(CeleryInstrumentor._trace_retry)
+        setattr(trace_retry, _WRAPPED, True)
+        CeleryInstrumentor._trace_retry = staticmethod(trace_retry)  # type: ignore[method-assign]
+
+
 def init_tracing() -> None:
     """Initialize OpenTelemetry distributed tracing.
 
@@ -87,6 +188,8 @@ def init_tracing() -> None:
     if not settings.FEATURE_OBSERVABILITY:
         logger.info("Observability disabled - skipping OpenTelemetry tracing initialization")
         return
+
+    redact_span_exception_text()
 
     # Create resource with service metadata
     resource = Resource.create(

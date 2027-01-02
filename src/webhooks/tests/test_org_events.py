@@ -1,6 +1,8 @@
 # ruff: noqa: F811, PLC2701
 """The organization-scope events are emitted from the real service entry points (#1683)."""
 
+import io
+import json
 import typing as t
 import uuid
 from datetime import timedelta
@@ -973,3 +975,19 @@ def test_a_destination_for_only_the_three_nameless_types_does_not_show_the_notic
     assert organization_shares_attendee_names(organization.id) is False
     Destination.objects.filter(pk=dest.pk).update(event_types=["rsvp.updated"])
     assert organization_shares_attendee_names(organization.id) is True
+
+
+def test_a_failing_emit_log_line_holds_no_exception_text(rendered_log: io.StringIO) -> None:
+    typed = "TYPEDSENTINEL"
+
+    def failing_build() -> t.Any:
+        raise ValueError(typed)
+
+    org_events._safe_emit("ticket.sold", t.cast(Organization, None), failing_build, "key-1", event_id="e1")
+
+    line = json.loads(rendered_log.getvalue())
+    assert typed not in rendered_log.getvalue()
+    assert line["event"] == "org_event_emit_failed"
+    assert (line["type"], line["dedup_key"], line["event_id"]) == ("ticket.sold", "key-1", "e1")
+    assert line["error"] == "ValueError"
+    assert "failing_build" in line["exception"]

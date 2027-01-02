@@ -16,6 +16,7 @@ from django.conf import settings
 from django.db import transaction
 from django.db.models import F
 
+from common.exception_logging import error_summary, traceback_without_text
 from common.models import SiteSettings
 from webhooks import catalog_org as co
 from webhooks.models import OutboundEvent
@@ -98,8 +99,15 @@ def _safe_emit(
     try:
         with transaction.atomic():
             emit(type_, organization, build(), dedup_key)
-    except Exception:
-        logger.exception("org_event_emit_failed", type=type_, dedup_key=dedup_key, **log)
+    except Exception as exc:
+        logger.error(
+            "org_event_emit_failed",
+            type=type_,
+            dedup_key=dedup_key,
+            error=error_summary(exc),
+            exception=traceback_without_text(exc),
+            **log,
+        )
 
 
 def _ticket_amounts(tickets: Sequence["Ticket"]) -> dict[t.Any, tuple[Decimal, str]]:

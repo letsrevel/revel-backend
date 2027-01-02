@@ -9,6 +9,13 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Changed
+
+- More failure logs and trace spans follow the failure log rule.
+  - They hold the exception type, the error codes and the stack frames, in the log fields `error` and `exception`.
+  - This applies to the failure lines of Django and of Celery, to some wallet, MCP and webhook errors, and to trace spans.
+  - The trace redaction lists also cover the referral invitation link.
+
 ### Fixed
 
 - A membership that a person paid after it ended no longer stays active in Stripe when the first cancel fails (#2169).
