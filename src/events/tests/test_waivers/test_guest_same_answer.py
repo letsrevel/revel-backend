@@ -8,17 +8,21 @@ import typing as t
 from collections.abc import Iterator
 from unittest.mock import patch
 
+import jwt
 import pytest
 from django.core import mail
 
 from accounts.models import RevelUser
 from api.tests.helpers.access import (
     TIER_KINDS,
+    act,
     assert_accepted,
     assert_no_place,
+    assert_refused,
     buy,
     confirm_from_email,
     guest_buy,
+    guest_details,
     guest_rsvp,
     places,
     rsvp,
@@ -26,7 +30,12 @@ from api.tests.helpers.access import (
 from api.tests.helpers.http import send_mail_to_real_addresses
 from api.tests.helpers.organizer import Organizer
 from api.tests.helpers.viewers import person
-from events.models import Event, EventToken, TicketTier
+from events.models import DiscountCode, Event, EventInvitation, EventToken, TicketTier
+from events.schema import TicketPurchaseItem
+from events.service.batch_ticket_service import CartGroup
+from events.service.guest_tokens import create_guest_rsvp_token, create_guest_ticket_token
+from events.service.tokens import claim_invitation
+from events.tests.cart_helpers import to_cart
 
 pytestmark = pytest.mark.django_db
 
@@ -78,7 +87,12 @@ def _full(organizer: Organizer, path: str, limit: str, questionnaires: str) -> t
     return event, tier
 
 
-def _request(email: str, event: Event, tier: TicketTier | None, *, link: str | None = None) -> t.Any:
+def _request(
+    email: str, event: Event, tier: TicketTier | None, *, link: str | None = None, code: str | None = None
+) -> t.Any:
+    if tier is not None and code is not None:
+        cart = to_cart(tier, {**guest_details(email), "tickets": [{"guest_name": "Holder"}], "discount_code": code})
+        return act(None, "POST", "guest_multi_tier_checkout", cart, link=link, event_id=event.pk)
     return guest_rsvp(email, event, link=link) if tier is None else guest_buy(email, tier, link=link)
 
 
@@ -179,3 +193,78 @@ def test_the_click_takes_a_personal_invitation(organizer: Organizer, path: str, 
     else:
         assert response.status_code == (400 if limit == "event" else 429), response.content
         assert_no_place(INVITED, event)
+
+
+# ---- the use of the link ----
+
+
+@pytest.mark.parametrize("questionnaires", ["off", "on"])
+@pytest.mark.parametrize("path", ["rsvp", "free", "zero_total"])
+def test_a_repeated_request_gets_the_same_answer_and_takes_no_use(
+    organizer: Organizer, path: str, questionnaires: str
+) -> None:
+    event, tier = _full(organizer, "online" if path == "zero_total" else path, "event", questionnaires)
+    organizer.invite(event, INVITED, overrides_max_attendees=True)
+    code = None
+    if path == "zero_total":
+        code = DiscountCode.objects.create(
+            code="ALLFREE", organization=event.organization, discount_type="percentage", discount_value=100
+        ).code
+    answers = []
+    for email in (PLAIN, INVITED):
+        link = organizer.link(event, overrides_max_attendees=True)
+        for _ in range(2):
+            response = _request(email, event, tier, link=link, code=code)
+            answers.append((response.status_code, response.json()))
+            assert EventToken.objects.get(pk=link).uses == 0
+
+    assert answers[0][0] == 200, answers[0]
+    assert answers[0][1]["message"]
+    assert answers == [answers[0]] * 4
+
+
+@pytest.mark.parametrize("path", ["rsvp", "free"])
+def test_the_first_click_gets_the_place_of_a_one_use_link(organizer: Organizer, path: str) -> None:
+    event, tier = _full(organizer, path, "event", "off")
+    link = organizer.link(event, overrides_max_attendees=True)
+    for email in (PLAIN, INVITED):
+        assert_accepted(_request(email, event, tier, link=link))
+
+    assert_accepted(confirm_from_email(INVITED))
+    assert_refused(confirm_from_email(PLAIN), "event_is_full")
+
+    assert EventToken.objects.get(pk=link).uses == 1
+    assert sum(places(INVITED, event)) == 1
+    assert_no_place(PLAIN, event)
+
+
+def test_a_cart_that_reserves_in_the_request_uses_the_link_there(organizer: Organizer) -> None:
+    event, tier = _full(organizer, "online", "event", "off")
+    link = organizer.link(event, overrides_max_attendees=True)
+
+    assert assert_accepted(_request(PLAIN, event, tier, link=link))["requires_payment"] is True
+
+    assert EventToken.objects.get(pk=link).uses == 1
+    assert EventInvitation.objects.filter(event=event, user__email=PLAIN, overrides_max_attendees=True).exists()
+
+
+@pytest.mark.parametrize("path", ["rsvp", "free"])
+def test_an_email_without_the_link_still_works(organizer: Organizer, path: str) -> None:
+    """An earlier release claimed the link in the request, and its token does not carry the link."""
+    event, tier = _full(organizer, path, "event", "off")
+    link = organizer.link(event, overrides_max_attendees=True)
+    Event.objects.filter(pk=event.pk).update(visibility=Event.Visibility.PRIVATE)
+    guest = RevelUser.objects.create_user(username=PLAIN, email=PLAIN, guest=True)
+    claim_invitation(guest, link)
+    assert EventToken.objects.get(pk=link).uses == 1
+    if tier is None:
+        token = create_guest_rsvp_token(guest, event.pk, "yes")
+    else:
+        groups = [CartGroup(tier=tier, items=[TicketPurchaseItem(guest_name="Gwen")])]
+        token = create_guest_ticket_token(guest, event.pk, groups=groups)
+    assert "event_token_id" not in jwt.decode(token, options={"verify_signature": False})
+
+    assert_accepted(act(None, "POST", "confirm_guest_action", {"token": token}))
+
+    assert sum(places(PLAIN, event)) == 1
+    assert EventToken.objects.get(pk=link).uses == 1

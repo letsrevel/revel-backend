@@ -29,6 +29,9 @@ Release authors: a release that the previous release's code cannot run against n
   - A database error adds its SQLSTATE and, when available, the constraint, table and column, in this log and in other failure logs.
   - More request keys are hidden, and the `path` field of the request and error logs shows `REDACTED` in place of a token segment.
 - On a full event or a sold-out ticket type, a guest needs an invitation link that may exceed capacity. A person with a personal invitation logs in or creates an account first.
+- A guest RSVP or order that is confirmed by email uses the invitation link at the click in the email, not at the request.
+  - The first click gets the last use of a link.
+  - A paid online order that reserves at once still uses the link at the request.
 
 ### Fixed
 

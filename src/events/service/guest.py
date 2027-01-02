@@ -1,6 +1,5 @@
 """Guest user service layer for events."""
 
-import contextlib
 import typing as t
 from uuid import UUID
 
@@ -250,8 +249,8 @@ def handle_guest_rsvp(
     A person who said yes can always change to no or maybe, also when the rules refuse everyone else. The caller
     is anonymous, so the answer must not show who said yes: a refused "no" or "maybe" gets the same response as an
     accepted one, but nothing is saved and no email goes out. The invitation link is claimed only when the rules
-    accept the answer, for every address: the email to a person who said yes does not need it. With guest
-    questionnaires on, the claim is only tried here, and the click on the email link makes it (#2118).
+    accept the answer, for every address: the email to a person who said yes does not need it. The claim is only
+    tried here, and the click on the email link makes it.
 
     On a full event a "yes" passes only when the invitation link of the request may exceed capacity. The click
     also takes a personal invitation.
@@ -299,10 +298,9 @@ def handle_guest_rsvp(
                     personal_capacity_waiver=link_waives_capacity(event, event_token),
                 )
                 manager.check_eligibility(raise_on_false=True, skip_availability=not says_yes)
-                if event.accept_guest_questionnaires:
-                    # The click claims the link. Its use must not show what is stored for the address.
-                    transaction.set_rollback(True)
-                    carried_link = event_token.pk if event_token is not None else None
+                # The click claims the link. So the use of the link depends only on confirmed addresses.
+                transaction.set_rollback(True)
+                carried_link = event_token.pk if event_token is not None else None
             if says_yes:  # also for a repeated "yes": the answer must not show who said yes
                 scope = checkbox_service.CheckboxScope.for_event(event)
                 entries = checkbox_service.check_answers([checkbox_service.AnsweredList(checkbox_answers, [scope])])
@@ -541,7 +539,7 @@ def _check_out_as_guest(
     Its own atomic block: an ``HttpError`` becomes a response inside the view, so the request transaction
     commits. The block rolls back, and a refused checkout keeps no guest, no invitation and no link use.
 
-    ``defers``: the click checks the questionnaire rules and claims the link, so nothing is reserved here (#2118).
+    ``defers``: the click checks the questionnaire rules, so nothing is reserved here (#2118).
     ``stores_cart``: the cart and the billing data wait in ``guest_cart_store``, not in the emailed link.
 
     Other args, returns and raises: see :func:`handle_guest_ticket_checkout`.
@@ -558,10 +556,10 @@ def _check_out_as_guest(
     # into an account-creation side channel / existence oracle.
     user = get_or_create_guest_user(email, first_name, last_name, pronouns)
     own_pronouns = guest_pronouns.for_own_ticket(groups, pronouns, f"{first_name} {last_name}")
-    # A cart that defers only tries the claim: the click makes it, after the questionnaire check. The block then rolls
-    # back with the signal, so the notice of the invitation is dropped too.
+    # A cart that gets the email only tries the claim: the click makes it. The block then rolls back with the signal,
+    # so the notice of the invitation is dropped too. A cart that reserves now keeps its claim.
     try:
-        with transaction.atomic() if defers else contextlib.nullcontext():
+        with transaction.atomic():
             claim_invitation_link(user, event, event_token)
 
             # Check eligibility (before validating PWYC/discount to prevent information leakage). The answer does not
@@ -640,7 +638,7 @@ def _check_out_as_guest(
             checkbox_answers=signal.checkbox_answers,
             note=note,
             pronouns=own_pronouns,
-            event_token_id=event_token.pk if defers and event_token is not None else None,
+            event_token_id=event_token.pk if event_token is not None else None,
             stores_cart=stores_cart,
             billing_info=billing_info,
         )

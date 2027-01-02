@@ -129,7 +129,7 @@ class GuestRSVPJWTPayloadSchema(BaseEmailJWTPayloadSchema):
     checkboxes: list[CheckboxTick] = Field(default_factory=list)  # the boxes of the event
     # None: a "no" or "maybe", or a token from before #2071.
     checkbox_answered_at: AwareDatetime | None = None
-    # #2118: the invitation link that the click claims. None: the request claimed it, or there is none.
+    # #2118: the invitation link that the click claims. None: there is none, or an earlier release claimed it.
     event_token_id: str | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
@@ -211,7 +211,7 @@ class GuestTicketJWTPayloadSchema(BaseEmailJWTPayloadSchema):
     note: str = Field(default="", exclude_if=lambda v: not v)
     # #2117: None when the guest typed none, or no ticket is their own.
     pronouns: GuestPronouns | None = Field(default=None, exclude_if=lambda v: v is None)
-    # #2118: the invitation link that the click claims. None: the request claimed it, or there is none.
+    # #2118: the invitation link that the click claims. None: there is none, or an earlier release claimed it.
     event_token_id: str | None = Field(default=None, exclude_if=lambda v: v is None)
     # #2118: where the whole cart and the billing data wait (`guest_cart_store`). None: the cart is in this token.
     cart_key: str | None = Field(default=None, exclude_if=lambda v: v is None)

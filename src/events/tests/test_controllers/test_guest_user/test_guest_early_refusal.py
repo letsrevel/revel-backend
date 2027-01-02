@@ -195,17 +195,22 @@ def test_refused_rsvp_keeps_no_invitation_and_no_link_use(
     accepted = send(_rsvp_url(guest_event, answer), _person(UNKNOWN_EMAIL), link=link)
 
     assert accepted.status_code == 200, accepted.content
+    assert not EventInvitation.objects.filter(event=guest_event).exists()
+    link.refresh_from_db()
+    assert link.uses == 0
+
+    confirmed = _confirm(UNKNOWN_EMAIL)
+
+    assert confirmed.status_code == 200, confirmed.content
     assert EventInvitation.objects.filter(event=guest_event, user__email=UNKNOWN_EMAIL).exists()
     link.refresh_from_db()
     assert link.uses == 1
 
 
 @pytest.mark.parametrize("answer", ["no", "maybe"])
-@pytest.mark.parametrize(("closed", "uses"), [(True, 0), (False, 1)])
-def test_link_use_is_the_same_with_or_without_a_yes(
-    guest_event: Event, send: Send, answer: str, closed: bool, uses: int
-) -> None:
-    """The link is claimed only when the rules accept the answer; an attendee can still change the answer."""
+@pytest.mark.parametrize("closed", [True, False])
+def test_link_use_is_the_same_with_or_without_a_yes(guest_event: Event, send: Send, answer: str, closed: bool) -> None:
+    """No request uses the link. At the click, only a person who needs the link uses it."""
     attendee = _attendee(guest_event)
     bystander = _guest("bystander@example.com")
     if closed:
@@ -217,13 +222,20 @@ def test_link_use_is_the_same_with_or_without_a_yes(
 
         assert response.status_code == 200, response.content
         link.refresh_from_db()
+        assert link.uses == 0
+        assert not EventInvitation.objects.filter(event=guest_event).exists()
+
+        if closed and user == bystander:
+            continue
+        confirmed = _confirm(user.email)
+
+        assert confirmed.status_code == 200, confirmed.content
+        assert EventRSVP.objects.get(user=user, event=guest_event).status == answer
+        uses = int(user == bystander)
+        link.refresh_from_db()
         assert link.uses == uses
         assert EventInvitation.objects.filter(event=guest_event, user=user).count() == uses
-
-    if closed:
-        confirmed = _confirm(HOLDER_EMAIL)
-        assert confirmed.status_code == 200, confirmed.content
-        assert EventRSVP.objects.get(user=attendee, event=guest_event).status == answer
+        EventInvitation.objects.filter(event=guest_event).delete()
 
 
 def test_new_guest_can_say_no_to_a_full_event(guest_event: Event, send: Send) -> None:
@@ -486,6 +498,13 @@ def test_refused_checkout_keeps_no_invitation_and_no_link_use(
     accepted = send(url, _cart(unpaid_tier, UNKNOWN_EMAIL), link=link)
 
     assert accepted.status_code == 200, accepted.content
+    assert not EventInvitation.objects.filter(event=guest_event_with_tickets).exists()
+    link.refresh_from_db()
+    assert link.uses == 0
+
+    confirmed = _confirm(UNKNOWN_EMAIL)
+
+    assert confirmed.status_code == 200, confirmed.content
     assert EventInvitation.objects.filter(event=guest_event_with_tickets, user__email=UNKNOWN_EMAIL).exists()
     link.refresh_from_db()
     assert link.uses == 1

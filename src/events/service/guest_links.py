@@ -45,7 +45,7 @@ def claim_invitation_link(user: RevelUser, event: models.Event, event_token: mod
 def claim_carried_link(
     user: RevelUser, event: models.Event, event_token_id: str | None, tier_ids: t.Collection[UUID] = ()
 ) -> None:
-    """Claim the invitation link that a confirmation token carries (guest questionnaires on, #2118).
+    """Claim the invitation link that a confirmation token carries (#2118).
 
     The request only tried the claim and took it back. So a click that is refused, or a guest who has yet to answer
     the questionnaire, does not use up the link. The link may have ended since the request. Then the guest must see

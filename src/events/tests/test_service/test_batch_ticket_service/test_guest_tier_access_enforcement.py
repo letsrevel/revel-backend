@@ -155,12 +155,21 @@ class TestGuestInvitationLinkClaim:
     def test_returning_guest_does_not_consume_a_second_use(
         self, mock_send_email: Mock, guest_event: Event, invited_tier: TicketTier, invitation_link: EventToken
     ) -> None:
+        Event.objects.filter(pk=guest_event.pk).update(max_tickets_per_user=None)
         _checkout(guest_event, invited_tier, "returning@example.com", event_token=invitation_link.pk)
         response = _checkout(guest_event, invited_tier, "returning@example.com", event_token=invitation_link.pk)
 
         assert response.status_code == 200, response.content
         invitation_link.refresh_from_db()
-        assert invitation_link.uses == 1
+        assert invitation_link.uses == 0
+
+        for call in mock_send_email.call_args_list:
+            confirmed = Client().post(
+                reverse("api:confirm_guest_action"), data={"token": call.args[1]}, content_type="application/json"
+            )
+            assert confirmed.status_code == 200, confirmed.content
+            invitation_link.refresh_from_db()
+            assert invitation_link.uses == 1
 
     @pytest.mark.django_db(transaction=True)
     @patch("events.tasks.send_guest_ticket_confirmation.delay")
