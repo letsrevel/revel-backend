@@ -45,6 +45,7 @@ from events.service import (
     venue_service,
 )
 from events.service.attendee_vat_service import get_effective_vat_rate
+from events.service.held_pass_dates import store_ends_of_removed_tickets_after_commit
 from events.service.offline_payment_state import is_offline_paid, record_offline_payment_kept
 from events.service.pending_checkout import lock_for_cascade_delete
 from events.service.seating.pricing import price_paid_is_admin_entered, recorded_or_resolved_price
@@ -673,6 +674,7 @@ def delete_tickets(tickets: QuerySet[Ticket]) -> None:
         selection, tiers=TicketTier.objects.filter(pk__in=selection.values("tier_id")), lock_tickets=True
     )
     locked = lock_tier_then_ticket(selection)
+    store_ends_of_removed_tickets_after_commit(selection)  # dates the clean-up of a kept pass (#2100)
     holding = Counter(
         ticket.tier_id for ticket in locked if ticket.tier_id and ticket.status != Ticket.TicketStatus.CANCELLED
     )

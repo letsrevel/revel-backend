@@ -7,6 +7,7 @@ from events.exceptions import TicketTierHasTicketsError
 from events.models import Ticket, TicketTier
 from events.service import checkbox_cleanup
 from events.service.discount_code_service import codes_scoped_to, deactivate_codes_orphaned_by_delete
+from events.service.held_pass_dates import store_ends_of_removed_tickets_after_commit
 from events.service.pending_checkout import lock_for_cascade_delete
 
 TIER_HAS_TICKETS_MESSAGE = _("This tier has tickets and cannot be deleted. Pause its sales or hide it instead.")
@@ -34,5 +35,6 @@ def delete_ticket_tier(tier: TicketTier) -> None:
         raise TicketTierHasTicketsError(str(TIER_HAS_TICKETS_MESSAGE))
     deactivate_codes_orphaned_by_delete(code_ids, tiers=tiers)
     answer_ids = checkbox_cleanup.acceptance_ids(tickets)  # all PENDING here: unfinished checkouts (#2071)
+    store_ends_of_removed_tickets_after_commit(tickets)  # an unpaid pass ticket can have no tier link (#2100)
     tier.delete()
     checkbox_cleanup.delete_orphaned_acceptances(answer_ids)

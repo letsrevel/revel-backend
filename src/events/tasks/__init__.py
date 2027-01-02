@@ -49,6 +49,7 @@ from events.tasks.invoicing import (
     revalidate_vat_ids_task,
     send_invoice_email_task,
 )
+from events.tasks.kept_holdings import remove_due_kept_holdings
 from events.tasks.member_register import auto_link_member_records, send_member_register_invite
 from events.tasks.organization import (
     reset_demo_data,
@@ -93,6 +94,7 @@ __all__ = [
     "end_yes_rsvps_of_banned_task",
     "erase_unconfirmed_day_members",
     "delete_expired_sale_records",
+    "remove_due_kept_holdings",
     "send_day_member_email",
     "cancel_day_members_of_event",
     "send_day_member_cancelled_email",

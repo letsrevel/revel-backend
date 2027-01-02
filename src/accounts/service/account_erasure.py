@@ -8,7 +8,8 @@ every personal field. The checkbox answers behind a kept ticket or pass stay (#2
 Only the holder name and email stay, on the kept tickets and passes, and the
 billing snapshot on their payments (``buyer_billing_snapshot``; the raw Stripe payload is cleared).
 
-The retention job (a later change) deletes the row when the last covered event ended 120 days ago.
+``events.service.kept_holdings_cleanup`` removes each kept ticket 120 days after its event, and each pass after its
+last covered event. The account row goes when no ticket and no pass is left (#2100).
 """
 
 import typing as t

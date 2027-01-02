@@ -110,8 +110,8 @@ def _check_and_notify_waitlist(event_id: t.Any, old_count: int) -> None:
     if event is None:
         return
 
-    # A cancelled event has no place to give, whoever leaves it
-    if event.status == Event.EventStatus.CANCELLED:
+    # A cancelled or ended event has no place to give, whoever leaves it
+    if event.status == Event.EventStatus.CANCELLED or event.end < timezone.now():
         return
 
     # The lower of the event maximum and the venue capacity, as in the checkout; 0 means no maximum

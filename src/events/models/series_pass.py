@@ -258,6 +258,8 @@ class HeldSeriesPass(TimeStampedModel):
     holder_name = models.CharField(max_length=255, blank=True, default="", db_default="", editable=False)
     # Not an EmailField: a stored snapshot must never fail full_clean on save (as MembershipRecord.email).
     holder_email = models.CharField(max_length=254, blank=True, default="", db_default="", editable=False)
+    # The latest event end of the tickets and tier links that were removed (``events.service.held_pass_dates``).
+    last_covered_end = models.DateTimeField(null=True, blank=True, editable=False)
     attribution = models.JSONField(
         null=True,
         blank=True,

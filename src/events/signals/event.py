@@ -11,10 +11,12 @@ from events.models import (
     DEFAULT_TICKET_TIER_NAME,
     Event,
     OrganizationMilestone,
+    SeriesPassTierLink,
     TicketTier,
 )
 from events.service import (
     day_membership_service,
+    held_pass_dates,
     platform_fee_record_service,
 )
 from events.service.follow_service import get_followers_for_new_event_notification
@@ -56,6 +58,14 @@ def revoke_day_memberships_on_event_delete(sender: type[Event], instance: Event,
 def keep_event_end_on_sale_records(sender: type[Event], instance: Event, **kwargs: t.Any) -> None:
     """The sale records of a deleted event keep its last end, also when a series or an organization goes (#2099)."""
     platform_fee_record_service.keep_event_end(instance)
+
+
+@receiver(pre_delete, sender=SeriesPassTierLink)
+def keep_event_end_on_held_passes(
+    sender: type[SeriesPassTierLink], instance: SeriesPassTierLink, **kwargs: t.Any
+) -> None:
+    """The held passes keep the end of a covered event whose link goes, with the event, the tier or alone (#2100)."""
+    held_pass_dates.store_end_of_removed_link(instance)
 
 
 @receiver(pre_save, sender=Event)
