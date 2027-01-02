@@ -26,8 +26,10 @@ from common.exception_logging import error_summary, traceback_without_text
 logger = structlog.get_logger(__name__)
 
 # Query params that carry credentials (email-link tokens, signed-URL signatures, org/event
-# access tokens, OAuth/OIDC callback code+state). Their values must never reach Tempo (#1042).
-REDACTED_QUERY_PARAMS = frozenset({"token", "sig", "ot", "et", "code", "state", "access_token", "referral_invite"})
+# access tokens, OAuth/OIDC callback code+state, the OIDC return URL). Their values must never reach Tempo (#1042).
+REDACTED_QUERY_PARAMS = frozenset(
+    {"token", "sig", "ot", "et", "code", "state", "access_token", "referral_invite", "return_url"}
+)
 # Path segments that carry credentials: org/event invitation tokens (``/claim-invitation/{token}``;
 # the token *id* is that same secret, so ``/tokens/{token_id}`` too), register invitations
 # (``/member-register-invites/{token}``), referral invitations (``/referral/invitations/{id}``),

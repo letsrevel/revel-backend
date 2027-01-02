@@ -1,6 +1,5 @@
 """Exported OpenTelemetry spans describe an exception without its text."""
 
-import contextlib
 import typing as t
 from unittest import mock
 
@@ -14,7 +13,6 @@ from django.urls import path
 from opentelemetry import trace
 from opentelemetry.instrumentation.celery import CeleryInstrumentor
 from opentelemetry.instrumentation.django import DjangoInstrumentor
-from opentelemetry.instrumentation.instrumentor import BaseInstrumentor  # type: ignore[attr-defined]
 from opentelemetry.instrumentation.psycopg import PsycopgInstrumentor
 from opentelemetry.sdk.trace import ReadableSpan, Span, TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
@@ -22,6 +20,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from opentelemetry.trace import Status, StatusCode
 
 from common.observability import tracing
+from common.tests.instrumentation import instrumented
 
 SENTINEL = "typed-by-a-person"
 
@@ -53,21 +52,6 @@ def provider(restore_sdk: None, exporter: InMemorySpanExporter) -> TracerProvide
     provider = TracerProvider()
     provider.add_span_processor(SimpleSpanProcessor(exporter))
     return provider
-
-
-@contextlib.contextmanager
-def _instrumented(instrumentor: BaseInstrumentor, provider: TracerProvider, **kwargs: t.Any) -> t.Iterator[None]:
-    """Instrument with ``provider``. Then put back the instrumentation that the app startup made, if any."""
-    was_instrumented = instrumentor.is_instrumented_by_opentelemetry
-    if was_instrumented:
-        instrumentor.uninstrument()
-    instrumentor.instrument(tracer_provider=provider, **kwargs)
-    try:
-        yield
-    finally:
-        instrumentor.uninstrument()
-        if was_instrumented:
-            instrumentor.instrument(**kwargs)
 
 
 def _dump(span: ReadableSpan) -> str:
@@ -136,7 +120,7 @@ def test_failed_database_query_records_codes_and_no_text(
 ) -> None:
     """A real failed query on a new psycopg connection, through the psycopg instrumentation."""
     db = connection.settings_dict
-    with django_db_blocker.unblock(), _instrumented(PsycopgInstrumentor(), provider):
+    with django_db_blocker.unblock(), instrumented(PsycopgInstrumentor(), provider):
         with psycopg.connect(
             dbname=db["NAME"], user=db["USER"], password=db["PASSWORD"], host=db["HOST"], port=db["PORT"]
         ) as conn:
@@ -160,7 +144,7 @@ urlpatterns = [path("boom", _failing_view)]
 @pytest.mark.django_db
 @override_settings(ROOT_URLCONF=__name__)
 def test_view_server_error_records_no_text(provider: TracerProvider, exporter: InMemorySpanExporter) -> None:
-    with _instrumented(DjangoInstrumentor(), provider, request_hook=tracing.redact_request_span):
+    with instrumented(DjangoInstrumentor(), provider, request_hook=tracing.redact_request_span):
         response = Client(raise_request_exception=False).get("/boom")
 
     assert response.status_code == 500
@@ -189,7 +173,7 @@ def _retrying_task(self: Task) -> None:  # type: ignore[type-arg]
 
 @pytest.fixture
 def celery_instrumented(provider: TracerProvider) -> t.Iterator[None]:
-    with _instrumented(CeleryInstrumentor(), provider):  # type: ignore[no-untyped-call]
+    with instrumented(CeleryInstrumentor(), provider):  # type: ignore[no-untyped-call]
         yield
 
 

@@ -11,6 +11,7 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
 from common.observability import tracing
+from common.tests.instrumentation import instrumented
 
 
 @pytest.fixture
@@ -19,11 +20,8 @@ def span_exporter() -> t.Iterator[InMemorySpanExporter]:
     exporter = InMemorySpanExporter()
     provider = TracerProvider()
     provider.add_span_processor(SimpleSpanProcessor(exporter))
-    DjangoInstrumentor().instrument(tracer_provider=provider, request_hook=tracing.redact_request_span)
-    try:
+    with instrumented(DjangoInstrumentor(), provider, request_hook=tracing.redact_request_span):
         yield exporter
-    finally:
-        DjangoInstrumentor().uninstrument()
 
 
 def _exported_values(exporter: InMemorySpanExporter) -> list[str]:
@@ -65,6 +63,10 @@ def test_non_credential_query_is_left_untouched(span_exporter: InMemorySpanExpor
         ("/p?code=a&state=b", "/p?code=REDACTED&state=REDACTED"),
         ("/p?access_token=a&x=1", "/p?access_token=REDACTED&x=1"),
         ("/p?x=1", "/p?x=1"),
+        (
+            "/api/auth/oidc/google/start?return_url=%2Fx%3Ftoken%3Dabc&return_host=h",
+            "/api/auth/oidc/google/start?return_url=REDACTED&return_host=h",
+        ),
         ("/p", "/p"),
         ("/p?to%6Ben=abc", "/p?to%6Ben=REDACTED"),  # percent-encoded name
         ("/p?token", "/p?token"),  # no value, nothing to leak
