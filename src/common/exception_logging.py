@@ -12,12 +12,17 @@ import re
 import traceback
 import typing as t
 
-#: Log label -> attribute path. Stripe, Cloudflare, HTTP and SMTP errors carry these machine-readable values.
+#: Log label -> attribute path. Stripe, Cloudflare, HTTP, SMTP and database errors carry these machine-readable values.
 _DETAILS = {
     "code": ("code",),
     "param": ("param",),
     "status": ("http_status", "status_code", "smtp_code", "response.status_code"),
     "request_id": ("request_id",),
+    # Database errors (psycopg). The names come from ``diag`` only: they are schema identifiers.
+    "sqlstate": ("sqlstate",),
+    "constraint": ("diag.constraint_name",),
+    "table": ("diag.table_name",),
+    "column": ("diag.column_name",),
 }
 _IDENTIFIER = re.compile(r"[\w.\[\]-]{1,100}", re.ASCII)
 _MAX_CHAIN = 10

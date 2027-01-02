@@ -24,6 +24,10 @@ Release authors: a release that the previous release's code cannot run against n
 - The organization summary and the operator summary now use the same rule as the revenue report for ticket payments and refunds (#2140).
   - A payment counts only while the tier of its ticket is an online tier.
   - A pass that was paid online and gave a ticket on an offline tier no longer counts here, because the report shows it as an offline sale.
+- The log of an unhandled error follows the failure log rule.
+  - It has `error` (the type and the codes) and `exception` (the frames) in place of the `traceback` and `exception_message` fields.
+  - A database error adds its SQLSTATE, constraint, table and column, in this log and in other failure logs.
+  - More request keys are hidden, and log paths show `REDACTED` in place of a token segment.
 
 ### Fixed
 
