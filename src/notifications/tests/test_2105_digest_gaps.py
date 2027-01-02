@@ -11,6 +11,7 @@ from uuid import UUID
 import pytest
 from celery.exceptions import SoftTimeLimitExceeded
 from django.db import connection, transaction
+from django.db.models import QuerySet
 from django.test.utils import CaptureQueriesContext
 from freezegun import freeze_time
 
@@ -357,6 +358,21 @@ class TestSlot:
         assert dict(after_first)[regular_user.pk] != before_first[regular_user.pk]
         _sweep(MONDAY_9 + timedelta(hours=1))
         assert versions() == after_first
+
+    @pytest.mark.parametrize("recorded", [MONDAY_9 + timedelta(minutes=5), None], ids=["served", "digest_turned_off"])
+    def test_a_sweep_does_not_undo_what_a_later_one_recorded(
+        self, send: MagicMock, regular_user: RevelUser, recorded: datetime | None
+    ) -> None:
+        """A second sweep serves the user, or clears the value, while the first one still runs with nothing to send."""
+        _digest_user(regular_user, Frequency.HOURLY)
+
+        def recorded_by_another_sweep(prefs: NotificationPreference) -> QuerySet[Notification]:
+            NotificationPreference.objects.filter(pk=prefs.pk).update(last_digest_at=recorded)
+            return Notification.objects.none()
+
+        with patch("notifications.service.digest.get_digest_items", side_effect=recorded_by_another_sweep):
+            assert _sweep(MONDAY_9) == 0
+        assert _last_digest_at(regular_user) == recorded
 
     def test_early_stop_still_marks_the_users_with_nothing_to_send(
         self, send: MagicMock, regular_user: RevelUser, member_user: RevelUser

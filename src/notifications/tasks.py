@@ -361,7 +361,10 @@ def send_notification_digests() -> dict[str, t.Any]:
                 )
     finally:
         # Their slot is served too, also when the sweep stops early: a later notification waits for the next slot.
-        NotificationPreference.objects.filter(pk__in=nothing_to_send).update(last_digest_at=started)
+        # Only forward, and never from empty: another sweep can have served the user since, or cleared the value.
+        NotificationPreference.objects.filter(pk__in=nothing_to_send, last_digest_at__lt=started).update(
+            last_digest_at=started
+        )
 
     # The dispatch of these is late or lost. A second one is safe: each channel gets one delivery.
     # Last, so that a failed publish stops no digest; the next hourly run tries again.
