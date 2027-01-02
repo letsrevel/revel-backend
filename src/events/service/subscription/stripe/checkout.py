@@ -542,7 +542,8 @@ def cancel_stripe_subscription_best_effort(subscription: MembershipSubscription,
     (and thus the only handle back to the Stripe object) is outside that safety
     net and must check the return value rather than assume a later sweep will
     clean up. Exception: an ended row without an id that still has its Checkout
-    Session id; the reconcile finds the subscription through that session (#2169).
+    Session id; the nightly retry finds the subscription through that session, for
+    30 days after the row's last change (#2169).
 
     Returns True when the Stripe side is known to be closed — already gone, or
     cancelled after releasing a downgrade schedule Stripe was refusing over — so
