@@ -34,6 +34,7 @@ from events.models import (
     TicketTier,
 )
 from events.service import kept_holdings_cleanup as cleanup
+from events.service.account_deletion_service import lock_holdings_of_account
 from events.service.event_update_service import delete_event
 from events.service.platform_fee_record_service import record_removed_sales
 from events.tasks import kept_holdings as kept_holdings_tasks
@@ -493,21 +494,24 @@ def test_the_end_of_an_event_that_never_took_place_is_not_stored(
     assert not _exists(held)
 
 
-def test_a_covered_event_that_moves_later_wins_over_the_stored_date(
+def test_a_covered_event_that_moves_to_the_future_wins_over_the_stored_date(
     holder: RevelUser, ended_event_factory: Factory
 ) -> None:
-    """The current end of a live event decides, not the date of an earlier run."""
-    covered, upcoming = ended_event_factory(UPCOMING), ended_event_factory(-timedelta(days=30))
+    """The current end of a live event decides. A cancelled pass shows it: no upcoming event holds it."""
+    covered = ended_event_factory(UPCOMING)
     held = _pass(holder, covered)
     _erase(holder)
+    HeldSeriesPass.objects.filter(pk=held.pk).update(
+        status=CANCELLED, last_covered_end=timezone.now() - timedelta(days=130)
+    )
+
+    _run()
+    assert _exists(held)
+
     _age(covered, timedelta(days=121))
     _run()
-    _age(covered, timedelta(days=10))
-    _age(upcoming, timedelta(days=1))
 
-    _run()
-
-    assert _exists(held)
+    assert not _exists(held)
 
 
 def test_a_ticket_for_a_cancelled_event_holds_its_pass(holder: RevelUser, ended_event_factory: Factory) -> None:
@@ -548,7 +552,7 @@ def test_a_ticket_that_arrives_while_the_run_waits_for_the_locks_stays_whole(
     make_ticket(holder, old)
     _erase(holder)
     _age(old, timedelta(days=121))
-    real = cleanup.lock_holdings_of_account
+    real = lock_holdings_of_account
     added: list[Payment] = []
 
     def _add_then_lock(user: RevelUser) -> t.Any:
