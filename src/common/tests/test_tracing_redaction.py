@@ -69,6 +69,10 @@ def test_non_credential_query_is_left_untouched(span_exporter: InMemorySpanExpor
             "/api/organization-admin/o/user-lookup?email=REDACTED",
         ),
         ("/admin/events/event/?q=Jane&o=1", "/admin/events/event/?q=REDACTED&o=1"),
+        (
+            "/admin/events/event/1/change/?_changelist_filters=q%3DJane%2BDoe",
+            "/admin/events/event/1/change/?_changelist_filters=REDACTED",
+        ),
         ("/admin/autocomplete/?term=Jane&app_label=events", "/admin/autocomplete/?term=REDACTED&app_label=events"),
         (
             "/api/auth/oidc/google/start?return_url=%2Fx%3Ftoken%3Dabc&return_host=h",

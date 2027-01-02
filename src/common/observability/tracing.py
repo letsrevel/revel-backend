@@ -27,10 +27,11 @@ logger = structlog.get_logger(__name__)
 
 # Query params whose values must never reach Tempo (#1042): credentials (email-link tokens, signed-URL
 # signatures, org/event access tokens, OAuth/OIDC callback code+state, the OIDC return URL) and text that a
-# person typed (``search``, ``email``, and ``q`` / ``term`` of the Django admin search and autocomplete).
+# person typed (``search``, ``email``, and the Django admin ``q``, ``term`` and ``_changelist_filters``, which
+# carries the changelist search to the object pages).
 REDACTED_QUERY_PARAMS = frozenset(
     {"token", "sig", "ot", "et", "code", "state", "access_token", "referral_invite", "return_url"}
-    | {"search", "email", "q", "term"}
+    | {"search", "email", "q", "term", "_changelist_filters"}
 )
 # Path segments that carry credentials: org/event invitation tokens (``/claim-invitation/{token}``;
 # the token *id* is that same secret, so ``/tokens/{token_id}`` too), register invitations
