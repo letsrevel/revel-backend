@@ -25,7 +25,6 @@ from unfold.widgets import UnfoldBooleanWidget
 from accounts.utils.profile import normalized_name
 from common.models import SiteSettings
 from events import models
-from events.admin import member_status
 from events.admin.row_guard import (
     STALE_VALUE_MESSAGE,
     ShownRowForm,
@@ -36,7 +35,6 @@ from events.admin.row_guard import (
 )
 from events.admin.row_guard import _is_stale as _is_stale  # re-exported for its test
 from events.service.blacklist_service import lock_organization_for_staff_changes
-from events.utils.membership_access import is_banned_status
 from events.utils.refund_policy import MAX_CANCELLATION_DEADLINE_MINUTES, effective_cancellation_deadline_minutes
 from events.utils.ticket_tier_groups import waitlist_group_message
 
@@ -359,13 +357,16 @@ class LockStaffRowsMixin:
 
 
 # --- Custom Forms ---
-class OrganizationStaffForm(forms.ModelForm):  # type: ignore[type-arg]
+class OrganizationStaffForm(ShownRowForm):
     """Custom form to manage the 'permissions' JSONField for OrganizationStaff.
 
     ``shown_default`` holds the general permissions that the page showed. An edited row whose stored general
     permissions differ from it is refused, as in :class:`EditGuardForm`. It is one input per row and not one per
-    checkbox, because Django refuses a POST with too many inputs (``DATA_UPLOAD_MAX_NUMBER_FIELDS``).
+    checkbox, because Django refuses a POST with too many inputs (``DATA_UPLOAD_MAX_NUMBER_FIELDS``). The shown
+    ``user`` is guarded as in :class:`ShownRowForm`.
     """
+
+    guarded_fields = ("user",)
 
     shown_default = ShownValueField(required=False)
 
@@ -388,7 +389,7 @@ class OrganizationStaffForm(forms.ModelForm):  # type: ignore[type-arg]
             # Populate form fields from the instance's permissions JSON
             default_perms = self._stored_default()
             self.fields["shown_default"].initial = json.dumps(default_perms, sort_keys=True)
-            if self.is_bound and not self.instance._state.adding:
+            if self.is_bound and (not self.instance._state.adding or is_removed_row(self)):
                 # An edit is a difference from the page, not from a value that was stored later.
                 shown = self._shown_default()
                 default_perms = default_perms if shown is None else shown
@@ -409,7 +410,8 @@ class OrganizationStaffForm(forms.ModelForm):  # type: ignore[type-arg]
     def clean(self) -> dict[str, t.Any] | None:
         cleaned_data = super().clean()
         if not self.instance._state.adding and self.has_changed() and self._shown_default() != self._stored_default():
-            self.add_error(None, STALE_VALUE_MESSAGE)
+            if not self.non_field_errors():  # the stale ``user`` check may have said it already
+                self.add_error(None, STALE_VALUE_MESSAGE)
         return cleaned_data
 
     def save(self, commit: bool = True) -> models.OrganizationStaff:
@@ -428,130 +430,30 @@ class OrganizationStaffForm(forms.ModelForm):  # type: ignore[type-arg]
         return t.cast(models.OrganizationStaff, super().save(commit))
 
 
-class OrganizationMemberForm(ShownRowForm):
-    """Keep a newer member status or tier (#2144), and refuse what ``update_member`` refuses (#2151).
-
-    See :class:`ShownRowForm`. A checked row is locked before it is compared, after its live subscriptions. The
-    member page checks always.
-    """
-
-    _locked_row: dict[str, t.Any]
-
-    # In the inline, Django adds ``organization`` after ``__init__`` and it is not editable there.
-    guarded_fields = ("user", "organization", "status", "tier")
-
-    shown = ShownValueField(required=False)  # the member page; the inline has one input for all rows
-
-    class Meta:
-        model = models.OrganizationMember
-        fields = "__all__"
-
-    def _stored_values(self, cleaned_data: dict[str, t.Any]) -> dict[str, t.Any] | None:
-        # The organization before the member, as in the member services. A ban also removes the staff role.
-        if is_banned_status(cleaned_data.get("status")):
-            lock_organization_for_staff_changes(cleaned_data.get("organization") or self.instance.organization)
-        # The subscriptions before the member: the stored pair and the posted one.
-        user, organization = cleaned_data.get("user"), cleaned_data.get("organization")
-        member_status.lock_row_subscriptions(
-            [
-                (self.instance.user_id, self.instance.organization_id),
-                (
-                    user.pk if user else self.instance.user_id,
-                    organization.pk if organization else self.instance.organization_id,
-                ),
-            ]
-        )
-        stored = (
-            models.OrganizationMember.objects.select_for_update(of=("self",))
-            .filter(pk=self.instance.pk)
-            .values_list(*(self._column(name) for name in self._guarded))
-            .first()
-        )
-        if stored is None:
-            return None
-        self._locked_row = dict(zip(self._guarded, stored, strict=True))
-        return self._locked_row
-
-    def clean(self) -> dict[str, t.Any] | None:
-        cleaned_data = super().clean()
-        # Without errors, the stale check passed, and it read the locked row if status or tier was edited.
-        if cleaned_data is not None and not self.instance._state.adding and not self.errors:
-            if refusal := member_status.refusal_of(self, getattr(self, "_locked_row", {})):
-                self.add_error(None, refusal)
-        return cleaned_data
-
-
-class OrganizationMemberRowForm(OrganizationMemberForm):
-    """A member row on the organization page: its shown values come from the formset."""
-
-    shown = None  # type: ignore[assignment]  # removes the declared field
-
-
-class OrganizationMemberFormSet(ShownRowsFormSet):
-    """The member rows: locks in one order (#2144), and a save through ``update_member`` (#2151).
-
-    ``pauses`` holds the rows that ``OrganizationAdmin`` pauses after the commit of the page.
-    """
-
-    pauses: list[member_status.DeferredPause]
-
-    def full_clean(self) -> None:
-        """Lock the live subscriptions of all edited rows, then the rows in pk order, before any form compares."""
-        if self.is_bound:
-            edited = [form for form in self.initial_forms if form.has_changed()]
-            member_status.lock_row_subscriptions(
-                (user_id, self.instance.pk)
-                for form in edited
-                for user_id in (form.instance.user_id, self.data.get(form.add_prefix("user")))
-            )
-            list(
-                models.OrganizationMember.objects.select_for_update(of=("self",))
-                .filter(pk__in=[form.instance.pk for form in edited])
-                .order_by("pk")
-                .values_list("pk", flat=True)
-            )
-        super().full_clean()
-
-    def save_existing_objects(self, commit: bool = True) -> t.Any:
-        """As Django, but the log entry of the page does not name a status that is not saved yet."""
-        self.pauses = []
-        saved = super().save_existing_objects(commit)
-        paused = {pause.member_pk for pause in self.pauses}
-        changed = (
-            (obj, [name for name in fields if not (name == "status" and obj.pk in paused)])
-            for obj, fields in self.changed_objects
-        )
-        self.changed_objects = [(obj, fields) for obj, fields in changed if fields]
-        return saved
-
-    def save_existing(self, form: t.Any, obj: t.Any, commit: bool = True) -> t.Any:
-        """Save a row as the member page does, but leave a pause (only the status) for after the commit."""
-        obj = form.save(commit=False)
-        if commit and (stored := member_status.save_member_edit(form, defer_pause=True)):
-            self.pauses.append(member_status.DeferredPause(obj.pk, obj.user_id, stored, str(obj.user)))
-        return obj
+class PartialSaveRowsFormSet(SaveEditedFieldsFormSetMixin, ShownRowsFormSet):
+    """The formset of a :class:`ShownRowForm` inline whose rows are saved with ``update_fields``."""
 
 
 # --- Inlines ---
 class OrganizationStaffInline(TabularInline):  # type: ignore[misc]
     model = models.OrganizationStaff
     form = OrganizationStaffForm
+    formset = ShownRowsFormSet
     extra = 1
     autocomplete_fields = ["user"]
     fields = ["user", "shown_default"] + [f"default_{key}" for key in models.PermissionMap.model_fields]
 
 
-class OrganizationMemberInline(TabularInline):  # type: ignore[misc]
-    model = models.OrganizationMember
-    form = OrganizationMemberRowForm
-    formset = OrganizationMemberFormSet
-    extra = 1
-    autocomplete_fields = ["user", "tier"]
-    fields = ["user", "status", "tier"]
+class EventSeriesRowForm(ShownRowForm):
+    """A series row on the organization page (#2154)."""
+
+    guarded_fields = ("name", "slug")
 
 
 class EventSeriesInline(TabularInline):  # type: ignore[misc]
     model = models.EventSeries
+    form = EventSeriesRowForm
+    formset = PartialSaveRowsFormSet
     extra = 1
     show_change_link = True
     # No inline delete: it would call ``obj.delete()`` and skip ``event_series_service.delete_event_series`` (#1499).
@@ -560,21 +462,32 @@ class EventSeriesInline(TabularInline):  # type: ignore[misc]
     prepopulated_fields = {"slug": ("name",)}
 
 
+class OrganizationQuestionnaireRowForm(ShownRowForm):
+    """A questionnaire row on the organization page (#2154)."""
+
+    guarded_fields = (
+        *("questionnaire", "event_series", "events", "questionnaire_type", "max_submission_age"),
+        *("members_exempt", "per_event", "requires_evaluation"),
+    )
+
+
 class OrganizationQuestionnaireInline(TabularInline):  # type: ignore[misc]
     model = models.OrganizationQuestionnaire
+    form = OrganizationQuestionnaireRowForm
+    formset = PartialSaveRowsFormSet
     extra = 1
     autocomplete_fields = ["questionnaire"]
     filter_horizontal = ["events", "event_series"]
+
+    def get_queryset(self, request: HttpRequest) -> QuerySet[models.OrganizationQuestionnaire]:
+        """Prefetch the guarded many-to-many fields."""
+        return t.cast(QuerySet[t.Any], super().get_queryset(request)).prefetch_related("events", "event_series")
 
 
 class MembershipTierRowForm(ShownRowForm):
     """A tier row on the organization page (#2150)."""
 
     guarded_fields = ("name", "description")
-
-
-class PartialSaveRowsFormSet(SaveEditedFieldsFormSetMixin, ShownRowsFormSet):
-    """The formset of a :class:`ShownRowForm` inline whose rows are saved with ``update_fields``."""
 
 
 class MembershipTierInline(TabularInline):  # type: ignore[misc]
@@ -586,8 +499,16 @@ class MembershipTierInline(TabularInline):  # type: ignore[misc]
     readonly_fields = ["kind"]  # immutable; inline-created tiers are always STANDARD (the model default)
 
 
+class VenueRowForm(ShownRowForm):
+    """A venue row on the organization page (#2154)."""
+
+    guarded_fields = ("name", "slug", "capacity")
+
+
 class VenueInline(TabularInline):  # type: ignore[misc]
     model = models.Venue
+    form = VenueRowForm
+    formset = PartialSaveRowsFormSet
     extra = 0
     show_change_link = True
     fields = ["name", "slug", "capacity"]
@@ -721,13 +642,28 @@ class TicketTierInline(GrantsTemporaryTierMixin, TabularInline):  # type: ignore
         return t.cast(bool, super().has_add_permission(request, obj))
 
 
+class EventInvitationRowForm(ShownRowForm):
+    """An invitation row on the event page (#2154)."""
+
+    guarded_fields = (
+        *("user", "waives_questionnaire", "waives_purchase", "overrides_max_attendees", "waives_membership_required"),
+        *("waives_rsvp_deadline", "waives_apply_deadline", "custom_message", "tiers"),
+    )
+
+
 class EventInvitationInline(TabularInline):  # type: ignore[misc]
     model = models.EventInvitation
+    form = EventInvitationRowForm
+    formset = PartialSaveRowsFormSet
     extra = 1
     autocomplete_fields = ["user"]
     # raw_id: the tiers multi-select enumerates every TicketTier across all events,
     # one Event __str__ query per <option> (#880).
     raw_id_fields = ["tiers"]
+
+    def get_queryset(self, request: HttpRequest) -> QuerySet[models.EventInvitation]:
+        """Prefetch the guarded many-to-many field."""
+        return t.cast(QuerySet[t.Any], super().get_queryset(request)).prefetch_related("tiers")
 
 
 class EventRSVPRowForm(ShownRowForm):
@@ -841,8 +777,16 @@ class TicketInline(TabularInline):  # type: ignore[misc]
         return formset
 
 
+class EventWaitListRowForm(ShownRowForm):
+    """A waitlist row on the event page (#2154)."""
+
+    guarded_fields = ("user",)
+
+
 class EventWaitListInline(TabularInline):  # type: ignore[misc]
     model = models.EventWaitList
+    form = EventWaitListRowForm
+    formset = PartialSaveRowsFormSet
     extra = 0
     autocomplete_fields = ["user"]
     readonly_fields = ["created_at"]

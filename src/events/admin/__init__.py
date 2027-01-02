@@ -35,16 +35,18 @@ from events.admin.invoice import (
     PlatformFeeInvoiceAdmin,
     PlatformFeeRecordAdmin,
 )
+from events.admin.membership import (
+    MembershipTierAdmin,
+    OrganizationMemberAdmin,
+    OrganizationMembershipRequestAdmin,
+    OrganizationStaffAdmin,
+)
 from events.admin.membership_record import MembershipRecordAdmin
 from events.admin.nudge import OrganizationNudgeAdmin
 from events.admin.organization import (
-    MembershipTierAdmin,
     OrganizationAdmin,
     OrganizationContactMessageAdmin,
-    OrganizationMemberAdmin,
-    OrganizationMembershipRequestAdmin,
     OrganizationQuestionnaireAdmin,
-    OrganizationStaffAdmin,
     OrganizationTokenAdmin,
 )
 from events.admin.organization_domain import OrganizationDomainAdmin

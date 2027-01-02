@@ -534,7 +534,9 @@ class RecurrenceRuleAdmin(ModelAdmin):  # type: ignore[misc]
 
 
 @admin.register(models.EventInvitation)
-class EventInvitationAdmin(ModelAdmin, UserLinkMixin, EventLinkMixin):  # type: ignore[misc]
+class EventInvitationAdmin(SaveEditedFieldsMixin, ModelAdmin, UserLinkMixin, EventLinkMixin):  # type: ignore[misc]
+    form = EditGuardForm
+
     list_display = ["__str__", "user_link", "event_link", "tier_names", "waives_questionnaire", "waives_purchase"]
     list_select_related = ["user", "event"]
     list_filter = [("event", AutocompleteSelectFilter)]

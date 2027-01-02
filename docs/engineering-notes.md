@@ -344,6 +344,21 @@ nothing. The data-export task takes the same lock for the whole export.
   - Accepted limit: the organization page raises its organization lock to `FOR UPDATE` when it saves the organization.
     A subscription that starts after the page locked the subscriptions is locked after that, and its commit needs
     `KEY SHARE` on the organization. The two can deadlock, and Postgres stops one side.
+  - The admin refuses to change the `user` or the `organization` of a member with a live subscription (#2153). It reads
+    the subscriptions in a new query after the member row lock, because one can commit before that lock.
+  - Accepted limit: a subscribe that runs at the same time and is not committed yet is not visible to that check. A
+    subscribe takes the advisory lock `lock_register_transfer`. The admin does not take it: an ONLINE checkout holds it
+    during its Stripe calls, and the organization page would wait for it with the organization lock held.
+- An admin delete of members (#2152: the delete page, the delete checkbox of the organization page, the bulk delete) uses
+  `member_status.remove_members`. It locks the live subscriptions of all the members in one query (pk order), then the
+  member rows (pk order), then calls `remove_member` for each, in the same order, which locks the `MembershipRecord`.
+  The organization page also holds the organization lock. A member whose user or organization changed between the
+  load and the lock is refused: its subscriptions are not locked, and a lock on them now would invert the order.
+  - The organization page removes the ticked rows before it saves the edited ones, so an edited row can take the user of a
+    removed one. It uses the stored user, because Django copies the posted user into the instance of a ticked row too.
+    Errors of a ticked row go in the `clean()` of the formset: Django drops the errors of its form.
+  - The Stripe cancels run after the commit, one by one, in the request. See
+    [membership-subscriptions](architecture/membership-subscriptions.md#service-layer) for what retries them.
 - A ban (`ban_existing_member`) and `remove_member` take the live subscriptions, then the member, then the
   `MembershipRecord` (#1653). This is the order of `record_payment`. The lock helper is `lock_live_subscriptions`.
   The waitlist cleanup of a ban locks `Event` rows, which come before `MembershipRecord`. So it runs after commit in

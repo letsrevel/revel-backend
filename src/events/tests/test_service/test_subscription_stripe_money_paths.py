@@ -29,9 +29,11 @@ from events.models import (
     Organization,
     OrganizationMember,
 )
+from events.service.stripe_webhooks import StripeEventHandler
 from events.service.subscription import lifecycle as subscription_lifecycle
 from events.service.subscription import plans as subscription_plans
 from events.service.subscription.stripe import checkout as subscription_stripe_checkout
+from events.service.subscription.stripe import plan_change as subscription_stripe_plan_change
 from events.service.subscription.stripe import sync as subscription_stripe_sync
 
 pytestmark = pytest.mark.django_db
@@ -182,6 +184,42 @@ class TestCancelBestEffortRefusals:
         assert mock_cancel.call_count == 2
         online_subscription.refresh_from_db()
         assert online_subscription.stripe_schedule_id == ""
+
+    @pytest.mark.parametrize("live", [True, False])
+    @pytest.mark.parametrize("source", ["release", "webhook"])
+    @mock.patch(RELEASE)
+    def test_release_syncs_the_member_only_from_a_live_subscription(
+        self,
+        mock_release: mock.Mock,
+        online_subscription: MembershipSubscription,
+        subscriber: RevelUser,
+        source: str,
+        live: bool,
+    ) -> None:
+        if not live:
+            online_subscription.status = MembershipSubscription.SubscriptionStatus.CANCELLED
+        online_subscription.stripe_schedule_id = "sub_sched_1"
+        online_subscription.save(update_fields=["status", "stripe_schedule_id"])
+        member = OrganizationMember.objects.create(organization=online_subscription.organization, user=subscriber)
+        assert member.tier_id is None
+
+        if source == "release":
+            subscription_stripe_plan_change.release_online_schedule(online_subscription)
+            mock_release.assert_called_once()
+        else:
+            event = mock.Mock(**{"data.object": {"id": "sub_sched_1"}})
+            StripeEventHandler(event).handle_subscription_schedule_released(event)
+
+        online_subscription.refresh_from_db()
+        assert online_subscription.stripe_schedule_id == ""
+        member.refresh_from_db()
+        assert member.status == OrganizationMember.MembershipStatus.ACTIVE
+        assert member.tier_id == (online_subscription.plan.tier_id if live else None)
+
+        if source == "release":  # the flag is gone from the instance: a later save syncs again
+            online_subscription.save(update_fields=["updated_at"])
+            member.refresh_from_db()
+            assert member.tier_id == online_subscription.plan.tier_id
 
     @mock.patch(RELEASE)
     @mock.patch(CANCEL)

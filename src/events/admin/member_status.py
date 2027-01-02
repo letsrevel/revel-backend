@@ -23,8 +23,15 @@ logger = structlog.get_logger(__name__)
 
 Status = models.OrganizationMember.MembershipStatus
 
-# The refusals of ``update_member`` that have a message for the person who makes the change.
-REFUSALS = (HttpError, SubscriptionPlanChangeRefusedError)
+
+class MemberMovedError(Exception):
+    """A member row got another user or organization between its load and its lock."""
+
+    message = "The member was moved meanwhile. Reload the page and try again."
+
+
+# The refusals of a member change that have a message for the person who makes it.
+REFUSALS = (HttpError, SubscriptionPlanChangeRefusedError, MemberMovedError)
 
 
 class MemberEdit(t.NamedTuple):
@@ -66,6 +73,60 @@ def lock_row_subscriptions(rows: t.Iterable[tuple[t.Any, t.Any]]) -> None:
     organization_service.lock_live_subscriptions_of(
         [(user_id, organization_id) for user_id, organization_id in pairs if user_id and organization_id]
     )
+
+
+def remove_members(loaded: dict[UUID, tuple[UUID, UUID]]) -> list[models.OrganizationMember]:
+    """Remove members as ``remove_member`` does, so that their live subscriptions end too (#2152).
+
+    Args:
+        loaded: Member pk to ``(user_id, organization_id)``, as the caller read them without a lock.
+
+    Returns:
+        The removed members with their stored values. A row that was already gone is absent.
+
+    Raises:
+        MemberMovedError: A stored pair differs from the loaded one. Nothing is written.
+    """
+    with transaction.atomic():
+        lock_row_subscriptions(loaded.values())
+        members = list(
+            models.OrganizationMember.objects.select_for_update(of=("self",))
+            .select_related("user", "organization")
+            .filter(pk__in=loaded)
+            .order_by("pk")
+        )
+        # The subscriptions of another pair are not locked, and a lock after the member would invert the lock order.
+        if any((member.user_id, member.organization_id) != loaded[member.pk] for member in members):
+            raise MemberMovedError
+        for member in members:
+            organization_service.remove_member(member.organization, member.user)
+    return members
+
+
+def move_refusals(form: forms.ModelForm, locked: dict[str, t.Any]) -> dict[str, str]:  # type: ignore[type-arg]
+    """Refuse to move a member row while the stored member has a live subscription (#2153).
+
+    Call it after the member row is locked: a subscription can commit between the subscription locks and that lock.
+
+    Args:
+        form: A clean form of an existing member, whose stale check passed.
+        locked: The stored values of the locked member row, by field name.
+
+    Returns:
+        Field name to message. Empty when the edit does not move the member, or may move it.
+    """
+    moved = [name for name in ("user", "organization") if name in form.changed_data]
+    if not moved:
+        return {}
+    live = models.MembershipSubscription.objects.filter(
+        user_id=locked["user"],
+        # The inline does not guard ``organization``: there it is the one of the page.
+        organization_id=locked.get("organization", form.instance.organization_id),
+    ).exclude(status__in=models.MembershipSubscription.TERMINAL_STATUSES)
+    if not live.exists():
+        return {}
+    message = "This member has a live subscription. End the subscription first, then change the {}."
+    return {name: message.format(name) for name in moved}
 
 
 def refusal_of(form: forms.ModelForm, locked: dict[str, t.Any]) -> str | None:  # type: ignore[type-arg]

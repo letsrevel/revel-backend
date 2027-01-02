@@ -18,7 +18,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from accounts.models import RevelUser
-from events.admin.organization import MembershipTierAdmin
+from events.admin.membership import MembershipTierAdmin
 from events.exceptions import MembershipTierInUseError
 from events.models import (
     Event,

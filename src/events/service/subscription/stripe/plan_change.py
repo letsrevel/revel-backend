@@ -68,6 +68,27 @@ def _classify_plan_change(
     )
 
 
+def clear_schedule_fields(subscription: MembershipSubscription) -> None:
+    """Clear the schedule id and the pending downgrade of ``subscription``, and save it.
+
+    The save of a subscription that already ended does not sync the member.
+    """
+    update_fields = ["stripe_schedule_id", "updated_at"]
+    subscription.stripe_schedule_id = ""
+    if subscription.pending_plan_id:
+        subscription.pending_plan = None
+        update_fields.append("pending_plan")
+    if not subscription.is_terminal:
+        subscription.save(update_fields=update_fields)
+        return
+    # An ended row synced the member when it ended. The person can have a new member row since then.
+    subscription._skip_member_sync = True  # type: ignore[attr-defined]
+    try:
+        subscription.save(update_fields=update_fields)
+    finally:
+        del subscription._skip_member_sync  # type: ignore[attr-defined]
+
+
 def release_online_schedule(subscription: MembershipSubscription) -> None:
     """Release any Stripe SubscriptionSchedule bound to ``subscription``, clearing local state.
 
@@ -107,12 +128,7 @@ def release_online_schedule(subscription: MembershipSubscription) -> None:
         )
         raise HttpError(502, str(_("Payment processing failed. Please try again later."))) from exc
 
-    update_fields = ["stripe_schedule_id", "updated_at"]
-    subscription.stripe_schedule_id = ""
-    if subscription.pending_plan_id:
-        subscription.pending_plan = None
-        update_fields.append("pending_plan")
-    subscription.save(update_fields=update_fields)
+    clear_schedule_fields(subscription)
 
 
 def resolve_refused_cancel(

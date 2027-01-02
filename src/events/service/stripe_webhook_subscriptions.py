@@ -22,6 +22,7 @@ from events.service import sale_record_refunds, stripe_incidents
 from events.service.stripe_webhook_refunds import _stripe_refund_outcome, is_refund_failure_delivery
 from events.service.subscription import refunds as subscription_refunds
 from events.service.subscription.stripe import checkout as subscription_stripe_checkout
+from events.service.subscription.stripe import plan_change as subscription_stripe_plan_change
 from events.service.subscription.stripe import sync as subscription_stripe_sync
 from events.service.subscription.stripe.payloads import stripe_account_kwargs
 from events.utils.currency import from_stripe_amount, to_stripe_amount
@@ -650,12 +651,7 @@ class SubscriptionWebhookHandlersMixin:
         )
         if subscription is None:
             return
-        update_fields = ["stripe_schedule_id", "updated_at"]
-        subscription.stripe_schedule_id = ""
-        if subscription.pending_plan_id:
-            subscription.pending_plan = None
-            update_fields.append("pending_plan")
-        subscription.save(update_fields=update_fields)
+        subscription_stripe_plan_change.clear_schedule_fields(subscription)
         logger.info(
             "subscription_schedule_released_cleared",
             subscription_id=str(subscription.pk),

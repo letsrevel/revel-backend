@@ -3,6 +3,7 @@
 Kept apart from ``base.py``, which imports from here. This module must not import from ``events.admin``.
 """
 
+import copy
 import json
 import typing as t
 
@@ -69,8 +70,15 @@ def _texts(values: dict[str, t.Any]) -> dict[str, str]:
     return {name: "" if value is None else str(value) for name, value in values.items()}
 
 
+def _instance_value(instance: models.Model, name: str) -> t.Any:
+    """The column value, or the sorted primary keys of a many-to-many field (``.all()`` uses a prefetch)."""
+    if instance._meta.get_field(name).many_to_many:
+        return ",".join(sorted(str(obj.pk) for obj in getattr(instance, name).all()))
+    return getattr(instance, _column(type(instance), name))
+
+
 def _instance_values(instance: models.Model, names: list[str]) -> dict[str, t.Any]:
-    return {name: getattr(instance, _column(type(instance), name)) for name in names}
+    return {name: _instance_value(instance, name) for name in names}
 
 
 def _valid_row(row: t.Any, names: list[str]) -> dict[str, str] | None:
@@ -138,8 +146,32 @@ class ShownRowForm(forms.ModelForm):  # type: ignore[type-arg]
         ]
 
     def full_clean(self) -> None:
+        stored = copy.copy(self.instance)  # ``_post_clean`` writes the posted values to the instance
         super().full_clean()
         ignore_untouched_removed_row(self)
+        if self._is_untouched_row():
+            self.errors.clear()
+            self._use_stored_values(stored)
+
+    def _use_stored_values(self, stored: models.Model) -> None:
+        """Give an untouched row its stored values: the formset compares a new row with them for duplicates."""
+        for name in self._guarded:
+            if self._meta.model._meta.get_field(name).many_to_many:
+                continue
+            value = self.cleaned_data.get(name)
+            # By column, so that only a changed or a missing link is loaded.
+            if name not in self.cleaned_data or getattr(value, "pk", value) != getattr(stored, self._column(name)):
+                self.cleaned_data[name] = getattr(stored, name)
+
+    def _is_untouched_row(self) -> bool:
+        """Whether this is an existing inline row that the admin did not edit or tick. Django does not write it.
+
+        Its errors must not block the page, for example when an object that it links to was deleted meanwhile.
+        """
+        if self.prefix is None or self.instance._state.adding or self._shown() is None:
+            return False
+        ticked = "DELETE" in self.fields and self["DELETE"].data
+        return not ticked and not self.has_changed()
 
     def clean(self) -> dict[str, t.Any] | None:
         cleaned_data = super().clean()
@@ -167,6 +199,9 @@ class ShownRowForm(forms.ModelForm):  # type: ignore[type-arg]
         values: dict[str, t.Any] = {}
         for name, text in shown.items():
             model_field = t.cast("models.Field[t.Any, t.Any]", self._meta.model._meta.get_field(name))
+            if model_field.many_to_many:
+                values[name] = text.split(",") if text else []
+                continue
             try:
                 values[name] = model_field.to_python(text) if text else text
             except ValidationError:  # a forged value: ``clean`` refuses an edit, as it differs from the stored one
