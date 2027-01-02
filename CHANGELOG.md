@@ -11,7 +11,7 @@ Release authors: a release that the previous release's code cannot run against n
 
 ### Added
 
-- The membership payment list of an organization can also show the payments of deleted accounts, without the name (#2140).
+- The membership payment list of an organization can also show the succeeded and refunded payments of deleted accounts, without the name (#2140).
   - Set the new query parameter `include_removed=true`.
   - The default is `false`, and the list then stays as it was.
   - With the parameter, the succeeded and refunded rows add up to the membership total of the revenue report.
@@ -28,7 +28,7 @@ Release authors: a release that the previous release's code cannot run against n
 ### Fixed
 
 - The money totals of the organization summary and the operator summary stay the same after a buyer deletes the account (#2140).
-  - The organization summary is now also sent when its only activity is the sale of a deleted account.
+  - The organization summary is now also sent when its only activity is an online ticket sale of a deleted account.
 - A late Stripe event no longer counts a failed refund of a membership payment again (#2141).
   - The payment is no longer marked as refunded, and the live subscription is no longer cancelled.
   - Revel now always reads the current refunds from Stripe.
