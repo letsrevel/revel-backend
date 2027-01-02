@@ -11,6 +11,7 @@ from unittest import mock
 
 import pytest
 import stripe
+from celery.exceptions import SoftTimeLimitExceeded
 from django.utils import timezone
 
 from accounts.models import RevelUser
@@ -225,13 +226,39 @@ def test_rows_outside_the_scope_make_no_session_read(
     stripe_api.cancel.assert_not_called()
 
 
+def test_row_that_ended_29_days_ago_is_still_retried(
+    make_row: t.Callable[..., MembershipSubscription], stripe_api: mock.MagicMock
+) -> None:
+    row = make_row()
+    MembershipSubscription.objects.filter(pk=row.pk).update(updated_at=timezone.now() - datetime.timedelta(days=29))
+    stripe_api.session_retrieve.return_value = _session(row)
+
+    assert reconcile_stripe_subscriptions()["unlinked_cancelled"] == 1
+
+
+def test_time_limit_in_this_step_does_not_stop_the_linked_rows(
+    make_row: t.Callable[..., MembershipSubscription], stripe_api: mock.MagicMock
+) -> None:
+    """Slow Stripe reads can use up the time limit of the task, so the linked rows go first."""
+    make_row("linked", stripe_checkout_session_id="", stripe_subscription_id="sub_linked")
+    make_row()
+    stripe_api.subscription_retrieve.return_value = {"id": "sub_linked", "status": "active"}
+    stripe_api.session_retrieve.side_effect = SoftTimeLimitExceeded
+
+    with pytest.raises(SoftTimeLimitExceeded):
+        reconcile_stripe_subscriptions()
+
+    stripe_api.cancel.assert_called_once_with("sub_linked")
+
+
 def test_one_failed_session_read_does_not_stop_the_next_rows(
     make_row: t.Callable[..., MembershipSubscription], stripe_api: mock.MagicMock
 ) -> None:
+    # The task reads the newest row first, so the good row comes after both failures.
     rows = {
-        "cs_gone": make_row("gone", stripe_checkout_session_id="cs_gone"),
-        "cs_down": make_row("down", stripe_checkout_session_id="cs_down"),
         "cs_good": make_row("good", stripe_checkout_session_id="cs_good"),
+        "cs_down": make_row("down", stripe_checkout_session_id="cs_down"),
+        "cs_gone": make_row("gone", stripe_checkout_session_id="cs_gone"),
     }
 
     def retrieve(session_id: str, **kwargs: t.Any) -> dict[str, t.Any]:
@@ -245,6 +272,7 @@ def test_one_failed_session_read_does_not_stop_the_next_rows(
 
     counters = reconcile_stripe_subscriptions()
 
+    assert [call.args[0] for call in stripe_api.session_retrieve.call_args_list] == ["cs_gone", "cs_down", "cs_good"]
     assert (counters["missing"], counters["errors"], counters["unlinked_cancelled"]) == (1, 1, 1)
     stripe_api.cancel.assert_called_once_with(STRIPE_SUB_ID)
 

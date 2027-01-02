@@ -689,7 +689,6 @@ def reconcile_stripe_subscriptions() -> SubscriptionReconcileCounters:
         "ledger_backfilled": 0,
         "unlinked_cancelled": 0,
     }
-    _cancel_live_unlinked_subscriptions(now, counters)
 
     candidate_ids = list(
         MembershipSubscription.objects.filter(
@@ -784,6 +783,9 @@ def reconcile_stripe_subscriptions() -> SubscriptionReconcileCounters:
                 subscription_id=str(sub_id),
                 stripe_invoice_id=latest_invoice["id"],
             )
+
+    # Last: when Stripe is slow, the time limit must not stop the repair of the linked rows above.
+    _cancel_live_unlinked_subscriptions(now, counters)
 
     logger.info("reconcile_stripe_subscriptions_done", **counters)
     return counters
