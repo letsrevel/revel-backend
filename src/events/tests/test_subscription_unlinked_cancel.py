@@ -14,6 +14,7 @@ import pytest
 import stripe
 from celery.exceptions import SoftTimeLimitExceeded
 from django.utils import timezone
+from kombu.exceptions import OperationalError
 
 from accounts.models import RevelUser
 from events.models import MembershipSubscription, MembershipSubscriptionPlan, MembershipTier, Organization
@@ -248,6 +249,17 @@ def test_nightly_reconcile_starts_the_task_before_its_own_work(
         reconcile_stripe_subscriptions()
 
     delay.assert_called_once_with()
+
+
+def test_broker_failure_does_not_stop_the_nightly_reconcile(make_row: t.Callable[..., MembershipSubscription]) -> None:
+    make_row(stripe_subscription_id="sub_linked")
+    with (
+        mock.patch(
+            "events.tasks.subscriptions.cancel_unlinked_stripe_subscriptions.delay", side_effect=OperationalError
+        ),
+        mock.patch("stripe.Subscription.retrieve", return_value={"id": "sub_linked", "status": "canceled"}),
+    ):
+        assert reconcile_stripe_subscriptions()["checked"] == 1
 
 
 def test_one_failed_session_read_does_not_stop_the_next_rows(

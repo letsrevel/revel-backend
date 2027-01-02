@@ -9,6 +9,7 @@ from celery import shared_task
 from django.db import models, transaction
 from django.db.models.functions import TruncDate
 from django.utils import timezone
+from kombu.exceptions import OperationalError
 
 from events.models import MembershipPayment, MembershipSubscription, MembershipSubscriptionPlan
 from events.utils.subscription_payment import (
@@ -693,7 +694,11 @@ def reconcile_stripe_subscriptions() -> SubscriptionReconcileCounters:
     from events.service.subscription.stripe import sync as subscription_stripe_sync
     from events.service.subscription.stripe.payloads import stripe_account_kwargs
 
-    cancel_unlinked_stripe_subscriptions.delay()
+    try:
+        cancel_unlinked_stripe_subscriptions.delay()
+    except OperationalError:
+        # The broker refused the task. Repair the linked rows anyway; the next night starts it again.
+        logger.exception("cancel_unlinked_stripe_subscriptions_dispatch_failed")
 
     now = timezone.now()
     counters: SubscriptionReconcileCounters = {
