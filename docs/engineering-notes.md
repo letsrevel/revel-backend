@@ -1487,7 +1487,7 @@ the task on in the admin.
 
 - A ticket goes when its event ended more than 120 days ago, in any status. Each ticket has its own limit.
 - A pass goes when its last covered event ended more than 120 days ago and its series has no upcoming event. Upcoming
-  means: not ended, not cancelled, not the series template; a draft counts. A cancelled pass does not wait for upcoming events.
+  means: not ended, not cancelled, not the series template; a draft counts. A cancelled event is not covered, but a ticket for it still counts. A cancelled pass does not wait for upcoming events.
 - The last covered event is read from `SeriesPassTierLink` and from the tickets of the pass. The tickets alone are not
   enough, because they go before the pass.
 - A pass without any covered event stays. The log `kept_holdings_cleanup_done` counts them (`passes_without_event`).
@@ -1495,7 +1495,7 @@ the task on in the admin.
   built, it makes no credit note.
 - Payments, refunds and files go with the ticket, and the checkbox answers go with their last ticket or pass.
   `record_removed_sales` writes the sale records first, so the revenue stays the same.
-- `attendee_count` of the past event goes down with each removed ticket, as on a full account deletion.
+- `attendee_count` of the past event goes down with each removed active or checked-in ticket, as on a full account deletion.
   `TicketTier.quantity_sold` stays: it says how many places were sold (#1639).
 - One transaction for each account, with the locks of the account deletion. When no ticket and no pass is left, the task
   queues `delete_user_account` for the row. An erased row without holdings is found again on the next run.

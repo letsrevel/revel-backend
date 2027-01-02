@@ -93,34 +93,17 @@ def snapshot_holders(user: "RevelUser", kept: KeptHoldings) -> None:
     HeldSeriesPass.objects.filter(pk__in=kept.pass_ids).update(holder_name=name, holder_email=user.email)
 
 
-def release_capacity_of_account(user: "RevelUser") -> None:
-    """Give back the tier and series-pass slots of the unfinished checkouts that deleting ``user`` cascades away.
+def lock_holdings_of_account(user: "RevelUser") -> tuple[list[Ticket], list[HeldSeriesPass]]:
+    """Lock the tickets and held passes of ``user``, with their payments, series passes and tiers. Change nothing.
 
-    Call it inside the deletion transaction, before ``user.delete()``. Only PENDING tickets and PENDING
-    held passes give back their slot, like the checkout reclaim. An issued ticket or pass (ACTIVE or
-    checked in) keeps its slot: deleting an account does not cancel what was bought, and giving the slot
-    back could sell the same place twice.
+    The canonical lock order: Payment -> HeldSeriesPass -> SeriesPass -> TicketTier -> Ticket, each in pk order.
+    The Payment lock also takes the payments of the account for tickets of other persons.
 
-    One locked snapshot drives every release: the canonical lock order (Payment -> HeldSeriesPass ->
-    SeriesPass -> TicketTier -> Ticket, each in pk order, then the DiscountCode rows), with statuses read
-    only under those locks. Decrements are floored at zero, and the freed events get waitlist processing.
-    The Payment lock also takes the payments of the account for tickets of other persons: they cascade with
-    the account too, and ``platform_fee_record_service`` copies them.
-    After commit, the open Stripe Checkout sessions of the pending payments and passes are expired.
+    Returns:
+        The locked tickets and the locked held passes, with the statuses read under the locks.
     """
-    # A checkout or pass purchase cannot insert a row for this account now: it waits for the account row lock
-    # that the deletion task holds (``lock_account_for_checkout``).
-    # ponytail: a waitlist offer that is written for this account after the snapshot below is cascaded by
-    # ``user.delete()`` without starting the waitlist. The window is tiny; closing it would need the account
-    # row lock in the waitlist processing.
     ticket_ids = list(Ticket.objects.filter(user=user).values_list("pk", flat=True))
     held_ids = list(HeldSeriesPass.objects.filter(user=user).values_list("pk", flat=True))
-    # The account's PENDING waitlist offers hold places too, and they cascade with it.
-    offer_event_ids = set(
-        WaitlistOffer.objects.filter(user=user, status=WaitlistOffer.WaitlistOfferStatus.PENDING).values_list(
-            "event_id", flat=True
-        )
-    )
     list(
         Payment.objects.select_for_update(of=("self",))
         .filter(Q(ticket_id__in=ticket_ids) | Q(user=user))
@@ -137,11 +120,36 @@ def release_capacity_of_account(user: "RevelUser") -> None:
         .order_by("pk")
         .values_list("pk", flat=True)
     )
-    pending = [
-        ticket
-        for ticket in lock_tier_then_ticket(Ticket.objects.filter(pk__in=ticket_ids, user=user))
-        if ticket.status == Ticket.TicketStatus.PENDING
-    ]
+    return list(lock_tier_then_ticket(Ticket.objects.filter(pk__in=ticket_ids, user=user))), locked_passes
+
+
+def release_capacity_of_account(user: "RevelUser") -> None:
+    """Give back the tier and series-pass slots of the unfinished checkouts that deleting ``user`` cascades away.
+
+    Call it inside the deletion transaction, before ``user.delete()``. Only PENDING tickets and PENDING
+    held passes give back their slot, like the checkout reclaim. An issued ticket or pass (ACTIVE or
+    checked in) keeps its slot: deleting an account does not cancel what was bought, and giving the slot
+    back could sell the same place twice.
+
+    One locked snapshot drives every release: :func:`lock_holdings_of_account`, then the DiscountCode rows,
+    with statuses read only under those locks. Decrements are floored at zero, and the freed events get waitlist
+    processing. The payments of the account for tickets of other persons are locked too: they cascade with the
+    account, and ``platform_fee_record_service`` copies them.
+    After commit, the open Stripe Checkout sessions of the pending payments and passes are expired.
+    """
+    # A checkout or pass purchase cannot insert a row for this account now: it waits for the account row lock
+    # that the deletion task holds (``lock_account_for_checkout``).
+    # ponytail: a waitlist offer that is written for this account after the snapshot below is cascaded by
+    # ``user.delete()`` without starting the waitlist. The window is tiny; closing it would need the account
+    # row lock in the waitlist processing.
+    # The account's PENDING waitlist offers hold places too, and they cascade with it.
+    offer_event_ids = set(
+        WaitlistOffer.objects.filter(user=user, status=WaitlistOffer.WaitlistOfferStatus.PENDING).values_list(
+            "event_id", flat=True
+        )
+    )
+    locked_tickets, locked_passes = lock_holdings_of_account(user)
+    pending = [ticket for ticket in locked_tickets if ticket.status == Ticket.TicketStatus.PENDING]
 
     for tier_id, count in sorted(Counter(ticket.tier_id for ticket in pending).items()):
         TicketTier.objects.filter(pk=tier_id).update(quantity_sold=Greatest(F("quantity_sold") - count, Value(0)))
@@ -154,7 +162,9 @@ def release_capacity_of_account(user: "RevelUser") -> None:
     for event_id in sorted({ticket.event_id for ticket in pending} | offer_event_ids):
         enqueue_waitlist_processing(event_id)
 
-    _expire_open_sessions_after_commit(user, ticket_ids, [held.pk for held in locked_passes])
+    _expire_open_sessions_after_commit(
+        user, [ticket.pk for ticket in locked_tickets], [held.pk for held in locked_passes]
+    )
 
 
 def release_capacity_of_force_deleted_holdings(user: "RevelUser") -> None:

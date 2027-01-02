@@ -237,7 +237,9 @@ def delete_user_account(
     An account that still holds issued tickets or series passes for an event
     that is upcoming or ended less than 120 days ago is not deleted: it is
     erased in place (see :mod:`accounts.service.account_erasure`), so that the
-    holdings stay valid. A second run on such an erased account does nothing.
+    holdings stay valid. A second run on an erased account that has a ticket or
+    pass of any status does nothing: ``events.remove_due_kept_holdings`` removes
+    them when their time is over.
     ``force_full_delete`` (the superuser admin action) deletes the row anyway.
 
     Any live membership subscription is cancelled first — see

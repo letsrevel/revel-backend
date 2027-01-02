@@ -21,7 +21,9 @@ from accounts.tasks import delete_user_account
 from conftest import RevelUserFactory
 from events.models import (
     CheckboxAcceptance,
+    DiscountCode,
     Event,
+    EventRSVP,
     HeldSeriesPass,
     Payment,
     PlatformFeeRecord,
@@ -343,6 +345,63 @@ def test_pass_answers_stay_while_the_pass_stays(holder: RevelUser, ended_event_f
     assert not _exists(answers)
 
 
+# ---- places
+
+
+@pytest.mark.parametrize("due", [False, True])
+def test_an_unpaid_kept_ticket_keeps_its_place(holder: RevelUser, ended_event_factory: Factory, due: bool) -> None:
+    """Staff can set a kept offline ticket back to PENDING. The run gives back no place and no discount use."""
+    old, other_event = ended_event_factory(UPCOMING), ended_event_factory(-timedelta(days=30))
+    make_ticket(holder, old)
+    code = DiscountCode.objects.create(
+        organization=old.organization, code="KEPT", discount_type="percentage", discount_value=10, times_used=1
+    )
+    unpaid = make_ticket(holder, old if due else other_event, discount_code=code)
+    TicketTier.objects.filter(pk=unpaid.tier_id).update(quantity_sold=1)
+    _erase(holder)
+    Ticket.objects.filter(pk=unpaid.pk).update(status=Ticket.TicketStatus.PENDING)
+    _age(old, timedelta(days=121))
+
+    _run()
+
+    code.refresh_from_db()
+    assert _exists(unpaid) is not due
+    assert (TicketTier.objects.get(pk=unpaid.tier_id).quantity_sold, code.times_used) == (1, 1)
+
+
+@pytest.mark.parametrize("status", [ACTIVE, CANCELLED])
+def test_a_second_deletion_run_keeps_a_pass_without_a_ticket(
+    holder: RevelUser, ended_event_factory: Factory, status: str
+) -> None:
+    """The pass alone keeps the account row, in any status, with the name and email that were kept."""
+    held = _pass(holder, ended_event_factory(UPCOMING))
+    _erase(holder)
+    HeldSeriesPass.objects.filter(pk=held.pk).update(status=status)
+
+    delete_user_account(str(holder.pk))
+
+    held.refresh_from_db()
+    assert _exists(holder)
+    assert held.holder_email == HOLDER_EMAIL
+
+
+def test_a_cancelled_linked_event_does_not_hold_the_pass(holder: RevelUser, ended_event_factory: Factory) -> None:
+    """A cancelled event is not covered, so its later date does not extend the time of the pass."""
+    covered, cancelled = ended_event_factory(UPCOMING), ended_event_factory(-timedelta(days=300))
+    held = _pass(holder, covered)
+    Event.objects.filter(pk=cancelled.pk).update(event_type=Event.EventType.PUBLIC)
+    cancelled.refresh_from_db()
+    tier = TicketTier.objects.create(event=cancelled, name="Later", price=0, payment_method="free")
+    SeriesPassTierLink.objects.create(series_pass=held.series_pass, event=cancelled, tier=tier)
+    _erase(holder)
+    Event.objects.filter(pk=cancelled.pk).update(status=Event.EventStatus.CANCELLED)
+    _age(covered, timedelta(days=121))
+
+    _run()
+
+    assert not _exists(held)
+
+
 # ---- scope
 
 
@@ -353,13 +412,15 @@ def test_a_live_account_is_not_touched(holder: RevelUser, other: RevelUser, ende
     live_ticket = make_ticket(other, event)
     live_pass = _pass(other, event)
     live_payment = make_payment(live_ticket)
+    rsvp = EventRSVP.objects.create(event=event, user=other, status=EventRSVP.RsvpStatus.YES)
+    live_answers = _answers(other, event=event, rsvp=rsvp)
     _erase(holder)
     _age(event, timedelta(days=121))
 
     _run()
 
     assert not _exists(erased_ticket)
-    assert [_exists(row) for row in (live_ticket, live_pass, live_payment, other)] == [True] * 4
+    assert [_exists(row) for row in (live_ticket, live_pass, live_payment, live_answers, other)] == [True] * 5
 
 
 def test_user_id_limits_the_run_to_one_account(

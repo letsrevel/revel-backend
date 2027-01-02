@@ -124,7 +124,7 @@ class Accounts(t.NamedTuple):
 
 @pytest.fixture
 def accounts(revel_user_factory: RevelUserFactory, organization: Organization) -> Accounts:
-    """Two erased accounts with due and not-due rows."""
+    """Two erased accounts with due and not-due rows, and rows that no count may include."""
     ada = revel_user_factory.create_user(
         username="ada@example.com", email="ada@example.com", first_name="Ada", last_name="Lovelace"
     )
@@ -148,6 +148,10 @@ def accounts(revel_user_factory: RevelUserFactory, organization: Organization) -
     link_tier = TicketTier.objects.create(event=covered, name="Covered", price=10)
     SeriesPassTierLink.objects.create(series_pass=due_pass.series_pass, event=covered, tier=link_tier)
     _held_pass(ada, empty_series)  # it covers no event
+    live = revel_user_factory.create_user(username="live@example.com", email="live@example.com")
+    _payment(_ticket(live, old))
+    for series_pass in SeriesPass.objects.all():
+        HeldSeriesPass.objects.create(series_pass=series_pass, user=live, status="active", price_paid=0)
 
     for user in (ada, bob):
         delete_user_account(str(user.pk))
@@ -156,14 +160,21 @@ def accounts(revel_user_factory: RevelUserFactory, organization: Organization) -
     Ticket.objects.filter(pk=cancelled.pk).update(status=Ticket.TicketStatus.CANCELLED)
     for payment in (due, kept):
         _pending_refund(payment)
+    Refund.objects.create(
+        payment=bobs,
+        amount=Decimal("1.00"),
+        currency="EUR",
+        status=Refund.RefundStatus.SUCCEEDED,
+        source=Refund.Source.ORGANIZER_API,
+    )
     _dispute(due, Dispute.DisputeStatus.NEEDS_RESPONSE)
     _dispute(bobs, Dispute.DisputeStatus.WON)
     _dispute(kept, Dispute.DisputeStatus.UNDER_REVIEW)
-    for number, payment in enumerate((due, kept)):
+    for number, payment in enumerate((due, kept, bobs)):
         AttendeeInvoice.objects.create(
             stripe_session_id=payment.stripe_session_id,
             invoice_number=f"D-{number}",
-            status=AttendeeInvoice.InvoiceStatus.DRAFT,
+            status=AttendeeInvoice.InvoiceStatus.ISSUED if payment == bobs else AttendeeInvoice.InvoiceStatus.DRAFT,
             total_gross=10,
             total_net=10,
             total_vat=0,

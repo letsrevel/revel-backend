@@ -39,7 +39,7 @@ from events.models import (
     SeriesPassTierLink,
     Ticket,
 )
-from events.service.account_deletion_service import HOLDINGS_RETENTION, KeptHoldings, release_capacity_of_account
+from events.service.account_deletion_service import HOLDINGS_RETENTION, KeptHoldings, lock_holdings_of_account
 from events.service.platform_fee_record_service import record_removed_sales
 
 logger = structlog.get_logger(__name__)
@@ -77,7 +77,13 @@ def _due_tickets(now: datetime) -> QuerySet[Ticket]:
 
 def _kept_passes() -> QuerySet[HeldSeriesPass]:
     """The passes of erased accounts, each with ``last_end``: the end of its last covered event, or None."""
-    links = SeriesPassTierLink.objects.filter(series_pass=OuterRef("series_pass_id")).order_by().values("series_pass")
+    # A cancelled event is not covered (``SeriesPass.covered_tier_links``). Its ticket still counts: it holds the pass.
+    links = (
+        SeriesPassTierLink.objects.filter(series_pass=OuterRef("series_pass_id"))
+        .exclude(event__status=Event.EventStatus.CANCELLED)
+        .order_by()
+        .values("series_pass")
+    )
     tickets = Ticket.objects.filter(held_pass=OuterRef("pk")).order_by().values("held_pass")
     return HeldSeriesPass.objects.filter(user__erased_at__isnull=False).annotate(
         # GREATEST of Postgres ignores NULL.
@@ -132,15 +138,16 @@ def _remove_due_holdings(user_id: UUID, now: datetime) -> tuple[int, int, bool]:
     user = RevelUser.objects.select_for_update(no_key=True).filter(pk=user_id, erased_at__isnull=False).first()
     if user is None:  # deleted meanwhile
         return 0, 0, False
-    # It takes the locks on payments, passes, tiers and tickets. An erased account has no PENDING place to give back.
-    release_capacity_of_account(user)
+    # Only the locks. release_capacity_of_account would give back the place of a PENDING ticket, and staff can set a
+    # kept offline ticket back to PENDING. The sold count of a tier stays (#1639).
+    locked_tickets, locked_passes = lock_holdings_of_account(user)
     # ponytail: the event rows are not locked, so an event that moves to a later date at this moment can still lose
     # a due ticket. Lock the events (they come before the tickets) if old events are ever moved in practice.
     due_tickets = frozenset(_due_tickets(now).filter(user=user).values_list("pk", flat=True))
     due_passes = frozenset(_due_passes(now).filter(user=user).values_list("pk", flat=True))
     kept = KeptHoldings(
-        ticket_ids=frozenset(Ticket.objects.filter(user=user).values_list("pk", flat=True)) - due_tickets,
-        pass_ids=frozenset(HeldSeriesPass.objects.filter(user=user).values_list("pk", flat=True)) - due_passes,
+        ticket_ids=frozenset(ticket.pk for ticket in locked_tickets) - due_tickets,
+        pass_ids=frozenset(held.pk for held in locked_passes) - due_passes,
     )
     if due_tickets or due_passes:
         record_removed_sales(user, kept)

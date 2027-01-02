@@ -324,10 +324,10 @@ Key behaviors:
 
 #### Sales of Deleted Accounts
 
-The revenue of a period is the same before and after an account deletion ([ADR-0023](../adr/0023-sale-records-after-account-deletion.md)). `platform_fee_record_service.record_removed_sales` runs in the deletion transaction and writes one `PlatformFeeRecord` for each paid sale that the deletion removes. A ticket that stays with the erased account stays a live sale and gets no record.
+The revenue of a period is the same before and after an account deletion ([ADR-0023](../adr/0023-sale-records-after-account-deletion.md)). `platform_fee_record_service.record_removed_sales` runs in the deletion transaction and writes one `PlatformFeeRecord` for each paid sale that the deletion removes. A ticket that stays with the erased account stays a live sale until the clean-up `events.remove_due_kept_holdings` removes it, 120 days after its event. The clean-up then writes its record in the same way (#2100).
 
 - **Content:** date, amount, net, VAT, rate, reverse charge, country, discount, refunds, event and tier name (or membership plan), ticket number and Stripe ids. No name, email address or user id. The Stripe ids and the ticket number can still lead to a person: treat a record as personal data.
-- **Tax:** fixed at the deletion. A later change of the organization's VAT rate moves live offline sales, but not records.
+- **Tax:** fixed when the ticket is removed (at the deletion, or at the clean-up of a kept ticket). A later change of the organization's VAT rate moves live offline sales, but not records.
 - **Read order:** live rows first, then records. If a sale is in both, the record counts.
 - **Other readers:** the organization summary and the operator summary read the same rows as the report (`events.service.collected_money`), live rows and records in one SQL statement. The organization's membership payment list shows the records with `include_removed=true`, without the name.
 - **Report:** in the membership sheet, the member name and email address are empty for a record. The report hash includes the records, so a deletion makes the next request build a new file.
