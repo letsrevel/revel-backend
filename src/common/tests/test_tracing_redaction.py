@@ -63,6 +63,13 @@ def test_non_credential_query_is_left_untouched(span_exporter: InMemorySpanExpor
         ("/p?code=a&state=b", "/p?code=REDACTED&state=REDACTED"),
         ("/p?access_token=a&x=1", "/p?access_token=REDACTED&x=1"),
         ("/p?x=1", "/p?x=1"),
+        ("/api/events/?search=Jane+Doe&page=2", "/api/events/?search=REDACTED&page=2"),
+        (
+            "/api/organization-admin/o/user-lookup?email=a%40b.com",
+            "/api/organization-admin/o/user-lookup?email=REDACTED",
+        ),
+        ("/admin/events/event/?q=Jane&o=1", "/admin/events/event/?q=REDACTED&o=1"),
+        ("/admin/autocomplete/?term=Jane&app_label=events", "/admin/autocomplete/?term=REDACTED&app_label=events"),
         (
             "/api/auth/oidc/google/start?return_url=%2Fx%3Ftoken%3Dabc&return_host=h",
             "/api/auth/oidc/google/start?return_url=REDACTED&return_host=h",

@@ -188,7 +188,7 @@ A span follows the failure log rule. `init_tracing` calls `redact_span_exception
 - a status description is the same summary, or empty;
 - the Celery attribute `celery.retry.reason` is the type name only.
 
-The URL attributes of the server span go through `redact_url_value`. Do not put typed text into a span attribute or event yourself.
+The URL attributes of the server span go through `redact_url_value`. It masks the values of the query parameters in `REDACTED_QUERY_PARAMS`: credentials and typed text. Add a new parameter there when it holds one of these. Do not put typed text into a span attribute or event yourself.
 
 ---
 

@@ -25,10 +25,12 @@ from common.exception_logging import error_summary, traceback_without_text
 
 logger = structlog.get_logger(__name__)
 
-# Query params that carry credentials (email-link tokens, signed-URL signatures, org/event
-# access tokens, OAuth/OIDC callback code+state, the OIDC return URL). Their values must never reach Tempo (#1042).
+# Query params whose values must never reach Tempo (#1042): credentials (email-link tokens, signed-URL
+# signatures, org/event access tokens, OAuth/OIDC callback code+state, the OIDC return URL) and text that a
+# person typed (``search``, ``email``, and ``q`` / ``term`` of the Django admin search and autocomplete).
 REDACTED_QUERY_PARAMS = frozenset(
     {"token", "sig", "ot", "et", "code", "state", "access_token", "referral_invite", "return_url"}
+    | {"search", "email", "q", "term"}
 )
 # Path segments that carry credentials: org/event invitation tokens (``/claim-invitation/{token}``;
 # the token *id* is that same secret, so ``/tokens/{token_id}`` too), register invitations
@@ -46,7 +48,7 @@ _URL_ATTRIBUTES = ("http.target", "http.url", "url.full", "url.query", "url.path
 
 
 def redact_url_value(value: str, *, bare_query: bool = False) -> str:
-    """Replace credential query-param values and secret path segments with REDACTED.
+    """Replace the masked query-param values and secret path segments with REDACTED.
 
     Args:
         value: A full URL, a path with query string, or (``bare_query``) just the query string.
