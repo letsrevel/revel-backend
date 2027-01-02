@@ -93,6 +93,14 @@ def _pass(user: RevelUser, event: Event, *, link: bool = True, status: str = ACT
     return HeldSeriesPass.objects.create(series_pass=series_pass, user=user, status=status, price_paid=0)
 
 
+def _link(held: HeldSeriesPass, event: Event) -> None:
+    """Make the series pass of ``held`` cover ``event`` too."""
+    Event.objects.filter(pk=event.pk).update(event_type=Event.EventType.PUBLIC)
+    event.refresh_from_db()
+    tier = TicketTier.objects.create(event=event, name="Linked", price=0, payment_method="free")
+    SeriesPassTierLink.objects.create(series_pass=held.series_pass, event=event, tier=tier)
+
+
 def _answers(user: RevelUser, **kwargs: t.Any) -> CheckboxAcceptance:
     return CheckboxAcceptance.objects.create(
         user=user,
@@ -390,10 +398,7 @@ def test_a_cancelled_linked_event_does_not_hold_the_pass(holder: RevelUser, ende
     """A cancelled event is not covered, so its later date does not extend the time of the pass."""
     covered, cancelled = ended_event_factory(UPCOMING), ended_event_factory(-timedelta(days=300))
     held = _pass(holder, covered)
-    Event.objects.filter(pk=cancelled.pk).update(event_type=Event.EventType.PUBLIC)
-    cancelled.refresh_from_db()
-    tier = TicketTier.objects.create(event=cancelled, name="Later", price=0, payment_method="free")
-    SeriesPassTierLink.objects.create(series_pass=held.series_pass, event=cancelled, tier=tier)
+    _link(held, cancelled)
     _erase(holder)
     Event.objects.filter(pk=cancelled.pk).update(status=Event.EventStatus.CANCELLED)
     _age(covered, timedelta(days=121))
@@ -427,6 +432,136 @@ def test_a_pass_goes_on_time_when_its_event_is_deleted_after_the_tickets(
 
     assert not _exists(held)
     assert not _exists(holder)
+
+
+@pytest.mark.parametrize("stored_at", ["erasure", "run"])
+def test_a_pass_goes_on_time_when_the_erasure_removed_its_old_ticket(
+    holder: RevelUser, ended_event_factory: Factory, stored_at: str
+) -> None:
+    """The erasure stores the date. A run also stores it for an account that was erased before, with nothing due."""
+    covered, upcoming = ended_event_factory(timedelta(days=130)), ended_event_factory(UPCOMING)
+    held = _pass(holder, covered)
+    ticket = make_ticket(holder, covered, held_pass=held)
+    _erase(holder)
+    assert (_exists(ticket), _exists(held)) == (False, True)
+    if stored_at == "run":
+        HeldSeriesPass.objects.filter(pk=held.pk).update(last_covered_end=None)
+        _run()
+    delete_event(covered)
+    _age(upcoming, timedelta(days=1))
+
+    _run()
+
+    assert not _exists(held)
+    assert not _exists(holder)
+
+
+def test_a_pass_goes_when_its_only_event_was_cancelled(holder: RevelUser, ended_event_factory: Factory) -> None:
+    """The erasure removes the cancelled ticket. The end of the cancelled event still ends the time of the pass."""
+    covered = ended_event_factory(UPCOMING)
+    held = _pass(holder, covered)
+    make_ticket(holder, covered, status=Ticket.TicketStatus.CANCELLED, held_pass=held)
+    Event.objects.filter(pk=covered.pk).update(status=Event.EventStatus.CANCELLED)
+    _erase(holder)
+    _age(covered, timedelta(days=119))
+    _run()
+    assert _exists(held)
+    _age(covered, timedelta(days=121))
+
+    _run()
+
+    assert not _exists(held)
+
+
+def test_the_end_of_an_event_that_never_took_place_is_not_stored(
+    holder: RevelUser, ended_event_factory: Factory
+) -> None:
+    """A future event that is deleted later does not extend the time of the pass."""
+    covered, future = ended_event_factory(UPCOMING), ended_event_factory(-timedelta(days=300))
+    held = _pass(holder, covered)
+    _link(held, future)
+    make_ticket(holder, covered, held_pass=held)
+    _erase(holder)
+    _age(covered, timedelta(days=121))
+    _run()
+    for event in (covered, future):
+        event.refresh_from_db()
+        delete_event(event)
+
+    _run()
+
+    assert not _exists(held)
+
+
+def test_a_covered_event_that_moves_later_wins_over_the_stored_date(
+    holder: RevelUser, ended_event_factory: Factory
+) -> None:
+    """The current end of a live event decides, not the date of an earlier run."""
+    covered, upcoming = ended_event_factory(UPCOMING), ended_event_factory(-timedelta(days=30))
+    held = _pass(holder, covered)
+    _erase(holder)
+    _age(covered, timedelta(days=121))
+    _run()
+    _age(covered, timedelta(days=10))
+    _age(upcoming, timedelta(days=1))
+
+    _run()
+
+    assert _exists(held)
+
+
+def test_a_ticket_for_a_cancelled_event_holds_its_pass(holder: RevelUser, ended_event_factory: Factory) -> None:
+    """The ticket is not due yet, so the pass is not due either."""
+    covered, cancelled = ended_event_factory(UPCOMING), ended_event_factory(-timedelta(days=8))
+    held = _pass(holder, covered)
+    ticket = make_ticket(holder, cancelled, held_pass=held)
+    _erase(holder)
+    Event.objects.filter(pk=cancelled.pk).update(status=Event.EventStatus.CANCELLED)
+    _age(covered, timedelta(days=200))
+    _age(cancelled, timedelta(days=100))
+
+    result = _run()
+
+    assert (_exists(ticket), _exists(held), result.failed) == (True, True, 0)
+
+
+def test_a_pass_that_stays_keeps_its_place(holder: RevelUser, ended_event_factory: Factory) -> None:
+    """A run that removes a ticket of the account gives no place of the remaining pass back."""
+    covered, _upcoming = ended_event_factory(UPCOMING), ended_event_factory(-timedelta(days=30))
+    held = _pass(holder, covered)
+    ticket = make_ticket(holder, covered, held_pass=held)
+    SeriesPass.objects.filter(pk=held.series_pass_id).update(quantity_sold=1)
+    _erase(holder)
+    _age(covered, timedelta(days=121))
+
+    _run()
+
+    assert (_exists(ticket), _exists(held)) == (False, True)
+    assert SeriesPass.objects.get(pk=held.series_pass_id).quantity_sold == 1
+
+
+def test_a_ticket_that_arrives_while_the_run_waits_for_the_locks_stays_whole(
+    holder: RevelUser, ended_event_factory: Factory
+) -> None:
+    """A pass extension can add a ticket before the run gets its locks. The sale and the ticket stay live."""
+    old, later = ended_event_factory(UPCOMING), ended_event_factory(-timedelta(days=30))
+    make_ticket(holder, old)
+    _erase(holder)
+    _age(old, timedelta(days=121))
+    real = cleanup.lock_holdings_of_account
+    added: list[Payment] = []
+
+    def _add_then_lock(user: RevelUser) -> t.Any:
+        locked = real(user)
+        added.append(make_payment(make_ticket(user, later)))
+        return locked
+
+    with patch.object(cleanup, "lock_holdings_of_account", _add_then_lock):
+        result = _run()
+
+    assert (result.tickets, result.failed) == (1, 0)
+    assert _exists(added[0].ticket)
+    assert not PlatformFeeRecord.objects.filter(pk=added[0].pk).exists()
 
 
 @pytest.mark.parametrize(("status", "sold_after"), [(ACTIVE, 1), (CANCELLED, 2)])

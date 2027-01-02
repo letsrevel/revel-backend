@@ -9,8 +9,9 @@ Each of them goes on its own, in any status:
 
 The last covered event comes from the links of the pass and from its tickets. The tickets alone are not enough: they
 go first, and the pass would then look like a pass that covers nothing. Without its tickets, a past event can be
-deleted, and its link goes with it. So the clean-up writes ``HeldSeriesPass.last_covered_end`` when it removes tickets,
-and that date counts when no covered event is left. A pass that never covered an event stays.
+deleted, and its link goes with it. So the erasure and each run store the end of the last covered event that is over
+in ``HeldSeriesPass.last_covered_end``, and that date counts when no covered event is left. A pass that never covered
+an event stays.
 
 The account row goes, through the normal account deletion, when no ticket and no pass is left.
 """
@@ -24,8 +25,8 @@ from uuid import UUID
 import structlog
 from celery.exceptions import SoftTimeLimitExceeded
 from django.db import transaction
-from django.db.models import Count, Exists, F, Max, OuterRef, Q, QuerySet, Subquery, Value
-from django.db.models.functions import Coalesce, Greatest
+from django.db.models import Count, Exists, F, OuterRef, Q, QuerySet, Value
+from django.db.models.functions import Greatest
 
 from accounts.models import RevelUser
 from accounts.service.account_erasure import delete_related_files_after_commit
@@ -40,10 +41,15 @@ from events.models import (
     Payment,
     Refund,
     SeriesPass,
-    SeriesPassTierLink,
     Ticket,
 )
-from events.service.account_deletion_service import HOLDINGS_RETENTION, KeptHoldings, lock_holdings_of_account
+from events.service.account_deletion_service import (
+    HOLDINGS_RETENTION,
+    KeptHoldings,
+    lock_holdings_of_account,
+    store_last_covered_ends,
+    with_last_end,
+)
 from events.service.platform_fee_record_service import record_removed_sales
 
 logger = structlog.get_logger(__name__)
@@ -80,25 +86,8 @@ def _due_tickets(now: datetime) -> QuerySet[Ticket]:
 
 
 def _kept_passes() -> QuerySet[HeldSeriesPass]:
-    """The passes of erased accounts, each with ``last_end``: the end of its last covered event, or None."""
-    # A cancelled event is not covered (``SeriesPass.covered_tier_links``). Its ticket still counts: it holds the pass.
-    links = (
-        SeriesPassTierLink.objects.filter(series_pass=OuterRef("series_pass_id"))
-        .exclude(event__status=Event.EventStatus.CANCELLED)
-        .order_by()
-        .values("series_pass")
-    )
-    tickets = Ticket.objects.filter(held_pass=OuterRef("pk")).order_by().values("held_pass")
-    return HeldSeriesPass.objects.filter(user__erased_at__isnull=False).annotate(
-        # GREATEST of Postgres ignores NULL.
-        last_end=Coalesce(
-            Greatest(
-                Subquery(links.annotate(last=Max("event__end")).values("last")),
-                Subquery(tickets.annotate(last=Max("event__end")).values("last")),
-            ),
-            "last_covered_end",
-        )
-    )
+    """The passes of erased accounts, each with ``last_end``."""
+    return with_last_end(HeldSeriesPass.objects.filter(user__erased_at__isnull=False))
 
 
 def _due_passes(now: datetime) -> QuerySet[HeldSeriesPass]:
@@ -129,7 +118,7 @@ def has_holdings(user: RevelUser) -> bool:
 
 
 def count_passes_without_event() -> int:
-    """The kept passes that cover no event. No rule ends them, so they stay."""
+    """The kept passes that never covered an event. No rule ends them, so they stay."""
     return _kept_passes().filter(last_end__isnull=True).count()  # type: ignore[misc]
 
 
@@ -147,21 +136,19 @@ def _remove_due_holdings(user_id: UUID, now: datetime) -> tuple[int, int, bool]:
         return 0, 0, False
     # Only the locks. release_capacity_of_account would give back the place of a PENDING ticket, and staff can set a
     # kept offline ticket back to PENDING. The sold count of a tier stays (#1639).
-    locked_tickets, locked_passes = lock_holdings_of_account(user)
+    _tickets, locked_passes = lock_holdings_of_account(user)
     # ponytail: the event rows are not locked, so an event that moves to a later date at this moment can still lose
     # a due ticket. Lock the events (they come before the tickets) if old events are ever moved in practice.
     due_tickets = frozenset(_due_tickets(now).filter(user=user).values_list("pk", flat=True))
     due_passes = frozenset(_due_passes(now).filter(user=user).values_list("pk", flat=True))
+    # Read after the locks: a pass extension that held them can have added a ticket.
     kept = KeptHoldings(
-        ticket_ids=frozenset(ticket.pk for ticket in locked_tickets) - due_tickets,
-        pass_ids=frozenset(held.pk for held in locked_passes) - due_passes,
+        ticket_ids=frozenset(Ticket.objects.filter(user=user).values_list("pk", flat=True)) - due_tickets,
+        pass_ids=frozenset(HeldSeriesPass.objects.filter(user=user).values_list("pk", flat=True)) - due_passes,
     )
     if due_tickets or due_passes:
         record_removed_sales(user, kept)
         delete_related_files_after_commit(user, kept)
-        kept_passes = _kept_passes().filter(pk__in=kept.pass_ids, last_end__isnull=False)  # type: ignore[misc]
-        for pass_id, last_end in list(kept_passes.values_list("pk", "last_end")):  # type: ignore[misc]
-            HeldSeriesPass.objects.filter(pk=pass_id).update(last_covered_end=last_end)
         # A pass can sell again when its series gets new events, so each ACTIVE pass gives its place back. A cancelled
         # pass did that when it was cancelled.
         removed_active = Counter(
@@ -192,8 +179,11 @@ def remove_due_kept_holdings(now: datetime, *, limit: int | None = None, user_id
         user_id: Only this account; None for all.
     """
     accounts = _accounts_with_work(now).order_by("erased_at", "pk")
+    all_passes = HeldSeriesPass.objects.filter(user__erased_at__isnull=False)
     if user_id is not None:
         accounts = accounts.filter(pk=user_id)
+        all_passes = all_passes.filter(user=user_id)
+    store_last_covered_ends(all_passes, now)
     result = CleanupResult()
     for account_id in list(accounts.values_list("pk", flat=True)[:limit]):
         try:
