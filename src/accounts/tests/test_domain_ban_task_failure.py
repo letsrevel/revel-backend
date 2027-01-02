@@ -32,9 +32,7 @@ class TestProcessDomainBanTaskFailure:
         spec = t.cast(dict[str, t.Any], settings.LOGGING)["formatters"]["json"]
         stream = io.StringIO()
         handler = logging.StreamHandler(stream)
-        handler.setFormatter(
-            ProcessorFormatter(processor=spec["processor"], foreign_pre_chain=spec["foreign_pre_chain"])
-        )
+        handler.setFormatter(ProcessorFormatter(**{key: value for key, value in spec.items() if key != "()"}))
         trace_logger = logging.getLogger("celery.app.trace")
         level = trace_logger.level
         trace_logger.addHandler(handler)
@@ -62,14 +60,14 @@ class TestProcessDomainBanTaskFailure:
         assert (entry["error"], entry["retry"]) == ("ValueError", 1)
         assert "process_domain_ban_task" in entry["exception"]
         assert self.DOMAIN not in str(entry)
-        assert "DomainBanTaskError('ValueError')" in celery_output
+        assert "retry: Retry in 120s: DomainBanTaskError" in celery_output
         assert self.DOMAIN not in celery_output
         assert (resend.call_args.kwargs["retries"], resend.call_args.kwargs["countdown"]) == (2, 120)
         resend.return_value.apply_async.assert_called_once_with()
 
     def test_failure_after_the_last_retry(self, admin_user: RevelUser) -> None:
         _, celery_output, resend = self._run(admin_user, retries=3)
-        assert "DomainBanTaskError('ValueError')" in celery_output
+        assert "raised unexpected: DomainBanTaskError" in celery_output
         assert "Traceback" in celery_output
         assert self.DOMAIN not in celery_output
         resend.return_value.apply_async.assert_not_called()
