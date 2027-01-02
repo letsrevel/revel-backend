@@ -9,6 +9,34 @@ Release authors: a release that the previous release's code cannot run against n
 
 ## [Unreleased]
 
+### Added
+
+- The membership payment list of an organization can also show the succeeded and refunded payments of deleted accounts, without the name (#2140).
+  - Set the new query parameter `include_removed=true`.
+  - The default is `false`, and the list then stays as it was.
+  - With the parameter, the succeeded and refunded rows add up to the membership total of the revenue report.
+  - API schema change for all clients: `subscription_id`, `plan_id`, `period_start`, `period_end` and `payment_method` of this list can now be null.
+  - They are null only for payments of deleted accounts.
+  - A plan filter hides these payments, because they have no plan id.
+
+### Changed
+
+- The organization summary and the operator summary now use the same rule as the revenue report for ticket payments and refunds (#2140).
+  - A payment counts only while the tier of its ticket is an online tier.
+  - A pass that was paid online and gave a ticket on an offline tier no longer counts here, because the report shows it as an offline sale.
+
+### Fixed
+
+- The money totals of the organization summary and the operator summary stay the same after a buyer deletes the account (#2140).
+  - The organization summary is now also sent when its only activity is an online ticket sale of a deleted account.
+- A late Stripe event no longer counts a failed refund of a membership payment again (#2141).
+  - The payment is no longer marked as refunded, and the live subscription is no longer cancelled.
+  - Revel now always reads the current refunds from Stripe.
+  - If Stripe does not answer, nothing changes until Stripe sends the event again.
+- A later Stripe event no longer moves the date of a partial refund of a membership payment (#2141).
+  - The date now moves only when the refunded amount goes up, so the refund stays in its period of the revenue report.
+  - Dates that are already stored do not change.
+
 ## [3.42.1] - 2027-01-01
 
 ### Fixed

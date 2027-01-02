@@ -9,8 +9,10 @@ from unittest.mock import MagicMock
 
 import pytest
 from django.db.models import Model
+from django.utils import timezone
 
 from accounts.models import RevelUser
+from accounts.tasks.gdpr import delete_user_account
 from events.models import (
     CancellationSource,
     Event,
@@ -245,6 +247,27 @@ def test_figures_match_direct_queries_and_exclude_other_orgs(org: Organization, 
     )
     assert summary.pending_evaluations == 1
     assert not org_summary.is_empty(summary)
+
+
+def test_a_period_whose_only_activity_is_a_removed_sale_is_sent(org: Organization) -> None:
+    """The account deletion removes the ticket, but its money stays in the period (#2140)."""
+    ended = timezone.now() - datetime.timedelta(days=200)  # past the 120 days, so the deletion keeps nothing
+    event = make_event(org, start=ended - datetime.timedelta(hours=2), end=ended)
+    buyer = make_user()
+    make_payment(make_ticket(event, INSIDE, user=buyer), INSIDE)
+    delete_user_account(str(buyer.pk))
+    assert not Ticket.objects.exists()
+    assert not Payment.objects.exists()
+    make_org_destination(org)
+
+    summary = org_summary.build_org_summary(org, START, END, NOW)
+
+    assert summary.tickets_sold == 0
+    assert [(a.currency, a.amount) for a in summary.gross] == [("EUR", D("40.00"))]
+    assert not org_summary.is_empty(summary)
+    assert summaries.dispatch_due_summaries(NOW) == 1
+    payload = OutboundEvent.objects.get(type="organization.summary").payload
+    assert payload["gross"] == [{"currency": "EUR", "amount": "40.00"}]
 
 
 def test_a_group_ticket_is_one_ticket_sold_but_all_its_people_attend(org: Organization) -> None:

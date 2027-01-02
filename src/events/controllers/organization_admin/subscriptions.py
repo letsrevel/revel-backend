@@ -28,6 +28,7 @@ from events.service.subscription import refunds as subscription_refunds
 from events.service.subscription import reporting as subscription_reporting
 from events.service.subscription import uncancel as subscription_uncancel
 from events.service.subscription.lifecycle import InitialPayment
+from events.service.subscription.payment_ledger import PaymentLedger, with_removed_payments
 from events.utils.membership_payment_rules import with_latest_payment_id
 from events.utils.subscription_payment import annotate_payment_progress
 from oauth.permissions import RequireScope
@@ -635,18 +636,29 @@ class OrganizationAdminSubscriptionsController(OrganizationAdminBaseController):
         status: t.Annotated[models.MembershipPaymentStatus | None, Query(None)] = None,
         plan_id: t.Annotated[UUID | None, Query(None)] = None,
         include_voided: t.Annotated[bool, Query(description="Also list voided payments.")] = False,
-    ) -> QuerySet[models.MembershipPayment]:
+        include_removed: t.Annotated[
+            bool,
+            Query(
+                description="Also list the payments that account deletions removed, without the name. "
+                "They have no plan id, so a plan_id filter hides them."
+            ),
+        ] = False,
+    ) -> QuerySet[models.MembershipPayment] | PaymentLedger:
         """Org-wide membership payment ledger, newest first — the reconciliation surface.
 
         Voided payments are hidden unless ``include_voided`` is set or ``status=voided``.
+        With ``include_removed``, the list also holds the payments that account deletions removed.
         """
         organization = self.get_one(slug)
-        return allow_register_search(
+        payments = allow_register_search(
             subscription_reporting.organization_payments(
                 organization, status=status, plan_id=plan_id, include_voided=include_voided
             ),
             controller_uses_app_token(self),
         )
+        if include_removed:
+            return with_removed_payments(organization, payments, status=status, plan_id=plan_id)
+        return payments
 
     @route.post(
         "/payments/{payment_id}/refund",

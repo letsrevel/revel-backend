@@ -122,7 +122,8 @@ earlier emails, or the email of one of the user's referral applications, linked,
 `summary_cadence` `daily` or `weekly`, it finds the latest scheduled time: `summary_hour` in the destination's
 `timezone`, every day or every Monday. The period is the previous local day, or the previous Monday-to-Monday
 week. The report is `events.service.admin_recap_service` (counts of users, organizations, events, tickets,
-RSVPs, payments and platform fees).
+RSVPs, payments and platform fees). The ticket and membership payments follow the revenue report, also for the
+[sales of deleted accounts](billing-and-vat.md#sales-of-deleted-accounts).
 
 - **Once per period.** The event's dedup key is `summary:<destination id>:<cadence>:<period start>`. A second run, or a
   task that runs twice, finds the key and sends nothing.
@@ -369,12 +370,14 @@ cannot object. Only the name of the account holder is sent.
 empty-period rule). An organization cannot subscribe to it. It is a standalone item on Pushover.
 `webhooks.service.org_summary.build_org_summary` counts, for the organization and the local period:
 tickets sold in the period that are still valid when the summary is sent (`tickets_sold`; a group ticket counts once), the gross per
-currency (succeeded ticket payments), tickets cancelled with the event (`event_cancellations`, counted
+currency (succeeded ticket payments, also refunded ones), tickets cancelled with the event (`event_cancellations`, counted
 separately), refunds and the refunded amount per currency, RSVPs by status, membership requests, questionnaire evaluations that wait for a review (at send
 time), and the events of the next 7 days with their attendance and capacity. It holds counts and amounts
-only: no name, no email, no user id. The money fields (`gross`, `refunded`) hold online payments only; offline
-amounts are not included. A period with no ticket, event-cancellation, refund, RSVP or membership request activity is
-empty.
+only: no name, no email, no user id. The money fields (`gross`, `refunded`) hold online ticket payments only; offline
+amounts are not included. They follow the revenue report (`events.service.collected_money`): a payment counts while the
+tier of its ticket is `ONLINE`, and the [sales of deleted accounts](billing-and-vat.md#sales-of-deleted-accounts) count
+too. `tickets_sold` does not count the tickets of deleted accounts. A period with no ticket, gross, event-cancellation,
+refund, RSVP or membership request activity is empty.
 
 ## Settings
 

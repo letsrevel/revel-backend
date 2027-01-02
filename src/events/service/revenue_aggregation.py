@@ -20,7 +20,7 @@ from django.utils.translation import gettext_lazy as _
 if t.TYPE_CHECKING:
     from events.models import Event
 
-from django.db.models import OuterRef, Q, QuerySet, Subquery
+from django.db.models import QuerySet
 from django.utils import timezone
 
 from common.service.vat_utils import calculate_vat_inclusive
@@ -31,8 +31,8 @@ from events.models import (
     PlatformFeeRecord,
     SkippedFiscalDocument,
     Ticket,
-    TicketTier,
 )
+from events.service import collected_money
 from events.service.revenue_sales import (
     ZERO,
     TicketSale,
@@ -306,13 +306,9 @@ def _online_payments(scope: ReportScope) -> QuerySet[Payment]:
     # ``refunds`` feeds the per-row refund attribution in sale_of_payment —
     # prefetched here so the pass stays N+1-free.
     qs = (
-        Payment.objects.select_related("ticket__event", "ticket__tier")
+        collected_money.online_payments(scope.org)
+        .select_related("ticket__event", "ticket__tier")
         .prefetch_related("refunds")
-        .filter(
-            ticket__event__organization=scope.org,
-            ticket__tier__payment_method=TicketTier.PaymentMethod.ONLINE,
-            status__in=[Payment.PaymentStatus.SUCCEEDED, Payment.PaymentStatus.REFUNDED],
-        )
     )
     if scope.event_id is not None:
         qs = qs.filter(ticket__event_id=scope.event_id)
@@ -331,25 +327,8 @@ def _offline_tickets(scope: ReportScope) -> QuerySet[Ticket]:
 
 
 def _ticket_records(scope: ReportScope) -> QuerySet[PlatformFeeRecord]:
-    """The ticket sales that account deletions removed, also those whose event was deleted later.
-
-    The payer of a ticket can be gone while the holder and the ticket stay. The tier can then still change its
-    payment method, and the record counts by the rule of a live payment: only while the tier is ONLINE. On
-    another tier the ticket itself is the sale. Without the ticket, ``sold_at`` decides.
-    """
-    live_method = Ticket.objects.filter(pk=OuterRef("ticket_id")).values("tier__payment_method")
-    qs = (
-        PlatformFeeRecord.objects.select_related("event", "tier")
-        .prefetch_related("refunds")
-        .annotate(live_method=Subquery(live_method))
-        .filter(
-            # Like a live sale, a record follows its event. The stored organization counts when the event is gone. The
-            # join finds that, not ``event_id``: the previous release deletes an event without clearing the link.
-            Q(event__organization=scope.org) | Q(event__organization__isnull=True, organization=scope.org),
-            Q(live_method=TicketTier.PaymentMethod.ONLINE) | Q(live_method__isnull=True, sold_at__isnull=False),
-            source__in=[PlatformFeeRecord.Source.TICKET, PlatformFeeRecord.Source.OFFLINE_TICKET],
-        )
-    )
+    """The ticket sales that account deletions removed. See :func:`collected_money.ticket_records`."""
+    qs = collected_money.ticket_records(scope.org).select_related("event", "tier").prefetch_related("refunds")
     if scope.event_id is not None:
         qs = qs.filter(event_id=scope.event_id)
     return qs
@@ -429,11 +408,8 @@ def _membership_payments(scope: ReportScope) -> QuerySet[MembershipPayment]:
     """
     if scope.event_id is not None:
         return MembershipPayment.objects.none()
-    return MembershipPayment.objects.select_related(
+    return collected_money.membership_payments(scope.org).select_related(
         "subscription__user", "subscription__record", "subscription__plan"
-    ).filter(
-        subscription__organization=scope.org,
-        status__in=[MembershipPayment.PaymentStatus.SUCCEEDED, MembershipPayment.PaymentStatus.REFUNDED],
     )
 
 
@@ -441,9 +417,7 @@ def _membership_records(scope: ReportScope) -> QuerySet[PlatformFeeRecord]:
     """The membership payments that account deletions removed — empty for an event-scoped report."""
     if scope.event_id is not None:
         return PlatformFeeRecord.objects.none()
-    return PlatformFeeRecord.objects.filter(
-        organization=scope.org, source=PlatformFeeRecord.Source.MEMBERSHIP, sold_at__isnull=False
-    )
+    return collected_money.membership_records(scope.org)
 
 
 def _member_and_plan(payment: MembershipPayment | PlatformFeeRecord) -> tuple[str, str, str]:

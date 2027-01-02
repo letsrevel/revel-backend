@@ -8,29 +8,19 @@ Lives in ``events`` because it aggregates across ``accounts`` and ``events`` mod
 """
 
 import datetime
-import typing as t
-from collections import defaultdict
 from dataclasses import dataclass, field
-from decimal import Decimal
 
-from django.db.models import Count, Q, Sum
-from django.db.models.functions import Coalesce
+from django.db.models import Count, Q
 
 from accounts.models import RevelUser
-from events.models import Event, EventRSVP, MembershipPayment, Organization, Payment, Ticket
-from events.service.platform_revenue_service import COLLECTED_STATUSES, FeeTotals, local_midnight, platform_fee_totals
+from events.models import Event, EventRSVP, Organization, Ticket
+from events.service.collected_money import PaymentTotals as PaymentTotals
+from events.service.collected_money import membership_payment_totals, ticket_payment_totals
+from events.service.platform_revenue_service import FeeTotals, local_midnight, platform_fee_totals
 
 MAX_ORG_NAMES = 10
 MAX_ORG_NAME_LEN = 40
 MAX_MESSAGE_LEN = 1024  # Pushover's limit; Discord's 2000 is implied
-
-
-@dataclass(frozen=True)
-class PaymentTotals:
-    """Succeeded payments: total count plus the summed amount per currency."""
-
-    count: int = 0
-    by_currency: dict[str, Decimal] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -55,15 +45,6 @@ def previous_local_day_window(now: datetime.datetime | None = None) -> tuple[dat
     return local_midnight(now, days_back=1), local_midnight(now)
 
 
-def _totals(rows: t.Iterable[t.Mapping[str, t.Any]]) -> PaymentTotals:
-    count = 0
-    by_currency: dict[str, Decimal] = defaultdict(Decimal)
-    for row in rows:
-        count += row["n"]
-        by_currency[row["currency"]] += row["total"]
-    return PaymentTotals(count=count, by_currency=dict(sorted(by_currency.items())))
-
-
 def build_daily_recap(
     now: datetime.datetime | None = None,
     *,
@@ -75,11 +56,12 @@ def build_daily_recap(
     Pass both ``start`` and ``end`` for a custom window (for example, a weekly summary). Otherwise the window
     is the previous local day relative to ``now``.
 
-    "Collected" payments are the SUCCEEDED or REFUNDED payments that still exist, with their full amounts. The fee
-    totals have their own rule (:func:`platform_fee_totals`). Ticket payments are
-    bucketed by ``created_at`` (``Payment`` has no paid timestamp; checkout creates it and it succeeds minutes
-    later, while ``updated_at`` moves on refund). Membership payments use ``occurred_at``, falling back to
-    ``created_at``.
+    "Collected" payments are the SUCCEEDED or REFUNDED payments, with their full amounts. The payments that an
+    account deletion removed count too, and the rows are those of the revenue report
+    (:mod:`events.service.collected_money`): ticket payments only while their tier is ONLINE. The fee totals have
+    their own rule (:func:`platform_fee_totals`). Ticket payments are bucketed by ``created_at`` (``Payment``
+    has no paid timestamp; checkout creates it and it succeeds minutes later, while ``updated_at`` moves on
+    refund). Membership payments use ``occurred_at``, falling back to ``created_at``.
     """
     if start is None or end is None:
         start, end = previous_local_day_window(now)
@@ -87,18 +69,6 @@ def build_daily_recap(
     user_counts = RevelUser.objects.filter(date_joined__gte=start, date_joined__lt=end).aggregate(
         guests=Count("pk", filter=Q(guest=True)),
         registered=Count("pk", filter=Q(guest=False)),
-    )
-    ticket_rows = (
-        Payment.objects.filter(status__in=COLLECTED_STATUSES, **window)
-        .values("currency")
-        .annotate(n=Count("pk"), total=Sum("amount"))
-    )
-    membership_rows = (
-        MembershipPayment.objects.filter(status__in=COLLECTED_STATUSES)
-        .annotate(paid_at=Coalesce("occurred_at", "created_at"))
-        .filter(paid_at__gte=start, paid_at__lt=end)
-        .values("currency")
-        .annotate(n=Count("pk"), total=Sum("amount"))
     )
     return DailyRecap(
         start=start,
@@ -111,8 +81,8 @@ def build_daily_recap(
         events=Event.objects.filter(**window).count(),
         tickets=Ticket.objects.filter(**window).count(),
         rsvps=EventRSVP.objects.filter(**window).count(),
-        payments=_totals(ticket_rows),
-        membership_payments=_totals(membership_rows),
+        payments=ticket_payment_totals(start, end),
+        membership_payments=membership_payment_totals(start, end),
         fees=platform_fee_totals(start, end),
     )
 

@@ -38,7 +38,10 @@ online ticket, because a sale can have refunds in several periods.
 - An event with sold tickets cannot be deleted (#1784). When all its buyers deleted their accounts, no ticket is left
   and the delete is allowed. The sales then stay in the totals, the VAT buckets and the report of the organization,
   under the stored names. They are not in the list by event, so that list can sum to less than the totals.
-- A new reader of sales must read the records too.
+- A new reader of sales must read the records too. `events.service.collected_money` defines the rows for the report, the
+  organization summary and the operator summary (#2140).
+- The organization's membership payment list shows the records only on request (`include_removed`). A record has no
+  subscription, plan id or billing period, so those fields are null in its row.
 
 ## Alternatives rejected
 
