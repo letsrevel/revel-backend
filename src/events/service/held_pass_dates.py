@@ -8,7 +8,8 @@ import functools
 import typing as t
 from datetime import datetime
 
-from django.db.models import Max, OuterRef, QuerySet, Subquery, Value
+from django.db import transaction
+from django.db.models import Max, OuterRef, Q, QuerySet, Subquery, Value
 from django.db.models.functions import Coalesce, Greatest
 from django.utils import timezone
 
@@ -19,9 +20,9 @@ from events.models import Event, HeldSeriesPass, SeriesPassTierLink, Ticket
 def with_last_end(passes: QuerySet[HeldSeriesPass]) -> QuerySet[HeldSeriesPass]:
     """Annotate ``last_end``, the end of the last covered event, or None for a pass that never covered an event.
 
-    The latest of three dates counts: the linked events, the tickets and the stored date. A cancelled event is not
-    covered (``SeriesPass.covered_tier_links``), so its live link counts only when no other date is known. Its ticket
-    always counts: it holds the pass.
+    The latest of three dates counts: the linked events, the tickets and the stored date. An event that is over counts,
+    cancelled or not. A future event that was cancelled will not take place, so its link counts only when no other date
+    is known. Its ticket always counts: it holds the pass.
     """
     links = SeriesPassTierLink.objects.filter(series_pass=OuterRef("series_pass_id")).order_by().values("series_pass")
     tickets = Ticket.objects.filter(held_pass=OuterRef("pk")).order_by().values("held_pass")
@@ -29,7 +30,7 @@ def with_last_end(passes: QuerySet[HeldSeriesPass]) -> QuerySet[HeldSeriesPass]:
     def latest(rows: QuerySet[t.Any, t.Any]) -> Subquery:
         return Subquery(rows.annotate(last=Max("event__end")).values("last"))
 
-    covered = links.exclude(event__status=Event.EventStatus.CANCELLED)
+    covered = links.filter(~Q(event__status=Event.EventStatus.CANCELLED) | Q(event__end__lt=timezone.now()))
     # GREATEST of Postgres ignores NULL.
     return passes.annotate(
         last_end=Coalesce(Greatest(latest(covered), latest(tickets), "last_covered_end"), latest(links))
@@ -64,10 +65,8 @@ def store_end_of_removed_link(link: SeriesPassTierLink) -> None:
     )
 
 
+@transaction.atomic
 def _store(passes: QuerySet[HeldSeriesPass], end: datetime) -> None:
-    """Keep the later of ``end`` and the stored date.
-
-    A cancelled event counts here too. So a pass can stay longer, until 120 days after that event at most, but it never
-    goes too early and never stays without a date.
-    """
-    passes.update(last_covered_end=Greatest("last_covered_end", Value(end)))
+    """Keep the later of ``end`` and the stored date. The rows are locked in pk order, as in every other path."""
+    ids = list(passes.select_for_update(of=("self",)).order_by("pk").values_list("pk", flat=True))
+    HeldSeriesPass.objects.filter(pk__in=ids).update(last_covered_end=Greatest("last_covered_end", Value(end)))

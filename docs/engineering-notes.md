@@ -1487,12 +1487,12 @@ the task on in the admin.
 
 - A ticket goes when its event ended more than 120 days ago, in any status. Each ticket has its own limit.
 - A pass goes when its last covered event ended more than 120 days ago and its series has no upcoming event. Upcoming
-  means: not ended, not cancelled, not the series template; a draft counts. A cancelled event is not covered, but a ticket for it still counts. A cancelled pass does not wait for upcoming events.
+  means: not ended, not cancelled, not the series template; a draft counts. A future event that was cancelled does not hold a pass, but a ticket for it does. A cancelled pass does not wait for upcoming events.
 - The last covered event is read from `SeriesPassTierLink` and from the tickets of the pass. The tickets alone are not
   enough, because they go before the pass. `events.service.held_pass_dates` stores the event end in
   `HeldSeriesPass.last_covered_end` when a ticket or a link of a pass is removed (erasure, clean-up, delete of an event or a
-  tier). The latest of the live and the stored dates counts. An event that is deleted before its end gives no date. A live
-  link to a cancelled event counts only when no other date is known; a removed one counts like any other.
+  tier). The latest of the live and the stored dates counts. An event that is over counts, cancelled or not.
+  An event that is deleted before its end gives no date.
 - A pass that never covered an event stays. The log `kept_holdings_cleanup_done` counts them (`passes_without_event`).
 - An open refund or dispute does not extend the time. A refund that settles later changes the sale record. Until #2143 is
   built, it makes no credit note.

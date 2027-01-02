@@ -4,6 +4,8 @@ import typing as t
 from datetime import datetime, timedelta
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from accounts.models import RevelUser
@@ -184,6 +186,47 @@ def test_a_pass_with_only_cancelled_events_goes_after_the_latest_one(
     HeldSeriesPass.objects.filter(pk=held.pk).update(last_covered_end=later_end - timedelta(days=101))
     _run()
     assert not _exists(held)
+
+
+@pytest.mark.parametrize("delete", [False, True])
+def test_a_cancelled_event_that_is_over_counts_live_and_deleted(
+    holder: RevelUser, ended_event_factory: Factory, committed: Commit, delete: bool
+) -> None:
+    """Two cancelled events, and only the older one is deleted. The delete of the later one changes nothing."""
+    older, later = ended_event_factory(UPCOMING), ended_event_factory(UPCOMING)
+    held = _pass(holder, older)
+    _link(held, later)
+    Event.objects.filter(pk__in=[older.pk, later.pk]).update(status=Event.EventStatus.CANCELLED)
+    _erase(holder)
+    _age(older, timedelta(days=130))
+    _age(later, timedelta(days=20))
+    _delete(older, committed)
+    if delete:
+        _delete(later, committed)
+
+    _run()
+    assert _exists(held)
+
+    _age(later, timedelta(days=121))
+    HeldSeriesPass.objects.filter(pk=held.pk).update(last_covered_end=timezone.now() - timedelta(days=121))
+    _run()
+    assert not _exists(held)
+
+
+def test_the_dates_are_written_under_ordered_row_locks(
+    holder: RevelUser, ended_event_factory: Factory, committed: Commit
+) -> None:
+    """The write of many passes takes their locks in pk order, like an erasure, so the two cannot deadlock."""
+    covered = ended_event_factory(UPCOMING)
+    _pass(holder, covered)
+    _age(covered, timedelta(days=1))
+
+    with CaptureQueriesContext(connection) as queries:
+        _delete(covered, committed)
+
+    statements = [q["sql"] for q in queries if 'events_heldseriespass"' in q["sql"] and "FOR UPDATE" in q["sql"]]
+    assert len(statements) == 1
+    assert 'ORDER BY "events_heldseriespass"."id" ASC' in statements[0] or "ORDER BY 1 ASC" in statements[0]
 
 
 def test_a_deleted_cancelled_event_keeps_its_date_while_a_future_event_is_linked(
